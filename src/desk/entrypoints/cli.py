@@ -37,6 +37,10 @@ def _check(args: argparse.Namespace) -> int:
         f"loss limits:    {limits.daily_pct}% day / {limits.weekly_pct}% week /"
         f" {limits.max_drawdown_pct}% drawdown"
     )
+    cap = config.leverage.max_leverage
+    print(
+        f"leverage cap:   {f'{cap}:1' if cap else 'NOT SET (no trading until the owner sets it)'}"
+    )
     print(f"kill switch:    {'ENGAGED' if killed else 'off'} ({flag})")
     return 0
 

@@ -60,6 +60,7 @@ name = "Contexts depend only on contexts below them"
 type = "layers"
 layers = [
     "desk.entrypoints",
+    "desk.operations",
     "desk.journal | desk.research",
     "desk.risk",
     "desk.assessment",
@@ -80,6 +81,7 @@ containers = [
     "desk.trading",
     "desk.journal",
     "desk.research",
+    "desk.operations",
 ]
 layers = ["(infrastructure)", "(application)", "(domain)"]
 

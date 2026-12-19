@@ -48,7 +48,7 @@ def test_init_db_migrates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     db = tmp_path / "desk.db"
     assert main(["init-db", "--db", str(db)]) == 0
     assert db.exists()
-    assert "schema version 1" in capsys.readouterr().out
+    assert "schema version 2" in capsys.readouterr().out
 
 
 def test_data_commands_are_wired(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -140,3 +140,12 @@ def test_backtest_on_csv_with_assumed_spread_warns_through_the_cli(
     report = next((tmp_path / "reports").glob("bollinger_reversion-EURUSD-*.md")).read_text()
     assert "csv with assumed spread" in report
     assert "don't promote" in report
+
+
+def test_check_says_when_the_leverage_cap_is_not_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = tmp_path / "risk.yaml"
+    policy.write_text(RISK_POLICY_PATH.read_text().split("\nleverage:")[0])
+    assert main(["check", "--risk-config", str(policy)]) == 0
+    assert "leverage cap:   NOT SET" in capsys.readouterr().out

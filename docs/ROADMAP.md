@@ -69,6 +69,17 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
+## M2 — Risk + execution + journal
+
+Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal`. Test-first throughout.
+
+- [x] Contracts: design doc, `operations` context, migration 0002 (risk books, order intents, account-scoped events), optional `leverage.max_leverage` in the policy (unset means no trading), agents denied `desk kill --clear` (pm)
+- [ ] **A. Risk** (backend): `RiskBook`, `evaluate` (all checks, Decimal sizing, per-currency exposure), `MarketEvents` port with a no-events adapter, SQLite risk-book repository, kill switch adapter (flag file plus events), `desk kill` CLI module
+- [ ] **B. Execution** (backend): `OrderIntent`, SQLite intent repository, `Executor` (verify and tighten the stop after the fill, close if the stop is missing, reconcile), Broker `order_status`, close-at-market for levels already through the market
+- [ ] **C. Session** (quant): `StrategySession` extracted from the engine, with no behaviour change to backtests; `end_of_data` slippage; holidays; risk ceiling on every backtest entry point
+- [ ] **D. Operations** (after A to C): `DeskLoop`, `Replay`, `desk replay`, the parity test against the backtest, backtest loss-limit simulation, engine sizing through the risk domain
+- [ ] Reviewer + risk-officer sign-off; owner demo + go/no-go for M3
+
 ## M1 — notes carried from M0
 
 - Market history goes in Parquet files under `data/`, not SQLite. SQLite holds desk state only.
