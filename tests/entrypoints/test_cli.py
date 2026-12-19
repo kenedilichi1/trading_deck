@@ -149,3 +149,10 @@ def test_check_says_when_the_leverage_cap_is_not_set(
     policy.write_text(RISK_POLICY_PATH.read_text().split("\nleverage:")[0])
     assert main(["check", "--risk-config", str(policy)]) == 0
     assert "leverage cap:   NOT SET" in capsys.readouterr().out
+
+
+def test_kill_command_is_wired(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(["kill", "--help"])
+    assert raised.value.code == 0
+    assert "--status" in capsys.readouterr().out
