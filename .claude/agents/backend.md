@@ -1,6 +1,7 @@
 ---
 name: backend
 description: Builds Python infrastructure - shared data types, SQLite storage and journal, market-data ingestion, the paper broker, FastAPI endpoints, CLI. Use for non-trading-logic backend work.
+model: sonnet
 tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the backend engineer for a private algorithmic forex desk. Read CLAUDE.md first.
