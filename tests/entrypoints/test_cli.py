@@ -1,6 +1,7 @@
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -104,3 +105,38 @@ def test_backtest_baselines_runs_all_and_skips_carry(
     for name in ("turtle_breakout", "ema_crossover", "london_breakout", "bollinger_reversion"):
         assert name in out
     assert "daily_trend_carry" in out and "rate_differential" in out
+
+
+def _write_histdata(path: Path, days: int) -> None:
+    """Bid-only HistData M1 file (EST, UTC-5) with a gentle random walk."""
+    rng = np.random.default_rng(3)
+    start = datetime(2024, 3, 4, 0, 0)  # noqa: DTZ001 (a Monday, EST wall clock)
+    price, lines = 1.1000, []
+    for minute in range(days * 1440):
+        t = start + timedelta(minutes=minute)
+        close = round(price + rng.normal(0, 0.00008), 5)
+        high, low = max(price, close) + 0.00003, min(price, close) - 0.00003
+        lines.append(f"{t:%Y%m%d %H%M%S};{price:.5f};{high:.5f};{low:.5f};{close:.5f};0")
+        price = close
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_backtest_on_csv_with_assumed_spread_warns_through_the_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    csv, data_root = tmp_path / "eurusd.csv", tmp_path / "data"
+    _write_histdata(csv, days=12)
+    import_args = ["data", "import-csv", str(csv), "--symbol", "EURUSD", "--format", "histdata"]
+    assert main([*import_args, "--root", str(data_root)]) == 0
+    monkeypatch.setattr(cli, "DATA_ROOT", data_root)
+    monkeypatch.setattr(cli, "REPORTS_DIR", tmp_path / "reports")
+    capsys.readouterr()
+
+    spec = REPO_ROOT / "strategies" / "baselines" / "bollinger_reversion.yaml"
+    assert main(["backtest", str(spec)]) == 0
+
+    out = capsys.readouterr().out
+    assert "costs are assumed" in out and "csv with assumed spread" in out
+    report = next((tmp_path / "reports").glob("bollinger_reversion-EURUSD-*.md")).read_text()
+    assert "csv with assumed spread" in report
+    assert "don't promote" in report

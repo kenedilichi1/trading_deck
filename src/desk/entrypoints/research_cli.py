@@ -23,6 +23,7 @@ from desk.research.application.backtest import (
     backtest_config,
     compare_with_baselines,
     read_bars,
+    stored_sources,
 )
 from desk.research.application.ports import BarReader
 from desk.research.infrastructure.report import REPORTS_DIR, write_report
@@ -188,7 +189,8 @@ class _ResearchCli:
         """Backtest one pair; compare with `baselines` unless None (baseline runs)."""
         config = backtest_config(policy)
         try:
-            bars = read_bars(self.store_factory(), pair, spec, start, end)
+            store = self.store_factory()
+            bars = read_bars(store, pair, spec, start, end)
             run = backtest_bars(
                 spec,
                 bars,
@@ -197,7 +199,7 @@ class _ResearchCli:
                 config,
                 start=start,
                 end=end,
-                data_source=self.data_source,
+                data_source=self.data_source or stored_sources(store, pair, start, end),
                 policy=policy,
             )
             comparison = (

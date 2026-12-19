@@ -193,6 +193,13 @@ def read_bars(
     return bars
 
 
+def stored_sources(
+    store: BarReader, pair: str, start: datetime | None, end: datetime | None
+) -> str | None:
+    """The data-source label for a run: the store's sources for the range, sorted."""
+    return ", ".join(sorted(store.sources(pair, start, end))) or None
+
+
 def backtest_spec(
     spec: StrategySpec,
     store: BarReader,
@@ -206,7 +213,7 @@ def backtest_spec(
 ) -> BacktestRun:
     bars = read_bars(store, pair, spec, start, end)
     if data_source is None:
-        data_source = ", ".join(sorted(store.sources(pair, start, end))) or None
+        data_source = stored_sources(store, pair, start, end)
     return backtest_bars(
         spec, bars, pair, registry, config, start=start, end=end, data_source=data_source
     )

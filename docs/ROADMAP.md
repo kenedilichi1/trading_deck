@@ -77,6 +77,11 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
   - The live loop uses a fixed, long warm-up history, plus a parity test showing that live signals and stops equal the backtest's on the same bars (EMA and Wilder indicators are seeded from the start of the window).
   - A stop proposal that is already through the market closes at market instead of being sent to the broker.
   - Backtests simulate the daily and weekly loss limits and the 10% drawdown kill switch; the report flags breaches and shows intrabar drawdown.
+- From the M1 re-audit:
+  - Every backtest entry point (not only the CLI) applies the risk-policy ceiling.
+  - Partly missing days and known holidays are handled in the data warning.
+  - The broker's own minimum stop distance is checked against the bid (long) or ask (short), not the fill.
+  - `end_of_data` exits take slippage.
 - M5: cTrader market orders take relative stops, so verify the stop after each fill with a slippage tolerance and close at once if it is missing.
 
 ## M6 — carried from the M1 reviews
