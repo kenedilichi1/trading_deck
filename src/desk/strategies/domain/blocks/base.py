@@ -127,3 +127,7 @@ class BlockDefinition:
     build: Callable[[BlockParams], Block]
     description: str
     requires: frozenset[Requirement] = frozenset()
+    # What an entry trigger makes available to the stop and exits: every entry provides
+    # "entry_signals"; breakout entries also provide "range_levels". "rate_differential"
+    # comes from market data, never from a block.
+    provides: frozenset[Requirement] = frozenset()
