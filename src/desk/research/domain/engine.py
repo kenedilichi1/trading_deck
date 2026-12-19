@@ -7,8 +7,9 @@ One position per strategy at a time. For each bar i:
    the bid open; short: above the ask open), so the entry bar can never gap through its own
    stop; otherwise, or when the stop is not finite (a block's warm-up NaN), the signal is
    skipped as invalid_stop. A stop closer than min_stop_pips is skipped as stop_too_close.
-   Units are sized so a full stop-out (no gap) costs at most risk_pct of equity after
-   slippage and both commissions, and the notional is at most max_leverage x equity.
+   Units come from risk.domain.sizing.size_position (the risk manager's Decimal formula):
+   a full stop-out (no gap) costs at most risk_pct of equity after slippage and both
+   commissions, and the notional is at most max_leverage x equity.
 2. Intrabar, while open: gap through the stop, then the stop, then the target. A stop and a
    target in one bar: the stop is assumed first. A bar that opens beyond the target fills
    at the target, not the better open (conservative), or at the bar's worst traded price
@@ -22,7 +23,8 @@ One position per strategy at a time. For each bar i:
    entry for that open, after the exit: a reversal enters at the same open. A signal while
    the position stays open is skipped as in_position. The engine keeps fills, intrabar
    handling, sizing, costs and metrics.
-4. Equity is marked to market at the close.
+4. Equity is marked to market at the close. With a policy, the loss-limit guard takes that
+   equity first and may block the entry the close decided (loss_limits.py).
 
 Longs exit on bid prices, shorts on ask prices. Signals and blocks see bars[0..i] only through
 their own causal code; the engine reads bar i's prices only once bar i is under way.
@@ -31,17 +33,22 @@ their own causal code; the engine reads bar i's prices only once bar i is under 
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
 
 from desk.market_data.domain.instrument import Instrument
 from desk.research.domain.config import BacktestConfig
+from desk.research.domain.loss_limits import LossLimitGuard
 from desk.research.domain.metrics import compute_metrics
 from desk.research.domain.position import OpenPosition
 from desk.research.domain.result import BacktestResult, SkippedSignal, Trade
-from desk.research.domain.sizing import position_units, quote_to_account, stop_out_loss_per_unit
+from desk.research.domain.sizing import quote_to_account
+from desk.risk.domain.policy import RiskPolicy
+from desk.risk.domain.sizing import size_position
+from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.strategies.domain.blocks.base import TradeState
 from desk.strategies.domain.session import (
@@ -74,9 +81,11 @@ def run_backtest(
     instrument: Instrument,
     config: BacktestConfig,
     trace: list[CloseDecision] | None = None,
+    policy: RiskPolicy | None = None,
 ) -> BacktestResult:
     """Simulate `strategy` on a validated bar frame. Results are net of all costs. Every
-    close decision is appended to `trace`, if given."""
+    close decision is appended to `trace`, if given. With a `policy`, its loss limits block
+    new entries as the live loop does (loss_limits.py); without one there are no limits."""
     if bars.empty:
         raise ValueError("no bars to backtest")
     rate = quote_to_account(instrument, config.account_currency)
@@ -88,6 +97,8 @@ def run_backtest(
         rate=rate,
         prepared=session.prepare(bars),
         trace=trace,
+        guard=_guard(policy, config, bars),
+        duration=strategy.spec.timeframe.duration,
     )
     for i in range(len(bars)):
         sim.step(i)
@@ -104,7 +115,25 @@ def run_backtest(
         equity=equity,
         in_market=sim.in_market,
         metrics=compute_metrics(sim.trades, equity, sim.in_market),
+        breaches=tuple(sim.guard.breaches) if sim.guard is not None else (),
     )
+
+
+def _guard(
+    policy: RiskPolicy | None, config: BacktestConfig, bars: pd.DataFrame
+) -> LossLimitGuard | None:
+    if policy is None:
+        return None
+    index = bars.index
+    assert isinstance(index, pd.DatetimeIndex)
+    return LossLimitGuard(
+        policy, config.account_currency, config.start_equity, index[0].to_pydatetime()
+    )
+
+
+def _decimal(value: float) -> Decimal:
+    """A float price or amount as a Decimal, rounded to 1e-10 so float noise doesn't leak."""
+    return Decimal(repr(round(value, 10)))
 
 
 class _Simulation:
@@ -116,6 +145,8 @@ class _Simulation:
         rate: Callable[[float], float],
         prepared: PreparedBars,
         trace: list[CloseDecision] | None,
+        guard: LossLimitGuard | None,
+        duration: timedelta,
     ) -> None:
         self.times = prepared.times
         self.col = {name: bars[name].to_numpy(dtype=np.float64) for name in bars.columns}
@@ -128,6 +159,8 @@ class _Simulation:
         self.prepared = prepared
         self.session_state = SessionState()
         self.trace = trace
+        self.guard = guard
+        self.duration = duration
 
         self.balance = float(config.start_equity)
         self.position: OpenPosition | None = None
@@ -155,8 +188,12 @@ class _Simulation:
         if self.trace is not None:
             self.trace.append(CloseDecision(i, trade, self.session_state, decision))
         self.session_state = decision.state
+        equity = self._mark(i)
+        if self.guard is not None:
+            # As the live loop: the book takes the close's equity before the entry is judged.
+            self.guard.mark(equity, self.times[i] + self.duration)
         self._apply(decision)
-        self.equity.append(self._mark(i))
+        self.equity.append(equity)
 
     # --- the open -------------------------------------------------------------------------
 
@@ -191,22 +228,22 @@ class _Simulation:
         if abs(fill - stop) < self.min_stop - EPSILON:
             self._skip(signal_index, side, "stop_too_close")
             return
-        loss_per_unit = stop_out_loss_per_unit(
-            fill,
-            stop,
-            slippage=self.slippage,
-            commission_per_unit=self._commission(1),
-            rate=self.rate,
+        costs = self.config.costs
+        sizing = size_position(
+            self.instrument,
+            side=side,
+            entry=_decimal(fill),
+            stop=_decimal(stop),
+            equity=Money(amount=_decimal(self.balance), currency=self.config.account_currency),
+            risk_pct=Decimal(str(self.config.risk_pct)),
+            multiplier=Decimal(1),
+            max_leverage=Decimal(str(self.config.max_leverage)),
+            slippage_pips=Decimal(str(costs.slippage_pips)),
+            commission_per_lot=Decimal(str(costs.commission_per_lot)),
+            min_stop_pips=Decimal(0),  # the min-stop check above is the engine's
         )
-        units = position_units(
-            self.balance,
-            self.config.risk_pct,
-            loss_per_unit,
-            notional_per_unit=fill * self.rate(fill),
-            max_leverage=self.config.max_leverage,
-            unit_step=self.instrument.unit_step,
-        )
-        if units < self.instrument.min_units:
+        units = sizing.units
+        if sizing.rejection is not None:
             self._skip(signal_index, side, "size_below_minimum")
             return
         commission = self._commission(units)
@@ -261,8 +298,14 @@ class _Simulation:
                 self.pending_close = decision.close_reason
         for skip in decision.skips:
             self.skipped.append(SkippedSignal(skip.time, skip.side, skip.reason))
-        if decision.entry is not None:
-            self.pending_entry = decision.entry
+        entry = decision.entry
+        if entry is None:
+            return
+        blocked = self.guard.block_reason() if self.guard is not None else None
+        if blocked is None:
+            self.pending_entry = entry
+        else:
+            self._skip(entry.signal_index, entry.side, blocked)
 
     # --- bookkeeping ----------------------------------------------------------------------
 

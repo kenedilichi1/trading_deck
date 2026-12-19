@@ -19,7 +19,8 @@ from desk.market_data.domain.instrument import INSTRUMENTS, Instrument
 from desk.research.domain.config import BacktestConfig, CostModel
 from desk.research.domain.engine import run_backtest
 from desk.research.domain.result import BacktestResult, Trade
-from desk.research.domain.sizing import UnsupportedConversion
+from desk.risk.domain.sizing import UnsupportedConversion, size_position
+from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.strategies.domain.blocks import exits
 from desk.strategies.domain.blocks.base import (
@@ -741,3 +742,60 @@ def test_a_different_future_changes_nothing_up_to_bar_t(seed: int) -> None:
                 x for x in base.trades if x.exit_time <= last
             ]
             pd.testing.assert_series_equal(other.equity.iloc[: t + 2], base.equity.iloc[: t + 2])
+
+
+# --- one sizing formula: the risk manager's ------------------------------------------------
+
+
+def test_the_engine_sizes_with_the_risk_managers_formula() -> None:
+    # Whatever the engine sizes, risk.domain.sizing.size_position gives the same units for
+    # the same fill, stop, equity, risk and costs: there is one formula, in Decimal.
+    rng = np.random.default_rng(5)
+    checked = 0
+    for _ in range(200):
+        instrument = INSTRUMENTS[str(rng.choice(["EURUSD", "USDJPY"]))]
+        pip = float(instrument.pip_size)
+        price = 1.1 if instrument.symbol == "EURUSD" else 150.0
+        config = BacktestConfig(
+            start_equity=float(rng.uniform(2_000, 200_000)),
+            risk_pct=float(rng.uniform(0.1, 3.0)),
+            max_leverage=float(rng.uniform(5, 50)),
+            costs=CostModel(
+                commission_per_lot=float(rng.uniform(0, 10)),
+                slippage_pips=float(rng.uniform(0, 2)),
+            ),
+        )
+        distance = float(rng.uniform(1.5, 80)) * pip
+        side = Side.BUY if rng.random() < 0.5 else Side.SELL
+        rows = [(price, price, price, price), (price, price + 3 * distance, price, price)]
+        entry = long_at(0) if side is Side.BUY else short_at(0)
+        bars = bars_from_ohlc(rows, spread=float(rng.uniform(0.1, 3)) * pip)
+        result = run_backtest(
+            make_strategy(entry, stop=DistanceStop(distance)), bars, instrument, config
+        )
+        if not result.trades:
+            continue
+        trade = only_trade(result)
+        sizing = size_position(
+            instrument,
+            side=side,
+            entry=Decimal(repr(round(trade.entry_price, 10))),
+            stop=Decimal(repr(round(trade.initial_stop, 10))),
+            equity=Money(amount=Decimal(repr(config.start_equity)), currency="USD"),
+            risk_pct=Decimal(str(config.risk_pct)),
+            multiplier=Decimal(1),
+            max_leverage=Decimal(str(config.max_leverage)),
+            slippage_pips=Decimal(str(config.costs.slippage_pips)),
+            commission_per_lot=Decimal(str(config.costs.commission_per_lot)),
+            min_stop_pips=Decimal(0),
+        )
+        assert trade.units == sizing.units
+        checked += 1
+    assert checked > 150
+
+
+def test_research_keeps_no_second_sizing_formula() -> None:
+    from desk.research.domain import sizing
+
+    assert not hasattr(sizing, "position_units")
+    assert not hasattr(sizing, "stop_out_loss_per_unit")

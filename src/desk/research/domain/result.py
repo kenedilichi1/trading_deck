@@ -30,8 +30,19 @@ class Trade:
 class SkippedSignal:
     signal_time: datetime
     side: Side | None  # None when both directions fired at once
-    # invalid_stop, stop_too_close, size_below_minimum, both_directions, in_position
+    # invalid_stop, stop_too_close, size_below_minimum, both_directions, in_position,
+    # and, from the policy's loss limits: daily_limit, weekly_limit, kill_switch
     reason: str
+
+
+@dataclass(frozen=True)
+class LimitBreach:
+    """A policy loss limit hit at a bar close: the limit (daily, weekly or drawdown), the
+    close time and the marked equity then. Entries are blocked after it (docs/M2-DESIGN.md)."""
+
+    limit: str
+    time: datetime
+    equity: float
 
 
 class Metrics(Record):
@@ -57,3 +68,4 @@ class BacktestResult:
     equity: pd.Series
     in_market: BoolArray  # per bar: a position was open during the bar
     metrics: Metrics
+    breaches: tuple[LimitBreach, ...] = ()  # policy loss limits hit, in time order

@@ -21,7 +21,7 @@ M2 turns M1's research tools into a desk that trades simulated money end to end.
   - `entry`: an entry intent (side, signal time, `stop_for(fill_price)`, optional take profit), or a skip with its reason (`in_position`, `both_directions`, `invalid_stop`, …)
 - **Warm-up:** the session needs at least `warmup_bars` of history, derived from the blocks' longest lookback times 3 for EMA/Wilder convergence. With less history it makes no decisions.
 - **Entry stops.** A stop rule needs the fill price, which is unknown until the fill. Execution sends the order with a stop computed from the expected price (ask for buys, bid for sells). After the fill it moves the stop to the tighter of the broker's stop and `stop_for(fill)`, never wider. Sizing uses the expected stop distance.
-- **Parity test:** replaying a strategy through the paper broker gives the same entry times, sides and exit reasons as the backtest on the same bars, with P&L within a small tolerance caused by intrabar paths.
+- **Parity test:** replaying a strategy through the paper broker gives the same entry times, sides and exit reasons as the backtest on the same bars, with P&L within a small tolerance caused by intrabar paths. Sizes are checked by recomputing `size_position` for each side's own account: the engine's units must match to the unit; the replay's within one unit step (its stop comes from the quote at the close, tick-rounded, the engine's from the next open's fill). A second case sets a daily limit that triggers, and both sides must block the same signals.
 
 ## Risk manager (`risk`)
 
@@ -44,7 +44,7 @@ M2 turns M1's research tools into a desk that trades simulated money end to end.
    - Below `min_units`, or a stop closer than `min_stop_pips`, means reject.
 9. **Per-currency exposure:** open risk at stop, summed per currency across all open positions plus this trade, must stay within `max_risk_per_currency_pct`. Units are reduced to fit, or the trade is rejected if that takes it below `min_units`.
 
-The verdict records every reason. Sizing lives in `risk/domain/sizing.py` (Decimal); the research engine calls the same formula (as floats at its boundary), so backtests and the live desk size alike.
+The verdict records every reason. Sizing lives in `risk/domain/sizing.py` (Decimal); the research engine calls that same function (`size_position`, converting floats to Decimal at its boundary) and keeps no copy, so backtests and the live desk size alike.
 
 **`RiskBook` aggregate** (per account): trade date, day-start equity, week-start date and equity, peak equity, and the last update. `update(account_state, now)` rolls day and week boundaries on the 17:00 New York trade date and raises the peak. It is persisted after every update, so limits survive restarts. On restart without a book, a new one starts from current equity; that conservative case is noted in the journal.
 
@@ -95,7 +95,8 @@ This context runs the desk; it sits above every other context except `entrypoint
 
 ## Backtest updates (`research`)
 
-- **Loss limits:** simulate the daily and weekly limits and the drawdown kill switch with `RiskBook`, and flag breaches in the report.
+- **Loss limits (done):** the engine simulates the daily and weekly limits and the drawdown kill switch with `RiskBook`, marked at each bar close as the live loop does. A daily or weekly hit blocks new entries until the next trade date or week (skip `daily_limit` / `weekly_limit`); a drawdown hit blocks all new entries for the rest of the run (skip `kill_switch`). Open positions keep their stops. `BacktestResult.breaches`, the markdown and JSON reports and a one-line CLI warning flag each breach with its time and equity. Details in docs/M1-DESIGN.md, "Loss limits in backtests".
+- **One sizing formula (done):** the engine sizes through `risk.domain.sizing.size_position`; research's float formula is gone.
 - **Risk ceiling:** every entry point applies it, not only the CLI.
 - **`end_of_data` exits** take slippage.
 - **Holidays:** 25 December and 1 January are not reported as missing days.

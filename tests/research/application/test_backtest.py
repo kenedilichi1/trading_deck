@@ -70,7 +70,9 @@ class FakeStore:
 def test_backtest_bars_runs_the_engine_and_records_provenance() -> None:
     spec, config = make_spec(), BacktestConfig()
     run = backtest_bars(spec, BARS, "EURUSD", FAKE_REGISTRY, config, policy=POLICY)
-    direct = run_backtest(build_strategy(spec, FAKE_REGISTRY), BARS, INSTRUMENTS["EURUSD"], config)
+    direct = run_backtest(
+        build_strategy(spec, FAKE_REGISTRY), BARS, INSTRUMENTS["EURUSD"], config, policy=POLICY
+    )
     assert run.result.trades == direct.trades
     assert run.result.trades  # the fixture produces trades
     assert (run.spec, run.pair, run.config) == (spec, "EURUSD", config)
@@ -183,8 +185,14 @@ def test_verdict_wording() -> None:
 # --- the risk policy ------------------------------------------------------------------------
 
 
-def policy(risk_pct: str = "0.5", max_risk_pct: str = "1.0") -> RiskPolicy:
+def policy(
+    risk_pct: str = "0.5",
+    max_risk_pct: str = "1.0",
+    loss_limits: dict[str, str] | None = None,
+) -> RiskPolicy:
     raw = raw_policy()
+    if loss_limits is not None:
+        raw["loss_limits"] = loss_limits
     raw["per_trade"].update(risk_pct=risk_pct, max_risk_pct=max_risk_pct)
     raw["exposure"]["max_risk_per_currency_pct"] = max_risk_pct
     return RiskPolicy.model_validate(raw)
@@ -319,3 +327,40 @@ def test_assumed_or_unknown_costs_are_warned_about(source: str) -> None:
     run = _run_with_sources({"dukascopy", source})
     assert run.data_warning is not None
     assert "costs" in run.data_warning and source in run.data_warning
+
+
+# --- the policy's loss limits ---------------------------------------------------------------
+
+TIGHT = policy(loss_limits={"daily_pct": "0.2", "weekly_pct": "0.5", "max_drawdown_pct": "1"})
+
+
+def test_backtest_bars_applies_the_policys_loss_limits() -> None:
+    run = backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig(), policy=TIGHT)
+    reasons = {s.reason for s in run.result.skipped}
+    assert reasons & {"daily_limit", "weekly_limit", "kill_switch"}
+    assert {b.limit for b in run.result.breaches} == {"daily", "weekly", "drawdown"}
+    direct = run_backtest(
+        build_strategy(make_spec(), FAKE_REGISTRY),
+        BARS,
+        INSTRUMENTS["EURUSD"],
+        BacktestConfig(),
+        policy=TIGHT,
+    )
+    assert run.result.trades == direct.trades
+
+
+def test_the_run_warns_in_one_line_when_a_limit_was_hit() -> None:
+    run = backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig(), policy=TIGHT)
+    warning = run.limit_warning
+    assert warning is not None
+    assert "\n" not in warning
+    assert warning.startswith("loss limits hit:")
+    assert "daily" in warning
+    assert "drawdown (kill switch)" in warning
+
+
+def test_no_limit_warning_when_none_was_hit() -> None:
+    wide = policy(loss_limits={"daily_pct": "50", "weekly_pct": "60", "max_drawdown_pct": "90"})
+    run = backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig(), policy=wide)
+    assert run.result.breaches == ()
+    assert run.limit_warning is None

@@ -12,14 +12,17 @@ target, or the exit rule that closed it). What may differ, and by how much:
   minute and fills a stop at the first quote beyond it, less slippage. So a stopped trade
   exits up to STOP_FILL_PIPS worse in the replay (observed: under 1 pip), at a time inside
   the same bar.
-- Sizes come from the risk manager (Decimal, stop from the expected price, tick-rounded). They
-  are compared as a share of the account, within one 1,000-unit step and 1%.
+- Sizes: the engine and the replay size with the same formula (risk.domain.sizing.size_position).
+  Each size is recomputed exactly for its own account's balance. The engine must match to the
+  unit; the replay within one 1,000-unit step, because its stop comes from the quote at the
+  bar close, tick-rounded, while the engine's comes from the next open's fill.
 - P&L is compared per unit (it does not depend on the size) and in total, within
   PNL_TOLERANCE of the engine's gross absolute P&L.
 """
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +32,16 @@ import pytest
 from desk.market_data.domain.instrument import get_instrument
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.replay import Replay, ReplaySummary, ReplayTrade
-from desk.research.application.backtest import backtest_bars, backtest_config, read_bars
+from desk.research.application.backtest import (
+    BacktestRun,
+    backtest_bars,
+    backtest_config,
+    read_bars,
+)
 from desk.research.domain.result import Trade
 from desk.risk.domain.policy import RiskPolicy
+from desk.risk.domain.sizing import size_position
+from desk.shared.domain.primitives import Side
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.session import StrategySession
@@ -43,6 +53,8 @@ from tests.risk.risk_fixtures import policy, usd
 PIP = 0.0001
 STOP_FILL_PIPS = 2.0  # a stop fills this much worse (at most) in the replay
 PNL_TOLERANCE = 0.03
+LIMIT_SKIPS = frozenset({"daily_limit", "weekly_limit", "kill_switch"})
+UNIT_STEP = 1000  # EURUSD's unit step: the size tolerance
 START = datetime(2024, 1, 7, tzinfo=UTC)
 END = datetime(2030, 1, 1, tzinfo=UTC)
 # Loss limits wide enough never to trigger: this test is about trading, not the limits.
@@ -70,15 +82,21 @@ def exit_kind(reason: str) -> str:
     )
 
 
-def comparable(
-    engine: list[Trade], replay: list[ReplayTrade], first_decision: datetime
-) -> tuple[list[Trade], list[ReplayTrade]]:
-    """The trades both sides could have taken: those entered from the replay's first
-    decision on, and, if the engine was already in a trade then, from when it left it."""
+def comparison_start(engine: list[Trade], first_decision: datetime) -> datetime:
+    """From when both sides could trade: the replay's first decision, or, if the engine was
+    already in a trade then, the moment it left it."""
     cut = first_decision
     for trade in engine:
         if trade.entry_time < cut < trade.exit_time:
             cut = trade.exit_time
+    return cut
+
+
+def comparable(
+    engine: list[Trade], replay: list[ReplayTrade], first_decision: datetime
+) -> tuple[list[Trade], list[ReplayTrade]]:
+    """The trades both sides could have taken: those entered from the comparison start on."""
+    cut = comparison_start(engine, first_decision)
     return (
         [t for t in engine if t.entry_time >= cut],
         [t for t in replay if t.entry_time >= cut],
@@ -95,9 +113,32 @@ def balance_before(trades: Sequence[Trade | ReplayTrade], moment: datetime) -> f
     return total
 
 
+def expected_units(
+    side: Side,
+    entry: float,
+    stop: float,
+    trades: Sequence[Trade | ReplayTrade],
+    trade: Trade | ReplayTrade,
+) -> int:
+    """The risk manager's size for a trade, from the balance when it entered."""
+    return size_position(
+        get_instrument("EURUSD"),
+        side=side,
+        entry=Decimal(repr(round(entry, 10))),
+        stop=Decimal(repr(round(stop, 10))),
+        equity=usd(str(round(balance_before(trades, trade.entry_time), 10))),
+        risk_pct=POLICY.per_trade.risk_pct,
+        multiplier=Decimal(1),
+        max_leverage=POLICY.leverage.max_leverage or Decimal(30),
+        slippage_pips=Decimal("0.2"),
+        commission_per_lot=Decimal("3.5"),
+        min_stop_pips=Decimal(0),
+    ).units
+
+
 def run_both(
     spec: StrategySpec, store: ParquetBarStore, tmp_path: Path, risk: RiskPolicy = POLICY
-) -> tuple[list[Trade], ReplaySummary, StrategySession, pd.DataFrame]:
+) -> tuple[BacktestRun, ReplaySummary, StrategySession, pd.DataFrame]:
     bars = read_bars(store, "EURUSD", spec, START, END)
     engine = backtest_bars(spec, bars, "EURUSD", BLOCKS, backtest_config(risk), policy=risk)
     session = StrategySession(
@@ -110,7 +151,7 @@ def run_both(
         open_environment=memory_environments(tmp_path),
     )
     summary = replay.run(START, END, account_id="parity", balance=usd(10_000))
-    return list(engine.result.trades), summary, session, bars
+    return engine, summary, session, bars
 
 
 def assert_parity(
@@ -119,16 +160,36 @@ def assert_parity(
     tmp_path: Path,
     *,
     at_least: int,
+    risk: RiskPolicy = POLICY,
+    blocked_at_least: int = 0,
 ) -> None:
-    engine, summary, session, bars = run_both(spec, store, tmp_path)
+    run, summary, session, bars = run_both(spec, store, tmp_path, risk)
+    engine = list(run.result.trades)
     all_replay = list(summary.trades)
     duration = spec.timeframe.duration
     first_decision = pd.Timestamp(bars.index[session.warmup_bars - 1]).to_pydatetime() + duration
     want, got = comparable(engine, list(summary.trades), first_decision)
 
-    # The desk traded freely: every signal was approved and no loss limit was hit.
-    assert set(summary.decisions) == {"taken"}
-    assert "loss_limit_hit" not in summary.events
+    cut = comparison_start(engine, first_decision)
+    # The signals the loss limits blocked, from the comparison start on: the same in both.
+    blocked = [
+        s for s in run.result.skipped if s.reason in LIMIT_SKIPS and s.signal_time + duration >= cut
+    ]
+    assert len(blocked) >= blocked_at_least
+    if blocked_at_least == 0:
+        # The desk traded freely: every signal was approved and no loss limit was hit.
+        assert set(summary.decisions) == {"taken"}
+        assert "loss_limit_hit" not in summary.events
+        assert not blocked
+    else:
+        assert not any(s.reason == "kill_switch" for s in blocked)
+        assert {s.reason for s in blocked} == {"daily_limit"}
+        assert summary.events["loss_limit_hit"] >= len(blocked)
+        if cut == first_decision:  # nothing before the window: every blocked signal is in it
+            assert summary.decisions["blocked_by_risk"] == len(blocked)
+        assert summary.decisions["blocked_by_risk"] == summary.events["loss_limit_hit"]
+        # Replay decisions that fall before the comparison start are not in the window.
+        assert set(summary.decisions) <= {"taken", "blocked_by_risk"}
 
     # Same trades: entry time, side, and how each ended. (The engine closes a trade still open
     # on its last bar as end_of_data; the replay leaves it open, so that one is not compared.)
@@ -154,12 +215,14 @@ def assert_parity(
             assert -1e-5 <= worse <= STOP_FILL_PIPS * PIP
         else:
             assert abs(worse) <= 1e-5
-        # Size: the same share of the account, within one 1,000-unit step and 1%. The two
-        # accounts differ (the engine also took the trades before the replay's warm-up).
-        balance_ratio = balance_before(all_replay, b.entry_time) / balance_before(
-            engine, a.entry_time
-        )
-        assert abs(b.units - a.units * balance_ratio) <= 1000 + 0.01 * a.units
+        # Size: both sides size with risk.domain.sizing.size_position, so each is recomputed
+        # exactly for its own account (the engine also took the trades before the replay's
+        # warm-up, so the balances differ). The engine must match to the unit; the replay
+        # may differ by one unit step, because its stop comes from the quote at the close,
+        # tick-rounded, while the engine's comes from the next open's fill.
+        assert a.units == expected_units(a.side, a.entry_price, a.initial_stop, engine, a)
+        replay_size = expected_units(a.side, float(b.entry_price), a.initial_stop, all_replay, b)
+        assert abs(b.units - replay_size) <= UNIT_STEP
         # P&L per unit.
         per_unit = float(b.pnl.amount) / b.units - a.pnl / a.units
         assert abs(per_unit) <= (STOP_FILL_PIPS * PIP if stopped else 2 * PIP)
@@ -198,3 +261,25 @@ def test_ema_crossover_replays_as_the_backtest_trades(
         filters__0__params__period=50,
     )
     assert_parity(spec, ema_store, tmp_path, at_least=4)
+
+
+# A daily limit just under one stop-out's loss (0.5% risk): after a losing trade, and when an
+# open trade's mark-to-market loss reaches it, the rest of the trade date is closed to new
+# entries. The two must block the same signals and still trade alike. A limit compares equity
+# with a threshold, so a breach decided by a few dollars of mark-to-market could flip between
+# the loops (the replay marks the broker's first quote after the close, the engine the bar's
+# close); 0.45% on this data has no such near tie (0.3 to 0.35 and 0.49 to 0.5 do, and diverge).
+DAILY = policy(loss_limits={"daily_pct": "0.45", "weekly_pct": "50", "max_drawdown_pct": "90"})
+
+
+def test_ema_crossover_blocks_the_same_entries_when_a_daily_limit_triggers(
+    ema_store: ParquetBarStore, tmp_path: Path
+) -> None:
+    spec = baseline(
+        "ema_crossover",
+        timeframe="H1",
+        entry__params__fast=10,
+        entry__params__slow=40,
+        filters__0__params__period=50,
+    )
+    assert_parity(spec, ema_store, tmp_path, at_least=3, risk=DAILY, blocked_at_least=1)

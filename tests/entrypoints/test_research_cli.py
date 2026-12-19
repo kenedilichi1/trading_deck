@@ -289,3 +289,25 @@ def test_the_store_is_only_built_when_needed(tmp_path: Path) -> None:
     args = parser.parse_args(["strategy", "validate", str(tmp_path)])
     assert args.handler(args) == 0
     assert built == []
+
+
+def test_backtest_warns_in_one_line_when_a_loss_limit_was_hit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tight = policy(loss_limits={"daily_pct": "0.2", "weekly_pct": "0.5", "max_drawdown_pct": "1"})
+    desk = Desk(tmp_path, full_store(), policy_loader=lambda: tight)
+    spec = write_spec(tmp_path / "mine.yaml", name="mine")
+    assert desk("backtest", str(spec)) == 0
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "loss limits hit" in ln]
+    assert len(lines) == 1
+    assert lines[0].startswith("  warning: loss limits hit:")
+
+
+def test_backtest_prints_no_limit_warning_when_none_was_hit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wide = policy(loss_limits={"daily_pct": "50", "weekly_pct": "60", "max_drawdown_pct": "90"})
+    desk = Desk(tmp_path, full_store(), policy_loader=lambda: wide)
+    spec = write_spec(tmp_path / "mine.yaml", name="mine")
+    assert desk("backtest", str(spec)) == 0
+    assert "loss limits hit" not in capsys.readouterr().out
