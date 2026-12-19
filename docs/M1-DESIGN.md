@@ -52,7 +52,7 @@ Interfaces are in `blocks/base.py` (done). Each block is a params model plus a c
 
 ## Backtest engine (`research`)
 
-Pure domain code: `run_backtest(spec, bars, instrument, config) -> BacktestResult`. One position per strategy at a time.
+Pure domain code: `run_backtest(strategy, bars, instrument, config) -> BacktestResult`, where `strategy` is the spec with its blocks built (`build_strategy(spec, registry)`). One position per strategy at a time.
 
 - **Entry:** when flat and `entries.long[i] & permits.long[i]` (or short) at the close of bar i, enter at the open of bar i+1.
   - Long fills at `ask_open[i+1] + slippage`; short at `bid_open[i+1] - slippage`.
@@ -73,7 +73,7 @@ Pure domain code: `run_backtest(spec, bars, instrument, config) -> BacktestResul
   - Update `best_price`, then call every exit's `on_close` in spec order.
   - Any `close` means exit at the next open at market.
   - Stops: the engine applies the tightest of the current stop and all proposals, and never widens.
-  - Targets: the one nearest the price wins.
+  - Targets: of the targets proposed at this close, the one nearest the price wins; with no proposal the current target stays. A bar that opens beyond the target fills at the target (conservative).
 - **Costs:**
   - Spread comes from the bid/ask data.
   - `commission_per_lot` is 3.5 USD per side per 100k units by default.
@@ -88,7 +88,7 @@ Pure domain code: `run_backtest(spec, bars, instrument, config) -> BacktestResul
   - `desk data fetch --symbol EURUSD --start 2015-01-01 --end 2025-12-31`
   - `desk data import-csv …`
   - `desk strategy validate [paths…]`
-  - `desk backtest <spec.yaml> [--start --end]` (prints the metrics and writes `reports/backtests/<name>-<timestamp>.md` and `.json`)
+  - `desk backtest <spec.yaml> [--start --end] [--pair]` (prints the metrics and the comparison with the best baseline on the same pair and timeframe, and writes `reports/backtests/<name>-<PAIR>-<UTC timestamp>.md` and `.json`; the pair keeps multi-pair runs apart)
   - `desk backtest --baselines`
 
 Walk-forward, Optuna tuning and stress tests are M6.

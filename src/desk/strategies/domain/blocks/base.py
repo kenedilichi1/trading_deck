@@ -127,3 +127,4 @@ class BlockDefinition:
     build: Callable[[BlockParams], Block]
     description: str
     requires: frozenset[Requirement] = frozenset()
+    provides: frozenset[Requirement] = frozenset()
