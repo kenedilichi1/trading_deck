@@ -1,0 +1,22 @@
+from datetime import datetime
+from typing import Protocol
+
+import pandas as pd
+
+from desk.market_data.domain.bar import Timeframe
+
+
+class BarReader(Protocol):
+    """The read side of market_data's BarStore port (docs/M1-DESIGN.md), as research uses it.
+
+    Any BarStore adapter satisfies it structurally. Returns a validated bar frame; the range
+    may be ignored or treated inclusively, because the backtest use case slices it again.
+    """
+
+    def read(
+        self,
+        symbol: str,
+        timeframe: Timeframe,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> pd.DataFrame: ...

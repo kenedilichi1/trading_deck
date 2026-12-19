@@ -1,0 +1,93 @@
+import json
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from desk.research.application.backtest import (
+    BacktestRun,
+    backtest_bars,
+    compare_with_baselines,
+)
+from desk.research.domain.config import BacktestConfig
+from desk.research.infrastructure.report import REPORTS_DIR, write_report
+from desk.shared.infrastructure.paths import REPO_ROOT
+from tests.fake_blocks import FAKE_REGISTRY
+from tests.research.application.test_backtest import BARS, make_spec
+
+NOW = datetime(2026, 12, 19, 10, 15, 30, tzinfo=UTC)
+
+
+def a_run() -> BacktestRun:
+    return backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig())
+
+
+def test_default_folder() -> None:
+    assert REPORTS_DIR == REPO_ROOT / "reports" / "backtests"
+
+
+def test_writes_markdown_and_json_named_by_strategy_pair_and_utc_time(tmp_path: Path) -> None:
+    folder = tmp_path / "reports" / "backtests"
+    paris = timezone(timedelta(hours=1))
+    md, js = write_report(a_run(), None, folder, NOW.astimezone(paris))
+    assert md == folder / "candidate-EURUSD-20261219T101530Z.md"
+    assert js == folder / "candidate-EURUSD-20261219T101530Z.json"
+    assert md.exists()
+    assert js.exists()
+
+
+def test_json_holds_provenance_metrics_and_every_trade(tmp_path: Path) -> None:
+    run = a_run()
+    _, js = write_report(run, None, tmp_path, NOW)
+    data = json.loads(js.read_text())
+    assert data["strategy"] == {"name": "candidate", "version": 1, "source": "example"}
+    assert data["pair"] == "EURUSD"
+    assert data["timeframe"] == "H4"
+    assert data["net_of_costs"] is True
+    assert data["data_hash"] == run.data_hash
+    assert data["config"]["costs"] == {"commission_per_lot": 3.5, "slippage_pips": 0.2}
+    assert data["period"]["bars"] == 800
+    assert data["period"]["first_bar"] == "2024-01-01T00:00:00+00:00"
+    assert data["spec"]["entry"]["block"] == "ma_cross"
+    assert data["metrics"] == run.result.metrics.model_dump()
+    assert len(data["trades"]) == len(run.result.trades)
+    first = data["trades"][0]
+    assert first["side"] == run.result.trades[0].side.value
+    assert first["pnl"] == run.result.trades[0].pnl
+    assert first["entry_time"] == run.result.trades[0].entry_time.isoformat()
+    assert data["skipped"] == {}
+    assert data["baseline_comparison"] is None
+    assert data["equity_daily"][0]["equity"] == 10_000
+
+
+def test_markdown_says_net_of_costs_and_shows_metrics(tmp_path: Path) -> None:
+    run = a_run()
+    md, _ = write_report(run, None, tmp_path, NOW)
+    text = md.read_text()
+    assert text.startswith("# Backtest: candidate v1 on EURUSD H4")
+    assert "net of spread, commission and slippage" in text
+    assert "| Net P&L |" in text
+    assert f"{run.result.metrics.net_pnl:,.2f} USD" in text
+    assert run.data_hash in text
+    assert "Not compared with a baseline." in text
+
+
+def test_baseline_verdict_is_stated_plainly(tmp_path: Path) -> None:
+    config = BacktestConfig()
+    run = a_run()
+    baselines = [make_spec("base_a", fast=10)]
+    comparison = compare_with_baselines(run, BARS, baselines, FAKE_REGISTRY, config)
+    md, js = write_report(run, comparison, tmp_path, NOW)
+    assert comparison.verdict in md.read_text()
+    assert json.loads(js.read_text())["baseline_comparison"]["verdict"] == comparison.verdict
+
+
+def test_never_overwrites_a_report(tmp_path: Path) -> None:
+    write_report(a_run(), None, tmp_path, NOW)
+    with pytest.raises(FileExistsError):
+        write_report(a_run(), None, tmp_path, NOW)
+
+
+def test_naive_time_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        write_report(a_run(), None, tmp_path, datetime(2026, 12, 19))  # noqa: DTZ001
