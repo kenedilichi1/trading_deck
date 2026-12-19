@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import httpx
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -253,3 +254,121 @@ def test_times_outside_the_day_are_a_format_error(tmp_path: Path) -> None:
 def test_the_default_client_has_a_timeout() -> None:
     source = DukascopySource()
     assert source.client.timeout.read is not None
+
+
+def walk(n: int, *, seed: int = 0, spread: int = 0, swap: bool = False) -> list[Record]:
+    """n traded minutes in points. Each open is within a point of the previous close, as in
+    real candles; with `swap` the file holds close where open belongs and vice versa."""
+    rng = np.random.default_rng(seed)
+    closes = 110_000 + np.cumsum(rng.integers(-8, 9, n))
+    opens = np.concatenate([[110_000], closes[:-1]]) + rng.integers(-1, 2, n)
+    highs = np.maximum(opens, closes) + rng.integers(0, 4, n)
+    lows = np.minimum(opens, closes) - rng.integers(0, 4, n)
+    first, second = (closes, opens) if swap else (opens, closes)
+    return [
+        (60 * i, int(first[i]) + spread, int(second[i]) + spread, int(lows[i]) + spread,
+         int(highs[i]) + spread, 1.0)
+        for i in range(n)
+    ]  # fmt: skip
+
+
+def test_correctly_ordered_minutes_pass_the_continuity_check(tmp_path: Path) -> None:
+    server = Server({BID_URL: bi5(walk(120)), ASK_URL: bi5(walk(120, spread=2))})
+    assert len(source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)) == 120
+
+
+def test_flat_filler_minutes_do_not_trip_the_continuity_check(tmp_path: Path) -> None:
+    def with_fillers(records: list[Record]) -> list[Record]:
+        out: list[Record] = []
+        for i, (_, o, c, low, high, volume) in enumerate(records):
+            out.append((120 * i, o, c, low, high, volume))
+            out.append((120 * i + 60, c, c, c, c, 0.0))
+        return out
+
+    server = Server(
+        {BID_URL: bi5(with_fillers(walk(120))), ASK_URL: bi5(with_fillers(walk(120, spread=2)))}
+    )
+    assert len(source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)) == 120
+
+
+def test_open_and_close_swapped_in_the_file_is_detected(tmp_path: Path) -> None:
+    # validate_bars is symmetric in open and close, so only continuity can catch this:
+    # each minute should open near the previous minute's close.
+    server = Server(
+        {BID_URL: bi5(walk(120, swap=True)), ASK_URL: bi5(walk(120, spread=2, swap=True))}
+    )
+    with pytest.raises(
+        DukascopyFormatError, match=r"BID_candles_min_1\.bi5.*open and close.*field order"
+    ):
+        source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)
+
+
+def test_the_continuity_check_needs_enough_consecutive_minutes(tmp_path: Path) -> None:
+    server = Server(
+        {BID_URL: bi5(walk(20, swap=True)), ASK_URL: bi5(walk(20, spread=2, swap=True))}
+    )
+    assert len(source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)) == 20
+
+
+def cache_file(tmp_path: Path, side: str = "BID") -> Path:
+    return tmp_path / "raw" / "EURUSD" / "2024" / "00" / "09" / f"{side}_candles_min_1.bi5"
+
+
+def test_a_body_that_does_not_decode_is_not_cached(tmp_path: Path) -> None:
+    server = Server({BID_URL: [b"<html>busy</html>", bi5(BID)], ASK_URL: bi5(ASK)})
+    with pytest.raises(DukascopyFormatError, match=BID_URL):
+        source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)
+    assert not cache_file(tmp_path).exists()
+
+    server.requests.clear()
+    assert len(source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)) == 2
+    assert server.requests == [BID_URL, ASK_URL]
+    assert cache_file(tmp_path).read_bytes() == bi5(BID)
+
+
+def test_bodies_whose_bars_fail_validation_are_not_cached(tmp_path: Path) -> None:
+    server = Server({BID_URL: bi5(walk(60)), ASK_URL: bi5(walk(60, spread=2, swap=True))})
+    with pytest.raises(DukascopyFormatError):
+        source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)
+    assert not cache_file(tmp_path, "BID").exists()
+    assert not cache_file(tmp_path, "ASK").exists()
+
+
+def test_a_bad_cached_file_is_named_with_its_url(tmp_path: Path) -> None:
+    cached = cache_file(tmp_path)
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"truncated")
+    server = Server({ASK_URL: bi5(ASK)})
+    with pytest.raises(DukascopyFormatError) as error:
+        source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)
+    assert BID_URL in str(error.value)
+    assert str(cached) in str(error.value)
+
+
+def test_a_crossed_quote_is_an_invalid_bar_not_a_field_order_problem(tmp_path: Path) -> None:
+    bid = walk(60)
+    ask = walk(60, spread=2)
+    seconds, o, c, low, high, volume = ask[10]
+    ask[10] = (seconds, o - 20, c - 20, low - 20, high - 20, volume)  # ask below bid
+    server = Server({BID_URL: bi5(bid), ASK_URL: bi5(ask)})
+    with pytest.raises(DukascopyFormatError) as error:
+        source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)
+    message = str(error.value)
+    assert "invalid bar" in message
+    assert "below bid" in message
+    assert "field order" not in message
+
+
+def test_one_inconsistent_bar_among_many_is_an_invalid_bar_not_a_field_order_problem(
+    tmp_path: Path,
+) -> None:
+    bid = walk(60)
+    seconds, o, c, low, high, volume = bid[10]
+    bid[10] = (seconds, o, c, high + 10, low - 10, volume)  # high below low in one minute
+    server = Server({BID_URL: bi5(bid), ASK_URL: bi5(walk(60, spread=2))})
+    with pytest.raises(DukascopyFormatError) as error:
+        source_for(server, tmp_path).minute_bars("EURUSD", OLD_DAY)
+    message = str(error.value)
+    assert "invalid bar" in message
+    assert "2024-01-09 00:10" in message
+    assert "field order" not in message

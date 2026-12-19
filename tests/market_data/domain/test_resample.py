@@ -141,3 +141,29 @@ def test_resample_does_not_mutate_its_input() -> None:
     resample(m1, Timeframe.H4)
     pd.testing.assert_frame_equal(m1, before)
     assert np.isfinite(m1.to_numpy()).all()
+
+
+def test_minutes_on_a_weekend_trade_date_make_no_derived_bars() -> None:
+    # Ticks after Friday 17:00 New York (22:00 UTC in winter) or before Sunday 17:00 New
+    # York fall on a Saturday or Sunday FX trade date: no stub D1 bar, no stray H4/H1/M15.
+    m1 = m1_at(
+        minutes("2024-01-07 21:30", "2024-01-12 22:05"),  # Sunday early ticks .. Friday late
+        minutes("2024-01-13 10:00", "2024-01-13 10:05"),  # stray Saturday ticks
+    )
+
+    d1 = resample(m1, Timeframe.D1)
+    assert labels(d1) == [f"2024-01-{d:02d} 22:00" for d in range(7, 12)]
+    for timeframe in (Timeframe.H4, Timeframe.H1, Timeframe.M15):
+        out = resample(m1, timeframe)
+        assert out.index[0] == pd.Timestamp("2024-01-07 22:00", tz="UTC")
+        assert out.index[-1] < pd.Timestamp("2024-01-12 22:00", tz="UTC")
+
+
+def test_weekend_trade_dates_follow_new_york_dst() -> None:
+    # In July New York is UTC-4: the week closes Friday 21:00 UTC and opens Sunday 21:00.
+    m1 = m1_at(
+        minutes("2024-07-12 20:58", "2024-07-12 21:03"),
+        minutes("2024-07-14 20:58", "2024-07-14 21:03"),
+    )
+    assert labels(resample(m1, Timeframe.M15)) == ["2024-07-12 20:45", "2024-07-14 21:00"]
+    assert labels(resample(m1, Timeframe.D1)) == ["2024-07-11 21:00", "2024-07-14 21:00"]

@@ -1,8 +1,11 @@
 """Ingest M1 history day by day, then rebuild the resampled timeframes.
 
-Idempotent and resumable: days already stored are never fetched again, and a failed day
-is reported and retried on the next run. Only the New York sessions touching newly
-stored days are rebuilt, so bars elsewhere are left alone.
+Idempotent and resumable: by default days already stored are never fetched again, and a
+failed day is reported and retried on the next run. With `merge_stored=True` (CSV import)
+every day the source holds is written and merged into what is stored, because a file in
+another time zone covers only part of the UTC days at its edges. Only the New York
+sessions touching the written days are rebuilt, so bars elsewhere are left alone. Each
+written day is recorded with the source's name (`BarStore.sources`).
 """
 
 from datetime import date, timedelta
@@ -32,12 +35,22 @@ class IngestReport(Record):
 
 
 def ingest(
-    source: MinuteBarSource, store: BarStore, symbol: str, start: date, end: date
+    source: MinuteBarSource,
+    store: BarStore,
+    symbol: str,
+    start: date,
+    end: date,
+    *,
+    merge_stored: bool = False,
 ) -> IngestReport:
-    """Fetch and store the missing UTC days in [start, end], then rebuild M15/H1/H4/D1."""
+    """Fetch and store the UTC days in [start, end], then rebuild M15/H1/H4/D1.
+
+    Days already stored are skipped, unless `merge_stored` is set: then every day is
+    fetched and its bars merged into the stored day (on the same minute the new bar wins).
+    """
     if start > end:
         raise ValueError(f"start {start} is after end {end}")
-    stored = store.days(symbol)
+    stored: set[date] = set() if merge_stored else store.days(symbol)
     fetched: list[date] = []
     empty: list[date] = []
     failed: list[DayFailure] = []
@@ -57,6 +70,7 @@ def ingest(
                     empty.append(day)
                 else:
                     store.write(symbol, "M1", bars)
+                    store.record_source(symbol, [day], source.name)
                     fetched.append(day)
         day += _ONE_DAY
 

@@ -7,8 +7,9 @@ Formats:
   four `ask_*` columns and `volume`. Times with an offset are converted to UTC; naive
   times use the configured offset (default UTC).
 
-Without ask prices, ask = bid + a configured fixed spread. All files are loaded up front;
-on the same time a later file wins.
+Without ask prices, ask = bid + a configured fixed spread: costs are then assumed, not
+real, and the source is named "csv with assumed spread" instead of "csv" so a backtest
+report can say so. All files are loaded up front; on the same time a later file wins.
 """
 
 from collections.abc import Sequence
@@ -26,6 +27,8 @@ DEFAULT_UTC_OFFSET_HOURS: Final[dict[CsvFormat, float]] = {"histdata": -5.0, "ge
 _BID: Final = ("bid_open", "bid_high", "bid_low", "bid_close")
 _ASK: Final = ("ask_open", "ask_high", "ask_low", "ask_close")
 _HISTDATA_COLUMNS: Final = ("time", *_BID, "volume")
+SOURCE_NAME: Final = "csv"
+ASSUMED_SPREAD_SOURCE_NAME: Final = "csv with assumed spread"
 
 
 class CsvMinuteSource:
@@ -44,9 +47,14 @@ class CsvMinuteSource:
             utc_offset_hours = DEFAULT_UTC_OFFSET_HOURS[csv_format]
         self._utc_offset = pd.Timedelta(hours=utc_offset_hours)
         self._spread = spread
+        self.assumed_spread = False  # set by _to_bars when any file has no ask prices
         frames = [self._load(path) for path in paths]
         merged = pd.concat(frames) if frames else empty_bars()
         self._bars = validate_bars(merged[~merged.index.duplicated(keep="last")].sort_index())
+
+    @property
+    def name(self) -> str:
+        return ASSUMED_SPREAD_SOURCE_NAME if self.assumed_spread else SOURCE_NAME
 
     def day_range(self) -> tuple[date, date] | None:
         """The first and last UTC day with bars, or None when the files hold none."""
@@ -91,6 +99,7 @@ class CsvMinuteSource:
         elif self._spread is None:
             raise ValueError("no ask prices in the file, so a spread is needed")
         else:
+            self.assumed_spread = True
             for bid, ask in zip(_BID, _ASK, strict=True):
                 bars[ask] = bars[bid] + self._spread
         bars["volume"] = raw["volume"].astype(float).to_numpy() if "volume" in raw else 0.0

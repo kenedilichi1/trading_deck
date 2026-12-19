@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -19,8 +20,9 @@ def day_of_minutes(day: date, seed: int = 0) -> pd.DataFrame:
 
 
 class FakeSource:
-    def __init__(self, days: dict[date, pd.DataFrame | Exception]) -> None:
+    def __init__(self, days: dict[date, pd.DataFrame | Exception], name: str = "fake") -> None:
         self.days = days
+        self.name = name
         self.calls: list[date] = []
 
     def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
@@ -35,6 +37,7 @@ class InMemoryStore:
     def __init__(self) -> None:
         self.frames: dict[tuple[str, str], pd.DataFrame] = {}
         self.writes: list[tuple[str, str]] = []
+        self.recorded: dict[date, set[str]] = {}
 
     def write(self, symbol: str, timeframe: StoredTimeframe, bars: pd.DataFrame) -> None:
         key = (symbol, str(timeframe))
@@ -59,6 +62,16 @@ class InMemoryStore:
 
     def days(self, symbol: str) -> set[date]:
         return {t.date() for t in self.read(symbol, "M1").index}
+
+    def record_source(self, symbol: str, days: Iterable[date], source: str) -> None:
+        for day in days:
+            self.recorded.setdefault(day, set()).add(source)
+
+    def sources(
+        self, symbol: str, start: datetime | None = None, end: datetime | None = None
+    ) -> set[str]:
+        days = {t.date() for t in self.read(symbol, "M1", start, end).index}
+        return set().union(*(self.recorded.get(day, {"unknown"}) for day in days))
 
 
 def run(source: MinuteBarSource, store: BarStore, start: date, end: date) -> IngestReport:
@@ -194,3 +207,61 @@ def test_no_new_days_means_no_rebuild() -> None:
 def test_start_after_end_is_rejected() -> None:
     with pytest.raises(ValueError, match="start"):
         run(FakeSource({}), InMemoryStore(), WED, TUE)
+
+
+def test_merging_stored_days_completes_a_day_split_across_two_imports() -> None:
+    # HistData files are in UTC-5, so two consecutive monthly files each hold part of the
+    # UTC day at their edge. Importing the second must not skip the day the first touched.
+    full = day_of_minutes(THU)
+    store = InMemoryStore()
+    ingest(FakeSource({THU: full.iloc[:300]}), store, "EURUSD", THU, THU, merge_stored=True)
+
+    report = ingest(
+        FakeSource({THU: full.iloc[300:]}), store, "EURUSD", THU, THU, merge_stored=True
+    )
+
+    assert report.fetched == (THU,)
+    assert report.skipped == 0
+    m1 = store.read("EURUSD", "M1")
+    pd.testing.assert_frame_equal(m1, full, check_freq=False)
+    for timeframe in Timeframe:
+        pd.testing.assert_frame_equal(store.read("EURUSD", timeframe), resample(m1, timeframe))
+
+
+def test_merging_overwrites_stored_minutes_with_the_newer_import() -> None:
+    store = InMemoryStore()
+    store.write("EURUSD", "M1", day_of_minutes(THU, seed=1))
+    newer = day_of_minutes(THU, seed=2)
+
+    ingest(FakeSource({THU: newer}), store, "EURUSD", THU, THU, merge_stored=True)
+
+    pd.testing.assert_frame_equal(store.read("EURUSD", "M1"), newer, check_freq=False)
+
+
+def test_records_the_source_of_each_stored_day_but_not_of_empty_or_failed_days() -> None:
+    source = FakeSource(
+        {TUE: day_of_minutes(TUE), WED: OSError("reset"), THU: day_of_minutes(THU)},
+        name="dukascopy",
+    )
+    store = InMemoryStore()
+
+    run(source, store, TUE, SAT)
+
+    assert store.recorded == {TUE: {"dukascopy"}, THU: {"dukascopy"}}
+    assert store.sources("EURUSD") == {"dukascopy"}
+
+
+def test_merging_another_source_into_a_stored_day_records_both() -> None:
+    store = InMemoryStore()
+    run(FakeSource({THU: day_of_minutes(THU)}, name="dukascopy"), store, THU, THU)
+
+    ingest(
+        FakeSource({THU: day_of_minutes(THU, seed=1)}, name="csv"),
+        store,
+        "EURUSD",
+        THU,
+        THU,
+        merge_stored=True,
+    )
+
+    assert store.recorded == {THU: {"dukascopy", "csv"}}

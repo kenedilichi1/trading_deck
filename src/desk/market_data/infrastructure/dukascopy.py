@@ -3,13 +3,21 @@
 Each file is LZMA-compressed 24-byte big-endian records: seconds from the UTC day start
 (int32), open, close, low, high (int32 points), volume (float32). A point is
 10**-digits of the instrument. The field order comes from public documentation and is
-not yet checked against a live file; validation fails loudly if it is wrong.
+not yet checked against a live file, so every decoded day is checked for the two ways a
+wrong order shows up, and fails loudly naming the files:
+- high/low inconsistent with open/close in most bars (a low/high/open/close mix-up);
+- open and close swapped, which OHLC validation cannot see because it is symmetric in
+  open and close. On real candles each minute opens near the previous minute's close, so
+  median |open[t] - close[t-1]| is small next to the median body |close[t] - open[t]|.
+A few bad bars among good ones, or a crossed quote (ask below bid), are reported as
+invalid bars instead. Raw files are cached only after they decode and validate.
 """
 
 import lzma
 import os
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal
@@ -25,6 +33,7 @@ from desk.shared.infrastructure.paths import REPO_ROOT
 BASE_URL: Final = "https://datafeed.dukascopy.com/datafeed"
 DEFAULT_CACHE_DIR: Final = REPO_ROOT / "data" / "raw" / "dukascopy"
 FIELD_ORDER: Final = "seconds, open, close, low, high, volume"
+SOURCE_NAME: Final = "dukascopy"
 
 _RECORD: Final = np.dtype(
     [
@@ -38,6 +47,15 @@ _RECORD: Final = np.dtype(
 )
 _SECONDS_PER_DAY: Final = 86_400
 _SETTLED_AFTER: Final = timedelta(days=2)  # days older than this are final on Dukascopy
+# Field-order checks. A wrong low/high order breaks most bars, so a minority of
+# inconsistent bars means bad bars, not a bad decoder.
+_FIELD_ORDER_SHARE: Final = 0.5
+# Open/close swap: max median |open[t] - close[t-1]| / median |close[t] - open[t]| over
+# consecutive traded minutes, and the fewest consecutive pairs the ratio is trusted on.
+MAX_CONTINUITY_RATIO: Final = 0.8
+MIN_CONTINUITY_PAIRS: Final = 30
+_ONE_MINUTE: Final = pd.Timedelta(minutes=1)
+_SHOWN_TIMES: Final = 3
 
 Side = Literal["BID", "ASK"]
 
@@ -48,6 +66,13 @@ class DukascopyFetchError(RuntimeError):
 
 class DukascopyFormatError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class _RawFile:
+    body: bytes
+    name: str  # the URL, plus the cache file when read from the cache
+    cache_to: Path | None  # where to cache the body once it has decoded and validated
 
 
 def _file_path(symbol: str, day: date, side: Side) -> str:
@@ -64,6 +89,8 @@ def _utc_today() -> date:
 
 
 class DukascopySource:
+    name: Final = SOURCE_NAME
+
     def __init__(
         self,
         client: httpx.Client | None = None,
@@ -85,33 +112,39 @@ class DukascopySource:
 
     def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
         digits = get_instrument(symbol).digits
-        bid_url, ask_url = day_url(symbol, day, "BID"), day_url(symbol, day, "ASK")
-        bid = decode_candles(self._raw(symbol, day, "BID"), day, digits, bid_url)
+        bid_file = self._raw(symbol, day, "BID")
+        bid = _checked_candles(bid_file, day, digits)
         if bid.empty:
+            self._cache(bid_file)
             return empty_bars()
-        ask = decode_candles(self._raw(symbol, day, "ASK"), day, digits, ask_url)
+        ask_file = self._raw(symbol, day, "ASK")
+        ask = _checked_candles(ask_file, day, digits)
         if ask.empty:
-            raise DukascopyFormatError(f"{ask_url}: no ASK bars for a day with {len(bid)} BID bars")
-        try:
-            return _join(bid, ask)
-        except InvalidBars as e:
             raise DukascopyFormatError(
-                f"{bid_url} + {ask_url}: decoded bars are invalid ({e}); the record "
-                f"field order ({FIELD_ORDER}) is unverified against live files"
-            ) from e
+                f"{ask_file.name}: no ASK bars for a day with {len(bid)} BID bars"
+            )
+        bars = _join(bid, ask, f"{bid_file.name} + {ask_file.name}")
+        _check_open_close_order(bars, {"bid": bid_file.name, "ask": ask_file.name})
+        self._cache(bid_file)
+        self._cache(ask_file)
+        return bars
 
-    def _raw(self, symbol: str, day: date, side: Side) -> bytes:
+    def _raw(self, symbol: str, day: date, side: Side) -> _RawFile:
         """The raw .bi5 body; empty when Dukascopy has no file for that day."""
+        url = day_url(symbol, day, side)
         cached = self.cache_dir / _file_path(symbol, day, side)
         if cached.exists():
-            return cached.read_bytes()
-        body = self._download(day_url(symbol, day, side))
-        if day <= self.today() - _SETTLED_AFTER:
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cached.with_suffix(".tmp")
-            tmp.write_bytes(body)
-            os.replace(tmp, cached)
-        return body
+            return _RawFile(cached.read_bytes(), f"{url} (cached at {cached})", None)
+        settled = day <= self.today() - _SETTLED_AFTER
+        return _RawFile(self._download(url), url, cached if settled else None)
+
+    def _cache(self, raw: _RawFile) -> None:
+        if raw.cache_to is None:
+            return
+        raw.cache_to.parent.mkdir(parents=True, exist_ok=True)
+        tmp = raw.cache_to.with_suffix(".tmp")
+        tmp.write_bytes(raw.body)
+        os.replace(tmp, raw.cache_to)
 
     def _download(self, url: str) -> bytes:
         problem = ""
@@ -157,9 +190,82 @@ def decode_candles(raw: bytes, day: date, digits: int, name: str) -> pd.DataFram
     return pd.DataFrame(columns | {"volume": records["volume"].astype(np.float64)}, index=index)
 
 
-def _join(bid: pd.DataFrame, ask: pd.DataFrame) -> pd.DataFrame:
+def _checked_candles(raw: _RawFile, day: date, digits: int) -> pd.DataFrame:
+    candles = decode_candles(raw.body, day, digits, raw.name)
+    _check_high_low(candles, raw.name)
+    return candles
+
+
+def _times(index: pd.Index) -> str:
+    shown = ", ".join(f"{t:%Y-%m-%d %H:%M}" for t in index[:_SHOWN_TIMES])
+    return shown + (f" and {len(index) - _SHOWN_TIMES} more" if len(index) > _SHOWN_TIMES else "")
+
+
+def _check_high_low(candles: pd.DataFrame, name: str) -> None:
+    """Most bars inconsistent means a wrong field order; a few means invalid bars."""
+    o, h, low, c = (candles[f] for f in ("open", "high", "low", "close"))
+    bad = (h < np.maximum(o, c)) | (low > np.minimum(o, c))
+    if not bad.any():
+        return
+    moving = int((h != low).sum())
+    if bad.sum() >= _FIELD_ORDER_SHARE * moving:
+        raise DukascopyFormatError(
+            f"{name}: {int(bad.sum())} of {moving} bars have high/low inconsistent with "
+            f"open/close; the record field order ({FIELD_ORDER}) is suspected to be wrong"
+        )
+    raise DukascopyFormatError(
+        f"{name}: invalid bar at {_times(candles.index[bad])}: high/low inconsistent "
+        "with open/close"
+    )
+
+
+def _join(bid: pd.DataFrame, ask: pd.DataFrame, name: str) -> pd.DataFrame:
     """Join BID and ASK on time, dropping flat filler minutes with no volume on either side."""
     joined = bid.add_prefix("bid_").join(ask.add_prefix("ask_"), how="inner")
     traded = (joined["bid_volume"] > 0) | (joined["ask_volume"] > 0)
     bars = joined[traded].rename(columns={"bid_volume": "volume"}).drop(columns="ask_volume")
-    return validate_bars(bars)
+    for field in ("open", "high", "low", "close"):
+        crossed = bars[f"ask_{field}"] < bars[f"bid_{field}"]
+        if crossed.any():
+            raise DukascopyFormatError(
+                f"{name}: invalid bar at {_times(bars.index[crossed])}: ask_{field} below "
+                f"bid_{field} (a crossed quote)"
+            )
+    try:
+        return validate_bars(bars)
+    except InvalidBars as e:
+        raise DukascopyFormatError(f"{name}: invalid bars ({e})") from e
+
+
+def continuity_ratio(opens: pd.Series, closes: pd.Series) -> float | None:
+    """median |open[t] - close[t-1]| / median |close[t] - open[t]| over consecutive minutes.
+
+    None when there are too few consecutive minutes, or every body is zero (then open and
+    close are equal and their order cannot matter).
+    """
+    times = pd.DatetimeIndex(opens.index)
+    consecutive = np.asarray(times[1:] - times[:-1] == _ONE_MINUTE)
+    if consecutive.sum() < MIN_CONTINUITY_PAIRS:
+        return None
+    o, c = opens.to_numpy(), closes.to_numpy()
+    gaps = np.abs(o[1:] - c[:-1])[consecutive]
+    bodies = np.abs(c[1:] - o[1:])[consecutive]
+    body = float(np.median(bodies))
+    if body == 0.0:
+        return None
+    return float(np.median(gaps)) / body
+
+
+def _check_open_close_order(bars: pd.DataFrame, names: dict[str, str]) -> None:
+    suspects: list[str] = []
+    for side, name in names.items():
+        ratio = continuity_ratio(bars[f"{side}_open"], bars[f"{side}_close"])
+        if ratio is not None and ratio > MAX_CONTINUITY_RATIO:
+            suspects.append(f"{name} (ratio {ratio:.2f})")
+    if suspects:
+        raise DukascopyFormatError(
+            f"{' and '.join(suspects)}: open and close look swapped: minutes open far from "
+            f"the previous minute's close (median gap over median body above "
+            f"{MAX_CONTINUITY_RATIO}); the record field order ({FIELD_ORDER}) is suspected "
+            "to be wrong"
+        )

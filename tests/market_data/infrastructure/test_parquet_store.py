@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -113,3 +114,59 @@ def test_invalid_bars_are_rejected(tmp_path: Path) -> None:
     bars.iloc[0, 0] = -1.0
     with pytest.raises(InvalidBars):
         store_in(tmp_path).write("EURUSD", "M1", bars)
+
+
+def utc(day: str) -> datetime:
+    return datetime.fromisoformat(day).replace(tzinfo=UTC)
+
+
+def three_days_in(tmp_path: Path) -> BarStore:
+    store = store_in(tmp_path)
+    store.write("EURUSD", "M1", random_walk_bars(3 * 1440, freq="1min", start="2024-01-09"))
+    return store
+
+
+def test_sources_are_recorded_per_day_and_read_for_a_time_range(tmp_path: Path) -> None:
+    store = three_days_in(tmp_path)
+    store.record_source("EURUSD", [date(2024, 1, 9), date(2024, 1, 10)], "dukascopy")
+    store.record_source("EURUSD", [date(2024, 1, 11)], "csv with assumed spread")
+
+    assert store.sources("EURUSD") == {"dukascopy", "csv with assumed spread"}
+    assert store.sources("EURUSD", utc("2024-01-09"), utc("2024-01-11")) == {"dukascopy"}
+    assert store.sources("EURUSD", utc("2024-01-10 12:00"), utc("2024-01-11 00:01")) == {
+        "dukascopy",
+        "csv with assumed spread",
+    }
+    assert store.sources("EURUSD", start=utc("2024-01-11")) == {"csv with assumed spread"}
+    assert store.sources("EURUSD", end=utc("2024-01-09 00:01")) == {"dukascopy"}
+
+
+def test_a_day_written_by_two_sources_reports_both(tmp_path: Path) -> None:
+    store = three_days_in(tmp_path)
+    store.record_source("EURUSD", [date(2024, 1, 9)], "dukascopy")
+    store.record_source("EURUSD", [date(2024, 1, 9)], "csv")
+    store.record_source("EURUSD", [date(2024, 1, 9)], "csv")
+
+    assert store.sources("EURUSD", utc("2024-01-09"), utc("2024-01-10")) == {"dukascopy", "csv"}
+
+
+def test_stored_days_without_a_recorded_source_are_unknown(tmp_path: Path) -> None:
+    store = three_days_in(tmp_path)
+    store.record_source("EURUSD", [date(2024, 1, 9)], "dukascopy")
+
+    assert store.sources("EURUSD") == {"dukascopy", "unknown"}
+    assert store.sources("GBPUSD") == set()
+
+
+def test_sources_are_a_json_manifest_beside_the_symbol_bars(tmp_path: Path) -> None:
+    store = three_days_in(tmp_path)
+    store.record_source("EURUSD", [date(2024, 1, 10), date(2024, 1, 9)], "dukascopy")
+
+    folder = tmp_path / "bars" / "EURUSD"
+    assert json.loads((folder / "sources.json").read_text()) == {
+        "2024-01-09": ["dukascopy"],
+        "2024-01-10": ["dukascopy"],
+    }
+    assert not list(folder.glob("*.tmp"))
+    reopened = ParquetBarStore(tmp_path)
+    assert reopened.sources("EURUSD", utc("2024-01-09"), utc("2024-01-11")) == {"dukascopy"}

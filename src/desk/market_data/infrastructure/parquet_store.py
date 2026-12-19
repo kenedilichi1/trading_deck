@@ -1,18 +1,26 @@
-"""BarStore on Parquet: {root}/bars/{SYMBOL}/{TF}/{YYYY}.parquet, one file per UTC year."""
+"""BarStore on Parquet: {root}/bars/{SYMBOL}/{TF}/{YYYY}.parquet, one file per UTC year.
 
+Where each stored UTC day came from is kept beside the bars in
+{root}/bars/{SYMBOL}/sources.json: {"YYYY-MM-DD": ["source", ...]}, written atomically.
+"""
+
+import json
 import os
+from collections.abc import Iterable
 from datetime import date, datetime
 from pathlib import Path
 from typing import Final
 
 import pandas as pd
 
+from desk.market_data.application.ports import UNKNOWN_SOURCE
 from desk.market_data.domain.bar import StoredTimeframe
 from desk.market_data.domain.bars import empty_bars, validate_bars
 from desk.shared.infrastructure.paths import REPO_ROOT
 
 DEFAULT_DATA_ROOT: Final = REPO_ROOT / "data"
 _ENGINE: Final = "pyarrow"
+_SOURCES_FILE: Final = "sources.json"
 
 
 class ParquetBarStore:
@@ -36,12 +44,7 @@ class ParquetBarStore:
         end: datetime | None = None,
     ) -> pd.DataFrame:
         """Bars with open time in [start, end)."""
-        paths = [
-            path
-            for path in sorted(self._folder(symbol, timeframe).glob("*.parquet"))
-            if (start is None or int(path.stem) >= start.year)
-            and (end is None or int(path.stem) <= end.year)
-        ]
+        paths = self._year_files(symbol, timeframe, start, end)
         if not paths:
             return empty_bars()
         bars = pd.concat([_read_file(path) for path in paths])
@@ -52,11 +55,66 @@ class ParquetBarStore:
         return validate_bars(bars)
 
     def days(self, symbol: str) -> set[date]:
+        return self._m1_days(symbol)
+
+    def record_source(self, symbol: str, days: Iterable[date], source: str) -> None:
+        """Add `source` to each day's sources in the manifest; a day keeps every source."""
+        manifest = self._read_sources(symbol)
+        for day in days:
+            known = manifest.setdefault(day.isoformat(), [])
+            if source not in known:
+                known.append(source)
+                known.sort()
+        path = self.root / "bars" / symbol / _SOURCES_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(dict(sorted(manifest.items())), indent=1) + "\n")
+        os.replace(tmp, path)
+
+    def sources(
+        self, symbol: str, start: datetime | None = None, end: datetime | None = None
+    ) -> set[str]:
+        """Sources of the stored days holding M1 bars in [start, end); unrecorded: unknown."""
+        manifest = self._read_sources(symbol)
+        found: set[str] = set()
+        for day in self._m1_days(symbol, start, end):
+            found.update(manifest.get(day.isoformat(), [UNKNOWN_SOURCE]))
+        return found
+
+    def _read_sources(self, symbol: str) -> dict[str, list[str]]:
+        path = self.root / "bars" / symbol / _SOURCES_FILE
+        if not path.exists():
+            return {}
+        manifest: dict[str, list[str]] = json.loads(path.read_text())
+        return manifest
+
+    def _m1_days(
+        self, symbol: str, start: datetime | None = None, end: datetime | None = None
+    ) -> set[date]:
+        """UTC days with M1 bars in [start, end), reading only the time index."""
         days: set[date] = set()
-        for path in self._folder(symbol, "M1").glob("*.parquet"):
+        for path in self._year_files(symbol, "M1", start, end):
             times = pd.DatetimeIndex(pd.read_parquet(path, engine=_ENGINE, columns=[]).index)
+            if start is not None:
+                times = times[times >= pd.Timestamp(start)]
+            if end is not None:
+                times = times[times < pd.Timestamp(end)]
             days.update(times.normalize().unique().date)
         return days
+
+    def _year_files(
+        self,
+        symbol: str,
+        timeframe: StoredTimeframe,
+        start: datetime | None,
+        end: datetime | None,
+    ) -> list[Path]:
+        return [
+            path
+            for path in sorted(self._folder(symbol, timeframe).glob("*.parquet"))
+            if (start is None or int(path.stem) >= start.year)
+            and (end is None or int(path.stem) <= end.year)
+        ]
 
     def _folder(self, symbol: str, timeframe: StoredTimeframe) -> Path:
         return self.root / "bars" / symbol / str(timeframe)
