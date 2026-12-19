@@ -12,6 +12,7 @@ from desk.risk.domain.verdict import RiskVerdict
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.strategies.domain.signal import Signal
+from desk.trading.domain.intent import OrderIntent
 
 T0 = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 
@@ -57,3 +58,22 @@ def decision(*, approved: bool = True, decision_id: str = "dec-1") -> Decision:
         risk=RiskVerdict(approved=approved, units=10_000 if approved else 0),
         order_client_id="ord-1" if approved else None,
     )
+
+
+def intent(**overrides: Any) -> OrderIntent:
+    fields: dict[str, Any] = {
+        "client_id": "acct:ema:2026-12-01T08:00:00+00:00:buy",
+        "account_id": "acct",
+        "decision_id": "dec-1",
+        "symbol": "EURUSD",
+        "side": Side.BUY,
+        "units": 10_000,
+        "stop_price": Decimal("1.09500"),
+        "take_profit_price": Decimal("1.11000"),
+        "status": "pending",
+        "position_id": None,
+        "reason": "",
+        "created_at": T0,
+        "updated_at": T0,
+    }
+    return OrderIntent(**(fields | overrides))
