@@ -178,12 +178,13 @@ def test_a_drawdown_hit_blocks_every_entry_for_the_rest_of_the_run() -> None:
     ]
 
 
-def test_the_signal_on_the_bar_that_hits_the_drawdown_limit_names_the_loss_limit() -> None:
-    # As live: the first failing check (the daily limit) rejects, the kill switch follows.
+def test_the_signal_on_the_bar_that_hits_the_drawdown_limit_is_blocked_by_the_kill_switch() -> None:
+    # As live: the loop engages the switch when it refreshes the book at the close, before
+    # the entry is evaluated, so the kill switch is the first failing check.
     bars = bars_from_ohlc(flat_rows(10, b1=CRASH, b3=CRASH))
     result = backtest(bars, long_at(0, 2, 3, 5), limits("2", "2.5", "2.5"))
     assert len(result.trades) == 2  # the second loss is -1.5% on the day, under 2%
-    assert skips(result, bars) == [(3, "daily_limit"), (5, "kill_switch")]
+    assert skips(result, bars) == [(3, "kill_switch"), (5, "kill_switch")]
     assert [b.limit for b in result.breaches] == ["daily", "weekly", "drawdown"]
 
 

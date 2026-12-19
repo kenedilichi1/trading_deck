@@ -281,6 +281,31 @@ def test_a_hit_drawdown_engages_the_kill_switch_and_is_recorded(world: World) ->
     assert world.broker.positions() == ()
 
 
+def test_a_drawdown_hit_at_a_close_with_no_signal_engages_the_switch_for_good(
+    world: World,
+) -> None:
+    tight = policy(loss_limits={"daily_pct": "0.3", "weekly_pct": "0.3", "max_drawdown_pct": "0.3"})
+    world.loop = world.make_loop(risk_policy=tight)
+    open_position(world)
+    assert not world.kill.is_engaged()
+    # The held position loses about $40 (0.4% > 0.3%) with the stop (1.0981) still unhit, and
+    # no signal arrives at this close.
+    world.run(9, bid="1.09850")
+    assert len(world.broker.positions()) == 1
+    assert world.kill.is_engaged()
+    assert world.kinds().count("loss_limit_hit") == 1
+    # Equity recovers before the next signal; the switch stays engaged and blocks the entry.
+    frame10 = window(10)
+    world.run(10, script=decide(entry=entry(Side.SELL, bars=frame10)), bid="1.10000")
+    assert world.kill.is_engaged()
+    blocked = world.journal.get_decision(client_id(Side.SELL, frame10))
+    assert blocked is not None and blocked.outcome == "blocked_by_risk"
+    assert any("kill switch" in r for r in blocked.risk.reasons)
+    assert len(world.broker.positions()) == 1
+    assert world.kinds().count("loss_limit_hit") == 1  # recorded once, not at every bar
+    assert world.kinds().count("kill_switch_engaged") == 1
+
+
 def test_a_hit_daily_limit_is_recorded_without_the_kill_switch(world: World) -> None:
     book = RiskBook.start(risk_usd_account(10_000), T0 - HOUR).model_copy(
         update={"day_start_equity": risk_usd(20_000), "week_start_equity": risk_usd(10_000)}
@@ -462,6 +487,88 @@ def test_a_crash_between_the_journal_and_the_order_resumes_the_order(
     assert world.count("decisions") == 1
     assert len(world.broker.positions()) == 1
     assert world.count("order_intents") == 1
+
+
+def crash_after_journal(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> tuple[datetime, pd.DataFrame]:
+    """Run the entry bar until the order is about to be sent, then lose the process."""
+    close, frame = world.bar(script=decide(entry=entry()))
+    real = world.executor.execute
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("power cut")
+
+    monkeypatch.setattr(world.executor, "execute", boom)
+    with pytest.raises(RuntimeError):
+        world.loop.on_bar_close(close, frame)
+    monkeypatch.setattr(world.executor, "execute", real)
+    assert world.count("decisions") == 1 and world.intents.get(client_id()) is None
+    return close, frame
+
+
+def rerun(world: World, close: datetime, frame: pd.DataFrame) -> None:
+    world.session.script.append(decide(entry=entry()))
+    world.loop.on_bar_close(close, frame)
+
+
+def assert_resume_blocked(world: World, original: object) -> None:
+    assert world.broker.positions() == ()
+    assert world.intents.get(client_id()) is None
+    assert world.journal.get_decision(client_id()) == original  # the decision stays as it was
+    assert world.count("decisions") == 1
+    assert "resume_blocked" in world.kinds()
+
+
+def test_a_resumed_order_is_not_sent_when_the_kill_switch_was_engaged_meanwhile(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close, frame = crash_after_journal(world, monkeypatch)
+    original = world.journal.get_decision(client_id())
+    world.kill.engage("owner pulled the plug", close)
+    rerun(world, close, frame)
+    assert_resume_blocked(world, original)
+    detail = world.conn.execute(
+        "SELECT detail FROM events WHERE kind = 'resume_blocked'"
+    ).fetchone()[0]
+    assert "kill switch" in detail
+
+
+def test_a_resumed_order_is_not_sent_when_the_daily_limit_is_hit_meanwhile(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close, frame = crash_after_journal(world, monkeypatch)
+    original = world.journal.get_decision(client_id())
+    book = world.books.load(ACCOUNT)
+    assert book is not None
+    world.books.save(book.model_copy(update={"day_start_equity": risk_usd(20_000)}))
+    rerun(world, close, frame)
+    assert_resume_blocked(world, original)
+    assert not world.kill.is_engaged()
+
+
+def test_a_resumed_order_is_sized_from_the_current_quote(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close, frame = crash_after_journal(world, monkeypatch)
+    world.quote("1.10500", "1.10510", close)  # the market moved while the desk was down
+    rerun(world, close, frame)
+    (position,) = world.broker.positions()
+    assert position.entry_price == D("1.10510")
+    assert position.stop_price == D("1.10310")  # 20 pips under the current ask
+    intent = world.intents.get(client_id())
+    assert intent is not None and intent.stop_price == D("1.10310")
+
+
+def test_a_resumed_order_with_nothing_changed_is_sent_exactly_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close, frame = crash_after_journal(world, monkeypatch)
+    rerun(world, close, frame)
+    assert world.count("order_intents") == 1 and len(world.broker.positions()) == 1
+    assert "resume_blocked" not in world.kinds()
+    world.loop.on_bar_close(close, frame)  # and a third run changes nothing
+    assert world.count("order_intents") == 1 and len(world.broker.positions()) == 1
 
 
 def test_a_restarted_loop_continues_from_the_saved_state(world: World) -> None:

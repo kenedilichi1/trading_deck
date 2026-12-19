@@ -53,7 +53,6 @@ from tests.risk.risk_fixtures import policy, usd
 PIP = 0.0001
 STOP_FILL_PIPS = 2.0  # a stop fills this much worse (at most) in the replay
 PNL_TOLERANCE = 0.03
-LIMIT_SKIPS = frozenset({"daily_limit", "weekly_limit", "kill_switch"})
 UNIT_STEP = 1000  # EURUSD's unit step: the size tolerance
 START = datetime(2024, 1, 7, tzinfo=UTC)
 END = datetime(2030, 1, 1, tzinfo=UTC)
@@ -161,7 +160,6 @@ def assert_parity(
     *,
     at_least: int,
     risk: RiskPolicy = POLICY,
-    blocked_at_least: int = 0,
 ) -> None:
     run, summary, session, bars = run_both(spec, store, tmp_path, risk)
     engine = list(run.result.trades)
@@ -170,26 +168,14 @@ def assert_parity(
     first_decision = pd.Timestamp(bars.index[session.warmup_bars - 1]).to_pydatetime() + duration
     want, got = comparable(engine, list(summary.trades), first_decision)
 
-    cut = comparison_start(engine, first_decision)
-    # The signals the loss limits blocked, from the comparison start on: the same in both.
-    blocked = [
-        s for s in run.result.skipped if s.reason in LIMIT_SKIPS and s.signal_time + duration >= cut
+    # The desk traded freely: every signal was approved and no loss limit was hit. (The loss
+    # limits have their own parity tests: test_loss_limit_parity.py and
+    # test_replay_parity_limits.py.)
+    assert set(summary.decisions) == {"taken"}
+    assert "loss_limit_hit" not in summary.events
+    assert not [
+        s for s in run.result.skipped if s.reason.endswith("_limit") or s.reason == "kill_switch"
     ]
-    assert len(blocked) >= blocked_at_least
-    if blocked_at_least == 0:
-        # The desk traded freely: every signal was approved and no loss limit was hit.
-        assert set(summary.decisions) == {"taken"}
-        assert "loss_limit_hit" not in summary.events
-        assert not blocked
-    else:
-        assert not any(s.reason == "kill_switch" for s in blocked)
-        assert {s.reason for s in blocked} == {"daily_limit"}
-        assert summary.events["loss_limit_hit"] >= len(blocked)
-        if cut == first_decision:  # nothing before the window: every blocked signal is in it
-            assert summary.decisions["blocked_by_risk"] == len(blocked)
-        assert summary.decisions["blocked_by_risk"] == summary.events["loss_limit_hit"]
-        # Replay decisions that fall before the comparison start are not in the window.
-        assert set(summary.decisions) <= {"taken", "blocked_by_risk"}
 
     # Same trades: entry time, side, and how each ended. (The engine closes a trade still open
     # on its last bar as end_of_data; the replay leaves it open, so that one is not compared.)
@@ -261,25 +247,3 @@ def test_ema_crossover_replays_as_the_backtest_trades(
         filters__0__params__period=50,
     )
     assert_parity(spec, ema_store, tmp_path, at_least=4)
-
-
-# A daily limit just under one stop-out's loss (0.5% risk): after a losing trade, and when an
-# open trade's mark-to-market loss reaches it, the rest of the trade date is closed to new
-# entries. The two must block the same signals and still trade alike. A limit compares equity
-# with a threshold, so a breach decided by a few dollars of mark-to-market could flip between
-# the loops (the replay marks the broker's first quote after the close, the engine the bar's
-# close); 0.45% on this data has no such near tie (0.3 to 0.35 and 0.49 to 0.5 do, and diverge).
-DAILY = policy(loss_limits={"daily_pct": "0.45", "weekly_pct": "50", "max_drawdown_pct": "90"})
-
-
-def test_ema_crossover_blocks_the_same_entries_when_a_daily_limit_triggers(
-    ema_store: ParquetBarStore, tmp_path: Path
-) -> None:
-    spec = baseline(
-        "ema_crossover",
-        timeframe="H1",
-        entry__params__fast=10,
-        entry__params__slow=40,
-        filters__0__params__period=50,
-    )
-    assert_parity(spec, ema_store, tmp_path, at_least=3, risk=DAILY, blocked_at_least=1)
