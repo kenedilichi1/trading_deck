@@ -325,3 +325,34 @@ def test_cut_points_cover_warm_up_and_the_end() -> None:
     assert max(CUTS) > N_BARS - 50
     assert isinstance(FULL.index, pd.DatetimeIndex)
     assert full_context().timeframe is Timeframe.H1
+
+
+# --- lookback: how much history a block needs (feeds StrategySession.warmup_bars) -------------
+
+
+@pytest.mark.parametrize("timeframe", list(Timeframe))
+@pytest.mark.parametrize("name", sorted(BLOCKS))
+def test_every_block_reports_a_lookback_in_bars(name: str, timeframe: Timeframe) -> None:
+    definition = BLOCKS[name]
+    assert definition.lookback is not None, f"{name} has no lookback"
+    bars = definition.lookback(definition.params.model_validate({}), timeframe)
+    assert isinstance(bars, int)
+    assert bars >= 0
+
+
+def test_lookback_follows_the_blocks_settings() -> None:
+    ma_cross, channel = BLOCKS["ma_cross"], BLOCKS["channel_breakout"]
+    assert ma_cross.lookback is not None and channel.lookback is not None
+    slow_sma = ma_cross.params.model_validate({"fast": 10, "slow": 100, "ma_type": "sma"})
+    slow_ema = ma_cross.params.model_validate({"fast": 10, "slow": 100, "ma_type": "ema"})
+    assert ma_cross.lookback(slow_sma, Timeframe.H1) >= 100
+    # An EMA never forgets its seed completely, so it needs more history than an SMA.
+    assert ma_cross.lookback(slow_ema, Timeframe.H1) > ma_cross.lookback(slow_sma, Timeframe.H1)
+    assert channel.lookback(channel.params.model_validate({"lookback": 55}), Timeframe.D1) >= 56
+
+
+def test_the_range_breakout_needs_a_whole_day_of_bars() -> None:
+    definition = BLOCKS["range_breakout"]
+    assert definition.lookback is not None
+    assert definition.lookback(definition.params.model_validate({}), Timeframe.M15) == 96
+    assert definition.lookback(definition.params.model_validate({}), Timeframe.H1) == 24

@@ -24,8 +24,9 @@ def first_per_utc_day(signals: BoolArray, index: pd.DatetimeIndex) -> BoolArray:
     return np.asarray(signals & (count == 1), dtype=np.bool_)
 
 
-def permitted_entries(strategy: Strategy, ctx: MarketContext, entries: Entries) -> Permission:
-    """The long and short signals left after filters, direction and once-per-day."""
+def entry_permissions(strategy: Strategy, ctx: MarketContext, entries: Entries) -> Permission:
+    """The long and short signals left after the filters and the spec's direction, before
+    the once-per-day rule (which needs memory across bars: see StrategySession)."""
     go_long = np.asarray(entries.long, dtype=np.bool_).copy()
     go_short = np.asarray(entries.short, dtype=np.bool_).copy()
     for f in strategy.filters:
@@ -36,8 +37,16 @@ def permitted_entries(strategy: Strategy, ctx: MarketContext, entries: Entries) 
         go_short[:] = False
     elif strategy.spec.direction == "short":
         go_long[:] = False
-    if entries.max_one_per_day:
-        index = pd.DatetimeIndex(ctx.bars.index)
-        go_long = first_per_utc_day(go_long, index)
-        go_short = first_per_utc_day(go_short, index)
     return Permission(long=go_long, short=go_short)
+
+
+def permitted_entries(strategy: Strategy, ctx: MarketContext, entries: Entries) -> Permission:
+    """The long and short signals left after filters, direction and once-per-day."""
+    permission = entry_permissions(strategy, ctx, entries)
+    if not entries.max_one_per_day:
+        return permission
+    index = pd.DatetimeIndex(ctx.bars.index)
+    return Permission(
+        long=first_per_utc_day(permission.long, index),
+        short=first_per_utc_day(permission.short, index),
+    )

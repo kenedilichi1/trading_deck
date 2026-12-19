@@ -4,8 +4,10 @@ checks this.
 """
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Final
 
+from desk.market_data.domain.bar import Timeframe
 from desk.strategies.domain.blocks import entries, exits, filters, stops
 from desk.strategies.domain.blocks.base import (
     Block,
@@ -14,6 +16,20 @@ from desk.strategies.domain.blocks.base import (
     BlockParams,
     Requirement,
 )
+
+# Bars for a recursive indicator's seed to wash out below 1e-9: Wilder smoothing forgets
+# (1 - 1/n) per bar, an EMA (1 - 2/(n+1)) per bar. StrategySession multiplies by 3 again.
+_WILDER_BARS: Final = 9
+_EMA_BARS: Final = 5
+
+
+def _ma_bars(period: int, ma_type: str) -> int:
+    return period * _EMA_BARS if ma_type == "ema" else period
+
+
+def _bars_per_day(timeframe: Timeframe) -> int:
+    return timedelta(days=1) // timeframe.duration
+
 
 _SIGNALS: Final[frozenset[Requirement]] = frozenset({"entry_signals"})
 _SIGNALS_AND_RANGE: Final[frozenset[Requirement]] = frozenset({"entry_signals", "range_levels"})
@@ -29,11 +45,17 @@ def _define[P: BlockParams](
     requires: frozenset[Requirement] = frozenset(),
     provides: frozenset[Requirement] = frozenset(),
     intraday_only: bool = False,
+    lookback: Callable[[P, Timeframe], int],
 ) -> BlockDefinition:
     def build(given: BlockParams) -> Block:
         if not isinstance(given, params):
             raise TypeError(f"{name} needs {params.__name__}, got {type(given).__name__}")
         return block(given)
+
+    def bars_needed(given: BlockParams, timeframe: Timeframe) -> int:
+        if not isinstance(given, params):
+            raise TypeError(f"{name} needs {params.__name__}, got {type(given).__name__}")
+        return lookback(given, timeframe)
 
     return BlockDefinition(
         name=name,
@@ -44,6 +66,7 @@ def _define[P: BlockParams](
         requires=requires,
         provides=provides,
         intraday_only=intraday_only,
+        lookback=bars_needed,
     )
 
 
@@ -56,6 +79,7 @@ _DEFINITIONS: Final = (
         entries.MaCross,
         "fast MA crosses slow MA (long on cross up, short on cross down)",
         provides=_SIGNALS,
+        lookback=lambda p, tf: _ma_bars(p.slow, p.ma_type) + 1,
     ),
     _define(
         "channel_breakout",
@@ -64,6 +88,7 @@ _DEFINITIONS: Final = (
         entries.ChannelBreakout,
         "close breaks the highest high / lowest low of the previous N bars",
         provides=_SIGNALS_AND_RANGE,
+        lookback=lambda p, tf: p.lookback + 1,
     ),
     _define(
         "range_breakout",
@@ -73,6 +98,7 @@ _DEFINITIONS: Final = (
         "price breaks the high/low of a fixed daily time window",
         provides=_SIGNALS_AND_RANGE,
         intraday_only=True,
+        lookback=lambda p, tf: _bars_per_day(tf),
     ),
     _define(
         "band_reversion",
@@ -82,6 +108,7 @@ _DEFINITIONS: Final = (
         "close goes outside a Bollinger band, then closes back inside "
         "(long at lower band, short at upper)",
         provides=_SIGNALS,
+        lookback=lambda p, tf: p.period + 1,
     ),
     _define(
         "rsi_extreme",
@@ -90,6 +117,7 @@ _DEFINITIONS: Final = (
         entries.RsiExtreme,
         "RSI crosses back up through oversold (long) or down through overbought (short)",
         provides=_SIGNALS,
+        lookback=lambda p, tf: _WILDER_BARS * p.period + 1,
     ),
     _define(
         "pullback_to_ma",
@@ -99,6 +127,7 @@ _DEFINITIONS: Final = (
         "in an uptrend (close > MA), price touches the MA and closes back above it; "
         "mirror for shorts",
         provides=_SIGNALS,
+        lookback=lambda p, tf: _ma_bars(p.period, p.ma_type) + 1,
     ),
     _define(
         "trend_direction",
@@ -107,6 +136,7 @@ _DEFINITIONS: Final = (
         entries.TrendDirection,
         "close crosses above/below a long MA; holds the direction while it stays there",
         provides=_SIGNALS,
+        lookback=lambda p, tf: _ma_bars(p.period, p.ma_type) + 1,
     ),
     # Filters
     _define(
@@ -115,6 +145,7 @@ _DEFINITIONS: Final = (
         filters.TrendFilterParams,
         filters.TrendFilter,
         "longs only above the MA, shorts only below; optional higher timeframe",
+        lookback=lambda p, tf: _ma_bars(p.period, p.ma_type),
     ),
     _define(
         "adx_regime",
@@ -122,6 +153,7 @@ _DEFINITIONS: Final = (
         filters.AdxRegimeParams,
         filters.AdxRegime,
         "ADX is in the chosen regime: `trending` (ADX ≥ threshold) or `ranging` (ADX < threshold)",
+        lookback=lambda p, tf: 2 * _WILDER_BARS * p.period,
     ),
     _define(
         "volatility_band",
@@ -129,6 +161,7 @@ _DEFINITIONS: Final = (
         filters.VolatilityBandParams,
         filters.VolatilityBand,
         "ATR's percentile over the last N bars is between min and max",
+        lookback=lambda p, tf: _WILDER_BARS * p.atr_period + p.lookback,
     ),
     _define(
         "session_window",
@@ -137,6 +170,7 @@ _DEFINITIONS: Final = (
         filters.SessionWindow,
         "bar time is within the UTC window",
         intraday_only=True,
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "spread_max",
@@ -144,6 +178,7 @@ _DEFINITIONS: Final = (
         filters.SpreadMaxParams,
         filters.SpreadMax,
         "current spread is at most the limit",
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "carry_filter",
@@ -152,6 +187,7 @@ _DEFINITIONS: Final = (
         filters.CarryFilter,
         "the interest-rate differential favours the trade direction",
         requires=frozenset({"rate_differential"}),
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "day_of_week",
@@ -159,6 +195,7 @@ _DEFINITIONS: Final = (
         filters.DayOfWeekParams,
         filters.DayOfWeek,
         "bar's weekday is in the allowed list",
+        lookback=lambda p, tf: 0,
     ),
     # Stop-loss
     _define(
@@ -167,6 +204,7 @@ _DEFINITIONS: Final = (
         stops.AtrStopParams,
         stops.AtrStop,
         "N \u00d7 ATR from the entry",
+        lookback=lambda p, tf: _WILDER_BARS * p.period + 1,
     ),
     _define(
         "fixed_pips",
@@ -174,6 +212,7 @@ _DEFINITIONS: Final = (
         stops.FixedPipsParams,
         stops.FixedPips,
         "fixed distance from the entry",
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "swing_point",
@@ -181,6 +220,7 @@ _DEFINITIONS: Final = (
         stops.SwingPointParams,
         stops.SwingPoint,
         "beyond the most recent swing low (long) / high (short)",
+        lookback=lambda p, tf: p.lookback,
     ),
     _define(
         "channel_opposite",
@@ -189,6 +229,7 @@ _DEFINITIONS: Final = (
         stops.ChannelOpposite,
         "at the opposite side of the breakout range or channel",
         requires=frozenset({"range_levels"}),
+        lookback=lambda p, tf: 0,
     ),
     # Exits
     _define(
@@ -197,6 +238,7 @@ _DEFINITIONS: Final = (
         exits.FixedRrTargetParams,
         exits.FixedRrTarget,
         "price reaches N \u00d7 the initial risk",
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "atr_trailing",
@@ -204,6 +246,7 @@ _DEFINITIONS: Final = (
         exits.AtrTrailingParams,
         exits.AtrTrailing,
         "price retraces N \u00d7 ATR from its best level since entry",
+        lookback=lambda p, tf: _WILDER_BARS * p.period + 1,
     ),
     _define(
         "channel_trailing",
@@ -211,6 +254,7 @@ _DEFINITIONS: Final = (
         exits.ChannelTrailingParams,
         exits.ChannelTrailing,
         "close breaks the N-bar low (long) / high (short)",
+        lookback=lambda p, tf: p.lookback + 1,
     ),
     _define(
         "opposite_signal",
@@ -219,6 +263,7 @@ _DEFINITIONS: Final = (
         exits.OppositeSignal,
         "the entry trigger fires in the other direction",
         requires=frozenset({"entry_signals"}),
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "time_stop",
@@ -226,6 +271,7 @@ _DEFINITIONS: Final = (
         exits.TimeStopParams,
         exits.TimeStop,
         "the trade has been open N bars",
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "session_end",
@@ -234,6 +280,7 @@ _DEFINITIONS: Final = (
         exits.SessionEnd,
         "the UTC time is reached",
         intraday_only=True,
+        lookback=lambda p, tf: 0,
     ),
     _define(
         "band_mid_target",
@@ -241,6 +288,7 @@ _DEFINITIONS: Final = (
         exits.BandMidTargetParams,
         exits.BandMidTarget,
         "price reaches the Bollinger middle band",
+        lookback=lambda p, tf: p.period,
     ),
     _define(
         "breakeven_after_r",
@@ -248,6 +296,7 @@ _DEFINITIONS: Final = (
         exits.BreakevenAfterRParams,
         exits.BreakevenAfterR,
         "moves the stop to entry once price reaches N \u00d7 risk (never closes on its own)",
+        lookback=lambda p, tf: 0,
     ),
 )
 

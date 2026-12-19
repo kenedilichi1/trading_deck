@@ -9,6 +9,9 @@ from typing import Final
 import pandas as pd
 
 NEW_YORK: Final = "America/New_York"
+# Trade dates on which FX is closed or barely trades: 25 December and 1 January. They are
+# not reported as missing data.
+HOLIDAYS: Final = frozenset({(12, 25), (1, 1)})
 # Shifting New York wall-clock time by 7 hours puts the 17:00 roll at midnight.
 _ROLL_SHIFT: Final = pd.Timedelta(hours=7)
 # A value stamped at a bar's close belongs with the bar, so a close exactly at the roll
@@ -39,7 +42,8 @@ def session_open(trade_date: date) -> pd.Timestamp:
 
 def missing_trade_days(index: pd.DatetimeIndex, start: datetime, end: datetime) -> list[date]:
     """Weekday (Mon to Fri) trade dates whose whole session lies in [start, end) and that
-    have no bar opening in it. `index` holds bar open times. Sessions cut by the window's
+    have no bar opening in it, except 25 December and 1 January (market holidays).
+    `index` holds bar open times. Sessions cut by the window's
     edges are not checked, so a window starting mid-session never reports a false gap.
     """
     first, last = pd.Timestamp(start), pd.Timestamp(end)
@@ -48,7 +52,8 @@ def missing_trade_days(index: pd.DatetimeIndex, start: datetime, end: datetime) 
     missing: list[date] = []
     while day <= last.date() + timedelta(days=1):
         whole_session = first <= session_open(day) and session_open(day + timedelta(1)) <= last
-        if day.weekday() < 5 and whole_session and day not in have:
+        open_day = day.weekday() < 5 and (day.month, day.day) not in HOLIDAYS
+        if open_day and whole_session and day not in have:
             missing.append(day)
         day += timedelta(days=1)
     return missing
