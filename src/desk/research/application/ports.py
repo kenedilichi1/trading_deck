@@ -20,3 +20,9 @@ class BarReader(Protocol):
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> pd.DataFrame: ...
+
+    def sources(
+        self, symbol: str, start: datetime | None = None, end: datetime | None = None
+    ) -> set[str]:
+        """Where the stored minute bars in [start, end) came from, e.g. {"dukascopy"}."""
+        ...

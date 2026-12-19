@@ -8,6 +8,7 @@ from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.calendar import trade_dates
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.research.application.backtest import (
+    BacktestRun,
     DataNotAvailable,
     NoBars,
     RiskAbovePolicy,
@@ -41,8 +42,13 @@ def make_spec(name: str = "candidate", fast: int = 20, **changes: Any) -> Strate
 class FakeStore:
     """Returns its whole frame whatever the range, so the use case must slice it itself."""
 
-    def __init__(self, frames: dict[tuple[str, Timeframe], pd.DataFrame]) -> None:
+    def __init__(
+        self,
+        frames: dict[tuple[str, Timeframe], pd.DataFrame],
+        sources: set[str] | None = None,
+    ) -> None:
         self.frames = frames
+        self.stored_sources = {"dukascopy"} if sources is None else sources
         self.calls: list[tuple[str, Timeframe, datetime | None, datetime | None]] = []
 
     def read(
@@ -54,6 +60,11 @@ class FakeStore:
     ) -> pd.DataFrame:
         self.calls.append((symbol, timeframe, start, end))
         return self.frames.get((symbol, timeframe), BARS.iloc[:0])
+
+    def sources(
+        self, symbol: str, start: datetime | None = None, end: datetime | None = None
+    ) -> set[str]:
+        return set(self.stored_sources)
 
 
 def test_backtest_bars_runs_the_engine_and_records_provenance() -> None:
@@ -206,7 +217,7 @@ def test_missing_days_are_counted_over_the_range_asked_for() -> None:
         make_spec(), store, FAKE_REGISTRY, BacktestConfig(), pair="EURUSD", start=start
     )
     assert run.missing_days == (date(2023, 12, 28), date(2023, 12, 29))
-    assert run.data_source is None
+    assert run.data_source == "dukascopy"  # labelled from the store's source records
 
 
 def test_complete_data_has_no_missing_days() -> None:
@@ -218,3 +229,26 @@ def test_period_is_reported_in_utc() -> None:
     run = backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig())
     assert run.first_bar.tzinfo is not None
     assert run.first_bar == datetime(2024, 1, 1, tzinfo=UTC)
+
+
+def _run_with_sources(sources: set[str]) -> BacktestRun:
+    spec = make_spec()
+    store = FakeStore({("EURUSD", spec.timeframe): BARS}, sources=sources)
+    return backtest_spec(spec, store, FAKE_REGISTRY, BacktestConfig(), pair="EURUSD")
+
+
+def test_run_is_labelled_with_the_stored_data_sources() -> None:
+    run = _run_with_sources({"dukascopy", "csv"})
+    assert run.data_source == "csv, dukascopy"
+
+
+def test_real_bid_ask_data_gives_no_cost_warning() -> None:
+    run = _run_with_sources({"dukascopy"})
+    assert run.data_warning is None or "assumed" not in run.data_warning
+
+
+@pytest.mark.parametrize("source", ["csv with assumed spread", "unknown"])
+def test_assumed_or_unknown_costs_are_warned_about(source: str) -> None:
+    run = _run_with_sources({"dukascopy", source})
+    assert run.data_warning is not None
+    assert "costs" in run.data_warning and source in run.data_warning

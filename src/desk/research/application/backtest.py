@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Final
 
 import pandas as pd
 
@@ -48,6 +49,10 @@ class DataNotAvailable(Exception):
     """The spec needs data the desk doesn't have yet (e.g. rate_differential before M4)."""
 
 
+# Stored data sources whose bid/ask spread is assumed or unknown (market_data's labels).
+ASSUMED_COST_SOURCES: Final = frozenset({"csv with assumed spread", "unknown"})
+
+
 @dataclass(frozen=True)
 class BacktestRun:
     spec: StrategySpec
@@ -66,7 +71,21 @@ class BacktestRun:
 
     @property
     def data_warning(self) -> str | None:
-        """A plain warning about trade dates without bars, or None when there are none."""
+        """Plain warnings about missing trade dates and assumed costs, or None."""
+        warnings = [w for w in (self._missing_days_warning(), self._cost_warning()) if w]
+        return "; ".join(warnings) or None
+
+    def _cost_warning(self) -> str | None:
+        sources = set((self.data_source or "").split(", "))
+        doubtful = sorted(sources & ASSUMED_COST_SOURCES)
+        if not doubtful:
+            return None
+        return (
+            f"costs are assumed, not real, on days from source {', '.join(doubtful)};"
+            " don't promote on these results"
+        )
+
+    def _missing_days_warning(self) -> str | None:
         days = self.missing_days
         if not days:
             return None
@@ -186,6 +205,8 @@ def backtest_spec(
     data_source: str | None = None,
 ) -> BacktestRun:
     bars = read_bars(store, pair, spec, start, end)
+    if data_source is None:
+        data_source = ", ".join(sorted(store.sources(pair, start, end))) or None
     return backtest_bars(
         spec, bars, pair, registry, config, start=start, end=end, data_source=data_source
     )
