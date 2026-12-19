@@ -80,17 +80,17 @@ Interfaces are in `blocks/base.py` (done). Each block is a params model plus a c
 
 Pure domain code: `run_backtest(strategy, bars, instrument, config) -> BacktestResult`, where `strategy` is the spec with its blocks built (`build_strategy(spec, registry)`). One position per strategy at a time.
 
-- **Entry:** a permitted signal (see "Permitted signals") at the close of bar i enters at the open of bar i+1 if the position will be flat then: flat at the close of bar i, or closing at the open of bar i+1 because an exit said `close` at bar i's close. The exit fills first, then the entry, so an `opposite_signal` reversal enters at the same open. A signal while the position stays open is recorded as skipped with reason `in_position`. The engine takes every close decision (exits, stops, targets, entries, skips) from `StrategySession`; it keeps fills, intrabar handling, sizing, costs and metrics.
+- **Entry:** a permitted signal (see "Permitted signals") at the close of bar i enters at the open of bar i+1 if the position will be flat then: flat at the close of bar i, or closing at the open of bar i+1 because an exit said `close` at bar i's close. The exit fills first, then the entry, so an `opposite_signal` reversal enters at the same open. A signal while the position stays open is recorded as skipped with reason `in_position`. The engine takes every close decision (exits, stops, targets, entries, skips) from `StrategySession`; it keeps fills, intrabar handling, costs and metrics, and calls the risk domain's sizing. With a risk policy it also simulates the policy's loss limits (see "Loss limits in backtests").
   - Long fills at `ask_open[i+1] + slippage`; short at `bid_open[i+1] - slippage`.
   - The initial stop comes from the stop rule (`signal_index=i`, the fill price). It must lie beyond the exit side's own price at that open: a long needs `stop < bid_open[i+1]`, a short `stop > ask_open[i+1]`. Otherwise (a stop inside the spread, which a broker would refuse) or when the stop isn't finite, the trade is skipped as `invalid_stop`. So the entry bar can never gap through its own stop.
   - A stop closer to the fill than `min_stop_pips` (default 1.0) is skipped as `stop_too_close`.
   - If both long and short fire at once, there is no trade (`both_directions`).
-- **Size:** a full stop-out without a gap costs at most `risk_pct` of equity, costs included, and the notional is capped by leverage.
-  - Loss per unit at the stop: `(|entry - stop| + slippage) * rate(stop exit price) + 2 * commission per unit`.
-  - Formula: `units = floor(min(equity * risk_pct / loss_per_unit, max_leverage * equity / (entry * rate(entry))) / unit_step) * unit_step`.
+- **Size:** a full stop-out without a gap costs at most `risk_pct` of equity, costs included, and the notional is capped by leverage. There is one formula: the engine calls `risk.domain.sizing.size_position` (Decimal, the risk manager's), converting floats at its boundary (prices and equity rounded to 1e-10, so float noise does not leak in). Research keeps no copy; `research/domain/sizing.py` only converts P&L to the account currency.
+  - Loss per unit at the stop, rounded up: `(|entry - stop| + slippage) * rate(stop exit price) + 2 * commission per unit`.
+  - Formula: `units = floor(min(equity * risk_pct / loss_per_unit, max_leverage * equity / (entry * rate(entry))) / unit_step) * unit_step`, every division rounded toward the smaller position, so `units * loss_per_unit <= budget` holds exactly.
   - Below `min_units`, the trade is skipped (`size_below_minimum`).
-  - Defaults: `risk_pct` 0.5, `max_leverage` 30 (the FCA/CySEC/ASIC retail cap on majors), `min_stop_pips` 1.0, account USD, start equity 10,000. `BacktestConfig` rejects `risk_pct` above 100.
-  - Conversion: if the quote currency is USD the rate is 1; if the base is USD, divide by the price. Anything else is an error in M1.
+  - Defaults: `risk_pct` 0.5, `max_leverage` 30 (the FCA/CySEC/ASIC retail cap on majors), `min_stop_pips` 1.0, account USD, start equity 10,000. `BacktestConfig` rejects `risk_pct` above 100. The engine's own `min_stop_pips` check (above) runs before sizing, in floats with a 1e-9 slack, so it is not repeated inside `size_position`.
+  - Conversion: if the quote currency is USD the rate is 1; if the base is USD, divide by the price. Anything else is an error in M1 (`risk.domain.sizing.UnsupportedConversion`).
   - R multiples stay relative to the price risk `|entry - stop|`, so a full stop-out is slightly worse than -1R after costs.
 - **Each bar while open** (the entry bar included, after the open). Longs are checked on bid prices; shorts are the mirror on ask.
   1. **Gap:** if `bid_open <= stop`, exit at `bid_open - slippage`.
@@ -125,3 +125,14 @@ Pure domain code: `run_backtest(strategy, bars, instrument, config) -> BacktestR
   - `desk backtest --baselines`
 
 Walk-forward, Optuna tuning and stress tests are M6.
+
+## Loss limits in backtests (M2)
+
+`run_backtest(..., policy=...)` simulates the risk policy's daily and weekly loss limits and its drawdown kill switch with a `RiskBook`, the way the live loop does (`research/domain/loss_limits.py`). Without a `policy` there are no limits. `backtest_bars`, `backtest_spec` and `compare_with_baselines` always pass theirs, so baselines run under the same limits as the candidate.
+
+- **When:** at every bar close, after the intrabar exits, the book takes the marked equity (as the loop refreshes the book at each strategy-bar close). The book starts at the first bar's open with the start equity. The day rolls at 17:00 New York and the week at the Sunday 17:00 New York open, as in `RiskBook`; the baseline is the equity at the first close after the roll.
+- **Blocked entries:** an entry decided at a close is dropped, and recorded as skipped (the signal's own time and side), while a limit is hit. Reasons, in the risk manager's order: `kill_switch` (the drawdown limit was hit at an earlier close), `daily_limit` (until the next trade date), `weekly_limit` (until the next week), then `kill_switch` for the drawdown limit itself. A reversal entry is blocked the same way; the closing exit still happens.
+- **Drawdown:** the kill switch engages at the first close where equity is at or below the peak less `max_drawdown_pct`, and blocks every entry for the rest of the run. Live it engages when an entry is evaluated, so the two differ only if equity recovers above the limit before the next signal.
+- **Open positions keep their stops** and their exit rules: a limit never closes a trade, as live.
+- **Result:** `BacktestResult.breaches` lists each breach (`limit` daily, weekly or drawdown; close `time`; marked `equity`), once per trade date, week or run. The report has a "Loss-limit breaches" section (markdown) and `limit_breaches` and `limit_warning` (JSON); `desk backtest` prints one `warning: loss limits hit: ...` line when any limit was hit. Skipped counts include the new reasons.
+- **Not modelled:** the per-currency cap, `max_open_trades` and news (one strategy, one pair, no event data in research).

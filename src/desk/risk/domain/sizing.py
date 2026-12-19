@@ -6,7 +6,7 @@ the account currency is capped at `max_leverage` x equity.
 
 Rounding always errs toward a smaller position: losses and notionals round up, budgets and
 unit counts round down. So `units x loss_per_unit <= budget` holds exactly, not just within
-float noise. research/domain/sizing.py is the same formula in floats.
+float noise. The backtest engine sizes through this module too (one formula).
 """
 
 from collections.abc import Iterator

@@ -283,6 +283,8 @@ def _print_run(run: BacktestRun, comparison: BaselineComparison | None, report: 
     )
     if run.data_warning is not None:
         print(f"  warning: {run.data_warning}")
+    if run.limit_warning is not None:
+        print(f"  warning: {run.limit_warning}")
     if comparison is not None:
         print(f"  {comparison.verdict}")
     print(f"  report: {report}")

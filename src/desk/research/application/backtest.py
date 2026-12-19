@@ -1,5 +1,6 @@
 """Backtest use cases: run a spec on stored or given bars, and compare it with the baselines."""
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -74,6 +75,27 @@ class BacktestRun:
         """Plain warnings about missing trade dates and assumed costs, or None."""
         warnings = [w for w in (self._missing_days_warning(), self._cost_warning()) if w]
         return "; ".join(warnings) or None
+
+    @property
+    def limit_warning(self) -> str | None:
+        """One line when the policy's loss limits were hit in the run, or None."""
+        breaches = self.result.breaches
+        if not breaches:
+            return None
+        counts = Counter(b.limit for b in breaches)
+        parts = [
+            f"{counts[limit]} {label}"
+            for limit, label in (
+                ("daily", "daily"),
+                ("weekly", "weekly"),
+                ("drawdown", "drawdown (kill switch)"),
+            )
+            if counts[limit]
+        ]
+        return (
+            f"loss limits hit: {', '.join(parts)}, first at {breaches[0].time.isoformat()};"
+            " new entries were blocked and open positions kept their stops"
+        )
 
     def _cost_warning(self) -> str | None:
         sources = set((self.data_source or "").split(", "))
@@ -162,7 +184,7 @@ def backtest_bars(
         last_bar=index[-1].to_pydatetime(),
         bars=len(bars),
         data_hash=bars_hash(bars),
-        result=run_backtest(strategy, bars, instrument, config),
+        result=run_backtest(strategy, bars, instrument, config, policy=policy),
         missing_days=tuple(missing_trade_days(index, window_start, window_end)),
         data_source=data_source,
     )

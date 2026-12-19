@@ -69,6 +69,11 @@ def report_data(run: BacktestRun, comparison: BaselineComparison | None) -> dict
         if comparison is None
         else {**asdict(comparison), "verdict": comparison.verdict},
         "skipped": dict(Counter(s.reason for s in result.skipped)),
+        "limit_warning": run.limit_warning,
+        "limit_breaches": [
+            {"limit": b.limit, "time": b.time.isoformat(), "equity": b.equity}
+            for b in result.breaches
+        ],
         "trades": [_trade_data(t) for t in result.trades],
         # The starting equity, then the last close of each FX trade date (17:00 NY roll).
         "equity_daily": [
@@ -125,6 +130,10 @@ def render_markdown(run: BacktestRun, comparison: BaselineComparison | None) -> 
         "",
         *_skipped_lines(run),
         "",
+        "## Loss-limit breaches",
+        "",
+        *_breach_lines(run, ccy),
+        "",
         "## Trades",
         "",
         *_trade_lines(result.trades),
@@ -159,6 +168,21 @@ def _skipped_lines(run: BacktestRun) -> list[str]:
     if not counts:
         return ["None."]
     return [f"- {reason}: {n}" for reason, n in sorted(counts.items())]
+
+
+def _breach_lines(run: BacktestRun, ccy: str) -> list[str]:
+    breaches = run.result.breaches
+    if not breaches:
+        return ["None."]
+    return [
+        "The policy's loss limits were simulated at each bar close. After a breach new entries"
+        " were blocked (daily: until the next trade date; weekly: until the next week; drawdown:"
+        " for the rest of the run); open positions kept their stops.",
+        "",
+        f"| Limit | Time (UTC) | Equity ({ccy}) |",
+        "|---|---|---|",
+        *(f"| {b.limit} | {b.time:%Y-%m-%d %H:%M} | {b.equity:,.2f} |" for b in breaches),
+    ]
 
 
 def _trade_lines(trades: tuple[Trade, ...]) -> list[str]:

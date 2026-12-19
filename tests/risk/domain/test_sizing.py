@@ -8,7 +8,6 @@ from decimal import Decimal, localcontext
 import pytest
 
 from desk.market_data.domain.instrument import INSTRUMENTS, Instrument
-from desk.research.domain import sizing as research
 from desk.risk.domain.sizing import (
     Sizing,
     UnsupportedConversion,
@@ -319,55 +318,3 @@ def test_a_stop_out_without_a_gap_never_loses_more_than_the_budget(seed: int) ->
             assert notional <= lev * equity
         assert sizing.units % instrument.unit_step == 0
         assert sizing.units == 0 or sizing.units >= instrument.min_units
-
-
-@pytest.mark.parametrize("seed", range(10))
-def test_matches_the_research_float_formula(seed: int) -> None:
-    rng = random.Random(1000 + seed)
-    for _ in range(200):
-        case = _random_case(rng)
-        instrument = case["instrument"]
-        assert isinstance(instrument, Instrument)
-        side, entry, stop = case["side"], case["entry"], case["stop"]
-        assert isinstance(side, Side)
-        assert isinstance(entry, Decimal) and isinstance(stop, Decimal)
-        equity, risk_pct = case["equity"], case["risk_pct"]
-        lev, slip, comm = case["max_leverage"], case["slippage_pips"], case["commission_per_lot"]
-        assert isinstance(equity, Decimal) and isinstance(risk_pct, Decimal)
-        assert isinstance(lev, Decimal)
-        assert isinstance(slip, Decimal) and isinstance(comm, Decimal)
-
-        per_unit = stop_out_loss_per_unit(
-            instrument,
-            "USD",
-            side=side,
-            entry=entry,
-            stop=stop,
-            slippage_pips=slip,
-            commission_per_lot=comm,
-        )
-        rate = research.quote_to_account(instrument, "USD")
-        float_per_unit = research.stop_out_loss_per_unit(
-            float(entry),
-            float(stop),
-            slippage=float(slip * instrument.pip_size),
-            commission_per_unit=float(comm) / 100_000,
-            rate=rate,
-        )
-        assert float(per_unit) == pytest.approx(float_per_unit, rel=1e-9)
-
-        notional = notional_per_unit(instrument, "USD", entry)
-        units = min(
-            units_for_risk(equity * risk_pct / 100, per_unit, unit_step=instrument.unit_step),
-            units_for_leverage(equity, lev, notional, unit_step=instrument.unit_step),
-        )
-        float_units = research.position_units(
-            float(equity),
-            float(risk_pct),
-            float_per_unit,
-            notional_per_unit=float(entry) * rate(float(entry)),
-            max_leverage=float(lev),
-            unit_step=instrument.unit_step,
-        )
-        # Research rounds up within 1e-9 of a whole step to absorb float noise.
-        assert abs(units - float_units) <= instrument.unit_step
