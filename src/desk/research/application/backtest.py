@@ -134,12 +134,11 @@ def backtest_bars(
     start: datetime | None = None,
     end: datetime | None = None,
     data_source: str | None = None,
-    policy: RiskPolicy | None = None,
+    policy: RiskPolicy,
 ) -> BacktestRun:
-    """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. With a
-    `policy`, a config risking more per trade than its max_risk_pct is refused."""
-    if policy is not None:
-        check_risk(config, policy)
+    """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. A config
+    risking more per trade than the policy's max_risk_pct is refused (RiskAbovePolicy)."""
+    check_risk(config, policy)
     instrument = get_instrument(pair)
     unmet = check_spec(spec, registry).unmet_data
     if unmet:
@@ -210,12 +209,22 @@ def backtest_spec(
     start: datetime | None = None,
     end: datetime | None = None,
     data_source: str | None = None,
+    policy: RiskPolicy,
 ) -> BacktestRun:
+    check_risk(config, policy)  # before any data is read
     bars = read_bars(store, pair, spec, start, end)
     if data_source is None:
         data_source = stored_sources(store, pair, start, end)
     return backtest_bars(
-        spec, bars, pair, registry, config, start=start, end=end, data_source=data_source
+        spec,
+        bars,
+        pair,
+        registry,
+        config,
+        start=start,
+        end=end,
+        data_source=data_source,
+        policy=policy,
     )
 
 
@@ -225,14 +234,18 @@ def compare_with_baselines(
     baselines: Sequence[StrategySpec],
     registry: Mapping[str, BlockDefinition],
     config: BacktestConfig,
+    *,
+    policy: RiskPolicy,
 ) -> BaselineComparison:
     """Run each baseline with the run's pair and timeframe on the same bars; the best by net
-    P&L is the one to beat. Baselines needing unavailable data are left out."""
+    P&L is the one to beat. Baselines needing unavailable data are left out. The baselines
+    run under the same risk ceiling as the candidate."""
+    check_risk(config, policy)
     nets: dict[str, float] = {}
     for baseline in baselines:
         if not _comparable(baseline, run, registry):
             continue
-        result = backtest_bars(baseline, bars, run.pair, registry, config)
+        result = backtest_bars(baseline, bars, run.pair, registry, config, policy=policy)
         nets[baseline.name] = result.result.metrics.net_pnl
     best = max(sorted(nets), key=lambda name: nets[name], default=None)
     candidate_net = run.result.metrics.net_pnl

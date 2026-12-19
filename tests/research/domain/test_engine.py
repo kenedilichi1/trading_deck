@@ -609,21 +609,27 @@ def test_a_signal_on_the_last_bar_never_fills() -> None:
 # --- end of data, conversion ---------------------------------------------------------------
 
 
-def test_long_still_open_at_the_end_closes_at_the_last_bid_close() -> None:
+def test_long_still_open_at_the_end_closes_at_the_last_bid_close_less_slippage() -> None:
     result, _ = run([FLAT, UP], long_at(0))
     trade = only_trade(result)
     assert trade.exit_reason == "end_of_data"
-    assert trade.exit_price == pytest.approx(1.1020)
-    # (1.1020 - 1.10012) * 23,000 = 43.24, less 1.61.
-    assert trade.pnl == pytest.approx(41.63, abs=0.005)
-    assert result.equity.iloc[-1] == pytest.approx(10_041.63)
+    assert trade.exit_price == pytest.approx(1.10198)  # bid close 1.1020 less 0.2 pip
+    # (1.10198 - 1.10012) * 23,000 = 42.78, less 1.61.
+    assert trade.pnl == pytest.approx(41.17, abs=0.005)
+    assert result.equity.iloc[-1] == pytest.approx(10_041.17)
 
 
-def test_short_still_open_at_the_end_closes_at_the_last_ask_close() -> None:
+def test_short_still_open_at_the_end_closes_at_the_last_ask_close_plus_slippage() -> None:
     result, _ = run([FLAT, FLAT], short_at(0))
     trade = only_trade(result)
     assert trade.exit_reason == "end_of_data"
-    assert trade.exit_price == pytest.approx(1.1001)
+    assert trade.exit_price == pytest.approx(1.10012)  # ask close 1.1001 plus 0.2 pip
+
+
+def test_the_end_of_data_exit_without_slippage_is_the_plain_close() -> None:
+    config = BacktestConfig(costs=CostModel(slippage_pips=0.0))
+    result, _ = run([FLAT, UP], long_at(0), config=config)
+    assert only_trade(result).exit_price == pytest.approx(1.1020)
 
 
 def test_usd_base_pair_converts_pnl_at_the_exit_price() -> None:
@@ -635,8 +641,10 @@ def test_usd_base_pair_converts_pnl_at_the_exit_price() -> None:
     # A stop-out exits at 149.710: 0.302 JPY per unit at 149.71 plus 0.00007 USD of
     # commission = 0.0020872 USD per unit; 50 USD / 0.0020872 = 23,955 -> 23,000 units.
     assert trade.units == 23_000
-    # (151.0 - 150.012) * 23,000 = 22,724 JPY at 151.0 = 150.49 USD, less 1.61.
-    assert trade.pnl == pytest.approx(22_724 / 151.0 - 1.61, abs=0.005)
+    # The end-of-data exit is the close 151.0 less 0.2 pip: 150.998.
+    # (150.998 - 150.012) * 23,000 = 22,678 JPY at 150.998 = 150.19 USD, less 1.61.
+    assert trade.exit_price == pytest.approx(150.998)
+    assert trade.pnl == pytest.approx(22_678 / 150.998 - 1.61, abs=0.005)
 
 
 def test_cross_pairs_are_refused() -> None:

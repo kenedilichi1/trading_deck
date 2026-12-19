@@ -205,7 +205,7 @@ class _ResearchCli:
             comparison = (
                 None
                 if baselines is None
-                else compare_with_baselines(run, bars, baselines, registry, config)
+                else compare_with_baselines(run, bars, baselines, registry, config, policy=policy)
             )
         except (NoBars, DataNotAvailable, RiskAbovePolicy, KeyError) as e:
             _err(f"{spec.name} {pair}: {e}")

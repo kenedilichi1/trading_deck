@@ -14,13 +14,15 @@ from desk.research.domain.config import BacktestConfig
 from desk.research.infrastructure.report import REPORTS_DIR, write_report
 from desk.shared.infrastructure.paths import REPO_ROOT
 from tests.fake_blocks import FAKE_REGISTRY
-from tests.research.application.test_backtest import BARS, make_spec
+from tests.research.application.test_backtest import BARS, POLICY, make_spec
 
 NOW = datetime(2026, 12, 19, 10, 15, 30, tzinfo=UTC)
 
 
 def a_run() -> BacktestRun:
-    return backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig())
+    return backtest_bars(
+        make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig(), policy=POLICY
+    )
 
 
 def test_default_folder() -> None:
@@ -99,7 +101,7 @@ def test_baseline_verdict_is_stated_plainly(tmp_path: Path) -> None:
     config = BacktestConfig()
     run = a_run()
     baselines = [make_spec("base_a", fast=10)]
-    comparison = compare_with_baselines(run, BARS, baselines, FAKE_REGISTRY, config)
+    comparison = compare_with_baselines(run, BARS, baselines, FAKE_REGISTRY, config, policy=POLICY)
     md, js = write_report(run, comparison, tmp_path, NOW)
     assert comparison.verdict in md.read_text()
     assert json.loads(js.read_text())["baseline_comparison"]["verdict"] == comparison.verdict
