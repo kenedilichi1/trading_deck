@@ -210,3 +210,22 @@ def test_fills_since_filters_by_time_and_needs_aware_time() -> None:
     assert [f.reason for f in broker.fills_since(T0 + timedelta(minutes=1))] == ["close"]
     with pytest.raises(ValueError, match="aware"):
         broker.fills_since(datetime(2026, 12, 1))  # noqa: DTZ001
+
+
+def test_order_status_never_seen_open_closed() -> None:
+    broker = make_broker()
+    assert broker.order_status("o1") == "never_seen"
+    position = broker.place_market_order(order())
+    assert broker.order_status("o1") == "open"
+    broker.close_position(position.id)
+    assert broker.order_status("o1") == "closed"
+
+
+def test_order_status_after_rejection_and_stop_out() -> None:
+    broker = make_broker()
+    with pytest.raises(OrderRejected):
+        broker.place_market_order(order(stop_price=D("1.10500")))
+    assert broker.order_status("o1") == "never_seen"
+    broker.place_market_order(order(client_id="o2"))
+    broker.on_quote(quote("1.09000", "1.09010", minutes=1))
+    assert broker.order_status("o2") == "closed"

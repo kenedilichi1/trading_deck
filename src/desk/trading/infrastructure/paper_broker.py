@@ -18,7 +18,7 @@ from desk.market_data.domain.instrument import Instrument, get_instrument
 from desk.market_data.domain.quote import Quote
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
-from desk.trading.application.ports import DuplicateOrder, OrderRejected
+from desk.trading.application.ports import DuplicateOrder, OrderRejected, OrderStatus
 from desk.trading.domain.account import AccountState
 from desk.trading.domain.fill import Fill, FillReason
 from desk.trading.domain.order import OrderRequest
@@ -110,6 +110,12 @@ class PaperBroker:
     def position_for_client(self, client_id: str) -> Position | None:
         position_id = self._accepted.get(client_id)
         return None if position_id is None else self._positions.get(position_id)
+
+    def order_status(self, client_id: str) -> OrderStatus:
+        position_id = self._accepted.get(client_id)
+        if position_id is None:
+            return "never_seen"
+        return "open" if position_id in self._positions else "closed"
 
     def fills_since(self, time: datetime) -> tuple[Fill, ...]:
         if time.tzinfo is None:
