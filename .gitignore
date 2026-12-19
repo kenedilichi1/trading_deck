@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+build/
+
+# Runtime state: database, logs, kill-switch flag
+runtime/
+
+# Market data and backtest output (large, reproducible)
+data/
+reports/
+
+# Secrets and local settings
+.env
+.env.*
+.claude/settings.local.json
+
+# Frontend
+node_modules/
+
+.DS_Store

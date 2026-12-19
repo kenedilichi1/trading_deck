@@ -1,0 +1,23 @@
+name: ema_crossover
+version: 1
+source: "Classic EMA crossover with long-term trend filter"
+pairs: [EURUSD]
+timeframe: H4
+direction: both
+entry:
+  block: ma_cross
+  params: {fast: 20, slow: 50, ma_type: ema}
+filters:
+  - block: trend_filter
+    params: {period: 200, ma_type: sma, timeframe: same}
+stop:
+  block: atr_stop
+  params: {period: 14, multiple: 2.0}
+exits:
+  - block: opposite_signal
+    params: {}
+tunable:
+  entry.params.fast: [10, 30]
+  entry.params.slow: [40, 100]
+  stop.params.multiple: [1.5, 3.0]
+missing_blocks: []

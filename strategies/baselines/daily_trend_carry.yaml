@@ -1,0 +1,24 @@
+name: daily_trend_carry
+version: 1
+source: "Classic daily trend-following, only in the direction that earns carry"
+pairs: [EURUSD]
+timeframe: D1
+direction: both
+entry:
+  block: trend_direction
+  params: {period: 200, ma_type: sma}
+filters:
+  - block: carry_filter
+    params: {min_diff_pct: 0.0}
+stop:
+  block: atr_stop
+  params: {period: 20, multiple: 3.0}
+exits:
+  - block: opposite_signal
+    params: {}
+  - block: atr_trailing
+    params: {period: 20, multiple: 4.0}
+tunable:
+  entry.params.period: [100, 250]
+  stop.params.multiple: [2.0, 4.0]
+missing_blocks: []

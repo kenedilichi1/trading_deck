@@ -1,0 +1,25 @@
+name: bollinger_reversion
+version: 1
+source: "Classic Bollinger Band mean reversion in ranging markets"
+pairs: [EURUSD]
+timeframe: H1
+direction: both
+entry:
+  block: band_reversion
+  params: {period: 20, std: 2.0}
+filters:
+  - block: adx_regime
+    params: {period: 14, threshold: 20, regime: ranging}
+stop:
+  block: atr_stop
+  params: {period: 14, multiple: 1.5}
+exits:
+  - block: band_mid_target
+    params: {period: 20}
+  - block: time_stop
+    params: {bars: 24}
+tunable:
+  entry.params.std: [1.5, 3.0]
+  filters.0.params.threshold: [15, 30]
+  stop.params.multiple: [1.0, 2.5]
+missing_blocks: []

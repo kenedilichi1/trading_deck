@@ -1,0 +1,11 @@
+services:
+  desk:
+    build: .
+    image: trading-desk
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./config:/app/config:ro      # risk limits: read-only inside the container
+      - ./strategies:/app/strategies:ro
+      - ./runtime:/app/runtime       # database, logs, kill flag

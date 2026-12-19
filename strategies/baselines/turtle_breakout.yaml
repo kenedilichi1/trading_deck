@@ -1,0 +1,21 @@
+name: turtle_breakout
+version: 1
+source: "Classic Turtle System 1 (20-day breakout, 10-day exit, 2N stop)"
+pairs: [EURUSD]
+timeframe: D1
+direction: both
+entry:
+  block: channel_breakout
+  params: {lookback: 20}
+filters: []
+stop:
+  block: atr_stop
+  params: {period: 20, multiple: 2.0}
+exits:
+  - block: channel_trailing
+    params: {lookback: 10}
+tunable:
+  entry.params.lookback: [10, 55]
+  exits.0.params.lookback: [5, 20]
+  stop.params.multiple: [1.5, 3.0]
+missing_blocks: []

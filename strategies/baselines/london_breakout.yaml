@@ -1,0 +1,26 @@
+name: london_breakout
+version: 1
+source: "Classic London open breakout of the Asian-session range"
+pairs: [EURUSD]
+timeframe: M15
+direction: both
+entry:
+  block: range_breakout
+  params: {range_start: "00:00", range_end: "07:00", entry_until: "10:00", buffer_pips: 2}
+filters:
+  - block: spread_max
+    params: {max_pips: 1.5}
+  - block: day_of_week
+    params: {days: [Mon, Tue, Wed, Thu, Fri]}
+stop:
+  block: channel_opposite
+  params: {buffer_pips: 2}
+exits:
+  - block: fixed_rr_target
+    params: {r_multiple: 1.5}
+  - block: session_end
+    params: {time: "16:00"}
+tunable:
+  entry.params.buffer_pips: [0, 5]
+  exits.0.params.r_multiple: [1.0, 3.0]
+missing_blocks: []

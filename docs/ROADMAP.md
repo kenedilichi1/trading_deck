@@ -1,0 +1,72 @@
+# Roadmap
+
+Each milestone ends with a demo for the owner and a go/no-go before the next starts. `pm` writes each milestone's task list here when it begins.
+
+| # | Milestone | Done when | Status |
+|---|---|---|---|
+| M0 | Foundations | Repo, tooling, CI, shared data formats, paper broker, database | In progress |
+| M1 | Data + building blocks | EUR/USD history, indicators, all building blocks, strategy validator, first starter strategies backtested | |
+| M2 | Risk + execution + journal | Risk engine, replay runs end to end, journal, kill switch | |
+| M3 | Dashboard v1 | Overview, Decisions, Journal, System pages; kill switch in the UI | |
+| M4 | Algorithmic desk + news engine | Scrapers, shock detector, scorers, confluence, devil's advocate, desk head, News page | |
+| M5 | Broker demo live | cTrader demo account, on the Mac then the Linux server, running unattended for 2 weeks, runbook | |
+| M6 | Research lab | Strategy inbox workflow, full starter pack, walk-forward + stress tests, Strategies page with owner approval | |
+| M7 | Expansion | GBP/USD and USD/JPY, per-currency exposure, multi-strategy view | |
+| M8 | Optional LLM brain | Only if budget allows and a demo A/B test shows it helps | |
+
+Small real money comes only after a strategy holds up on demo, with an amount the owner can afford to lose completely.
+
+## M0 — Foundations
+
+- [x] Repo, git, layout, CLAUDE.md, build-team agents (`.claude/agents/`)
+- [x] Tooling: uv, ruff, mypy strict, pytest
+- [x] Docker: `Dockerfile` + `compose.yaml`; config mounted read-only; `make docker-check`
+- [x] CI: GitHub Actions (needs a GitHub remote to run)
+- [x] `config/risk.yaml` with a validated, fail-closed loader (`src/desk/risk/infrastructure/policy_file.py`)
+- [x] Strategy intake: `strategies/PROMPT.md`, `strategies/inbox/`, five baseline configs
+- [x] DDD structure: bounded contexts with domain/application/infrastructure layers, enforced by import-linter in CI ([ARCHITECTURE.md](ARCHITECTURE.md))
+- [x] Shared data formats: `Money`, instruments, quotes, bars, signals, orders, positions, fills, account state, assessments, risk verdicts, decisions
+- [x] Paper broker behind the `Broker` port the cTrader adapter will implement (stops tighten-only, idempotent client ids, money in cents)
+- [x] SQLite (WAL) with numbered migrations; `Journal` port with a SQLite adapter (replays are no-ops, conflicts raise)
+- [x] `desk` CLI: `check`, `init-db`
+- [x] Reviewer findings fixed test-first
+- [x] Risk-officer sign-off (APPROVE after fixes; kill-switch check now fails closed)
+- [ ] Owner demo + go/no-go for M1
+
+### M0 demo (for the owner, about 10 minutes)
+
+1. `make check`: lint, import contracts (4 kept), mypy, 114 tests, all green.
+2. `uv run desk check`: shows DEMO mode, EURUSD only, 0.5% (max 1%), the 2/5/10% loss limits, kill switch off.
+3. `touch runtime/KILL && uv run desk check`: kill switch shows ENGAGED. Then `rm runtime/KILL` (only you clear it).
+4. Copy `config/risk.yaml` to a temporary file, add a second `max_risk_pct: 50` line under `per_trade`, then run `uv run desk check --risk-config <copy>`. It must refuse with "no trading allowed".
+5. `make docker-check`: the same checks inside the container, with config mounted read-only; creates `runtime/desk.db`.
+6. Skim `docs/ARCHITECTURE.md` (contexts and glossary) and `tests/trading/infrastructure/test_paper_broker.py` (how the paper broker fills, stops and rejects).
+
+Not in M0 by design: no market data, strategies, risk manager or trading loop yet. Those are M1 and M2.
+
+## M1 — notes carried from M0
+
+- Market history goes in Parquet files under `data/`, not SQLite. SQLite holds desk state only.
+- Paper broker gaps to close before M2 replays rely on it: margin and stop-out, swap/financing, stale-quote refusal.
+
+## M2 — carried from the M0 reviews
+
+- Sizing in `Decimal`: `units <= floor(full_units * size_multiplier)` and never above `max_risk_pct` of equity; test that size never grows from strategy → desk → risk.
+- The order's stop must equal or be tighter than the signal's stop.
+- Order intent table: record the client_id before sending; outcome `rejected_by_broker`; reconcile `OrderStatusUnknown` via `position_for_client` and `fills_since`.
+- Risk state tables (day-start/week-start equity, peak equity) that survive restarts; startup reconciliation from the broker.
+- `desk kill` CLI; domain events (`OrderFilled`, `StopLossHit`, `LossLimitBreached`, `KillSwitchEngaged`).
+- Risk manager rules not yet built: reject pairs outside `allowed_pairs`; check the kill switch before every order and at startup; sum per-currency exposure across open positions; refuse orders on stale quotes; apply news blackout and shock rules.
+- Order status on the Broker port: `position_for_client` can't tell "never accepted" from "accepted and closed"; reconcile via `fills_since` by client_id or add an order-status query, so a caller never resends under a new client_id.
+- The replay runner creates a fresh paper `account_id` per run (fill ids restart at F1; reuse raises `JournalConflict`).
+- `DESK_ROOT` must be absolute (reject relative values at startup).
+- M5: cTrader market orders take relative stops, so verify the stop after each fill with a slippage tolerance and close at once if it is missing.
+
+## Owner checklist (open questions from the plan)
+
+- [ ] Pick a broker that offers cTrader (ideally MT5 too): regulated (FCA, CySEC or ASIC), checked against Nigeria's SEC, good EUR/USD spreads, smooth deposits and withdrawals from Nigeria, automated trading allowed.
+- [ ] Register the cTrader Open API app a week before M5 (approval can take up to ~48h); choose a small Linux server for later.
+- [ ] Choose news and calendar sources whose terms allow automated access.
+- [ ] Choose the alert channel for shock alerts (Telegram or email).
+- [ ] Confirm the risk numbers in `config/risk.yaml`, especially the lines marked OWNER-TODO.
+- [ ] Start collecting strategies in `strategies/inbox/` with `strategies/PROMPT.md`.
