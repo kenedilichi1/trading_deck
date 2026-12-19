@@ -41,3 +41,9 @@ def test_init_db_migrates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert main(["init-db", "--db", str(db)]) == 0
     assert db.exists()
     assert "schema version 1" in capsys.readouterr().out
+
+
+def test_data_commands_are_wired(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(["data", "status", "--symbol", "EURUSD", "--root", str(tmp_path)])
+    assert code in (0, 1)  # an empty store may report "nothing stored"
+    assert "EURUSD" in capsys.readouterr().out

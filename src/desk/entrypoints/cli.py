@@ -1,9 +1,10 @@
-"""Command line: `desk check` and `desk init-db`."""
+"""Command line: `desk check`, `desk init-db`, `desk data ...`."""
 
 import argparse
 import sys
 from pathlib import Path
 
+from desk.entrypoints import data_cli
 from desk.risk.infrastructure.policy_file import (
     RISK_POLICY_PATH,
     RiskPolicyError,
@@ -55,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     init_db = commands.add_parser("init-db", help="create or migrate the database")
     init_db.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     init_db.set_defaults(handler=_init_db)
+
+    data_cli.register(commands)
 
     args = parser.parse_args(argv)
     code: int = args.handler(args)
