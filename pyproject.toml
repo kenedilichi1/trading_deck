@@ -4,6 +4,10 @@ version = "0.1.0"
 description = "Personal algorithmic forex trading desk (private)."
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.27",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=17",
     "pydantic>=2.9",
     "pyyaml>=6.0",
 ]
@@ -15,8 +19,10 @@ desk = "desk.entrypoints.cli:main"
 dev = [
     "import-linter>=2.18",
     "mypy>=1.13",
+    "pandas-stubs>=3.1.2.261202",
     "pytest>=8.3",
     "ruff>=0.8",
+    "ta-lib>=0.6",
     "types-PyYAML>=6.0",
 ]
 
@@ -54,7 +60,7 @@ name = "Contexts depend only on contexts below them"
 type = "layers"
 layers = [
     "desk.entrypoints",
-    "desk.journal",
+    "desk.journal | desk.research",
     "desk.risk",
     "desk.assessment",
     "desk.strategies | desk.trading",
@@ -73,6 +79,7 @@ containers = [
     "desk.risk",
     "desk.trading",
     "desk.journal",
+    "desk.research",
 ]
 layers = ["(infrastructure)", "(application)", "(domain)"]
 
@@ -80,12 +87,12 @@ layers = ["(infrastructure)", "(application)", "(domain)"]
 name = "Domain layers do no I/O and know no adapters"
 type = "forbidden"
 source_modules = ["desk.*.domain"]
-forbidden_modules = ["desk.*.application", "desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx"]
+forbidden_modules = ["desk.*.application", "desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Application layers know no adapters"
 type = "forbidden"
 source_modules = ["desk.*.application"]
-forbidden_modules = ["desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml"]
+forbidden_modules = ["desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow"]
 allow_indirect_imports = true

@@ -1,0 +1,94 @@
+# M1 design: data, building blocks, backtests
+
+The contract the M1 work is built against. If code and this document disagree, fix one of them in the same change.
+
+Decisions taken with the owner: price history comes from **Dukascopy** (free bid and ask minute candles), and backtests use **our own bar-by-bar engine**, not vectorbt, so the same block code runs in backtest, replay and live. Indicators are our own numpy/pandas code, checked against TA-Lib in tests (TA-Lib is a dev dependency only).
+
+## Bar frame (`market_data/domain/bars.py`, done)
+
+A pandas DataFrame with a UTC `DatetimeIndex` named `time` holding the bar's **open** time, strictly increasing. Columns are float64: `bid_open bid_high bid_low bid_close ask_open ask_high ask_low ask_close volume`. `validate_bars` enforces this; every producer calls it, and every consumer may assume it. Research works in float64. `Decimal` stays at the broker boundary.
+
+## Market data (`market_data`)
+
+- **Source port** (`application/ports.py`): `MinuteBarSource.minute_bars(symbol, day: date) -> bar frame`. It returns that UTC day's M1 bars, which may be empty (weekends, holidays).
+- **Store port:** `BarStore.write(symbol, timeframe, bars)`, `BarStore.read(symbol, timeframe, start=None, end=None)`, `BarStore.days(symbol) -> set[date]` (M1 days already stored).
+- **Ingest use case** (`application/ingest.py`): fetch only missing days between `start` and `end` (idempotent and resumable), store M1, then rebuild M15/H1/H4/D1. Returns a report: days fetched, days empty, days failed.
+- **Resampling** (`domain/resample.py`): M15 and H1 align to UTC. **H4 and D1 align to the New York close** (17:00 America/New_York, DST-aware): D1 runs 17:00 NY → 17:00 NY, giving five bars a week, and H4 bars start at 17:00 NY plus multiples of 4h. Aggregation: open = first, high = max, low = min, close = last (for bid and ask separately), volume = sum. Periods with no M1 bars are dropped, never filled.
+- **Dukascopy adapter** (`infrastructure/dukascopy.py`):
+  - Files: `https://datafeed.dukascopy.com/datafeed/{SYMBOL}/{YYYY}/{MM-1:02d}/{DD:02d}/{BID|ASK}_candles_min_1.bi5`. The month is zero-based.
+  - Format: LZMA-compressed, 24-byte big-endian records `(seconds_from_day_start: int32, open, close, low, high: int32 in points, volume: float32)`. Points are 1e-5 for 5-digit pairs and 1e-3 for JPY pairs.
+  - The field order is from public documentation and not yet checked against a live file. The decoder validates OHLC consistency, so a wrong order fails loudly.
+  - Behaviour: join BID and ASK on time; httpx with timeout, retries with backoff and a polite rate limit; cache raw `.bi5` files under `data/raw/dukascopy/`. A missing file or a zero-length body means "no bars".
+- **CSV adapter:** reads M1 bid (and optionally ask) CSVs, such as HistData or broker exports. Without ask prices, ask = bid + a configured fixed spread.
+- **Parquet store** (`infrastructure/parquet_store.py`): `data/bars/{SYMBOL}/{TF}/{YYYY}.parquet`.
+- **Tests** use recorded or synthesised fixtures, never the network.
+
+## Building blocks (`strategies/domain/blocks/`)
+
+Interfaces are in `blocks/base.py` (done). Each block is a params model plus a class, registered in `blocks/registry.py` as `BLOCKS: dict[str, BlockDefinition]`. The 26 blocks, their names, parameters and defaults are exactly the catalogue in `strategies/PROMPT.md`, and a test parses PROMPT.md's tables and compares them to the registry.
+
+- **Indicators** (`strategies/domain/indicators.py`): SMA, EMA, Wilder ATR, Wilder RSI, ADX, Bollinger bands, Donchian highest/lowest, swing high/low. All computed on bid prices, with NaN during warm-up. Each one is tested against TA-Lib.
+- **No lookahead, proven per block:** for random cut points t, a block computed on `bars[:t+1]` gives the same value at t as one computed on the full frame. One generic property test covers every registered block.
+- **Signals during warm-up** (indicator NaN) are False. Filters during warm-up don't permit.
+- **Times** are UTC `HH:MM`. A bar's time of day is its open time.
+  - `session_window` permits bars whose open time is in `[start, end)`.
+  - `range_breakout` builds each day's range from bars opening in `[range_start, range_end)` and signals on bars opening in `[range_end, entry_until)` whose close breaks the range (plus the buffer). It fires at most once per side per day, and exposes `range_high/range_low`.
+  - `session_end` closes a trade when the next bar would open at or after `time`.
+- **Requirements:**
+  - `channel_opposite` requires range levels, so it pairs with `channel_breakout` or `range_breakout` only.
+  - `opposite_signal` requires entry signals.
+  - `carry_filter` requires `rate_differential`. No rate data exists until M4, so the validator reports it as "needs data not available yet" and the carry baseline is skipped in M1.
+
+## Strategy spec and validator (`strategies`)
+
+- `StrategySpec` (domain) is the YAML config in PROMPT.md's format. Validation covers:
+  - known block names of the right kind, and params that pass each block's params model;
+  - 1 to 4 `tunable` paths, each resolving to a numeric param, with `low < high` and the configured value inside `[low, high]`;
+  - pairs known to `INSTRUMENTS`;
+  - block requirements met;
+  - `missing_blocks` listed back.
+- The YAML loader (infrastructure) rejects duplicate keys.
+- `validate_inbox` (application) checks every `*.yaml` in a folder and returns one report per file: ok or errors, missing blocks, unmet data needs, and the baseline to beat (same pair and timeframe).
+
+## Backtest engine (`research`)
+
+Pure domain code: `run_backtest(spec, bars, instrument, config) -> BacktestResult`. One position per strategy at a time.
+
+- **Entry:** when flat and `entries.long[i] & permits.long[i]` (or short) at the close of bar i, enter at the open of bar i+1.
+  - Long fills at `ask_open[i+1] + slippage`; short at `bid_open[i+1] - slippage`.
+  - The initial stop comes from the stop rule (`signal_index=i`, the fill price). A stop on the wrong side of the fill means the trade is skipped and recorded as skipped.
+  - If both long and short fire at once, there is no trade.
+- **Size:**
+  - Formula: `units = floor(equity * risk_pct / (|entry - stop| * quote_to_account_rate) / unit_step) * unit_step`.
+  - Below `min_units`, the trade is skipped.
+  - Defaults: `risk_pct` 0.5, account USD, start equity 10,000.
+  - Conversion: if the quote currency is USD the rate is 1; if the base is USD, divide by the price. Anything else is an error in M1.
+- **Each bar while open** (the entry bar included, after the open). Longs are checked on bid prices; shorts are the mirror on ask.
+  1. **Gap:** if `bid_open <= stop`, exit at `bid_open - slippage`.
+  2. **Stop:** if `bid_low <= stop`, exit at `stop - slippage`.
+  3. **Target:** if `bid_high >= target`, exit at `target`.
+
+  A stop and a target in the same bar means the **stop is assumed first**, conservatively. A gap check doesn't apply on the entry bar.
+- **At the close of each bar while open:**
+  - Update `best_price`, then call every exit's `on_close` in spec order.
+  - Any `close` means exit at the next open at market.
+  - Stops: the engine applies the tightest of the current stop and all proposals, and never widens.
+  - Targets: the one nearest the price wins.
+- **Costs:**
+  - Spread comes from the bid/ask data.
+  - `commission_per_lot` is 3.5 USD per side per 100k units by default.
+  - `slippage_pips` is 0.2 by default.
+  - Swap is not modelled (it lands in M6; it flatters carry).
+- **End of data:** an open trade closes at the last `bid_close` (long) or `ask_close` (short), with reason `end_of_data`.
+- **Output:**
+  - Trades: signal time, entry and exit time and price, side, units, initial stop, exit reason, P&L in USD and R, commission.
+  - The equity curve, marked to market at each close.
+  - Metrics: net P&L, return %, CAGR, max drawdown %, Sharpe (daily returns, √252), profit factor, win rate, trade count, average R, exposure %.
+- **CLI** (`entrypoints`):
+  - `desk data fetch --symbol EURUSD --start 2015-01-01 --end 2025-12-31`
+  - `desk data import-csv …`
+  - `desk strategy validate [paths…]`
+  - `desk backtest <spec.yaml> [--start --end]` (prints the metrics and writes `reports/backtests/<name>-<timestamp>.md` and `.json`)
+  - `desk backtest --baselines`
+
+Walk-forward, Optuna tuning and stress tests are M6.

@@ -44,6 +44,18 @@ Small real money comes only after a strategy holds up on demo, with an amount th
 
 Not in M0 by design: no market data, strategies, risk manager or trading loop yet. Those are M1 and M2.
 
+## M1 — Data + building blocks
+
+Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-blocks`. Test-first throughout.
+
+- [x] Contracts: bar frame (`market_data/domain/bars.py`), block interfaces (`strategies/domain/blocks/base.py`), `research` context registered with import-linter (pm)
+- [ ] **A. Market data** (backend): resampling with NY-close H4/D1; source and store ports; idempotent ingest; Dukascopy and CSV adapters; Parquet store; `desk data` CLI module
+- [ ] **B. Indicators + blocks** (quant): indicators checked against TA-Lib; all 26 blocks with no-lookahead property tests; registry; PROMPT.md ↔ registry test
+- [ ] **C. Spec, validator, engine** (quant): `StrategySpec`, YAML loader, inbox validator; bar-by-bar engine with costs; metrics; reports; `desk strategy` / `desk backtest` CLI module
+- [ ] Integration: wire CLI, run validator on baselines, end-to-end backtest on fixture data (pm)
+- [ ] Owner runs `desk data fetch` (needs network) and `desk backtest --baselines` on real EUR/USD history
+- [ ] Reviewer + risk-officer sign-off; owner demo + go/no-go for M2
+
 ## M1 — notes carried from M0
 
 - Market history goes in Parquet files under `data/`, not SQLite. SQLite holds desk state only.
