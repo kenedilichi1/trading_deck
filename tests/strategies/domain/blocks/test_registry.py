@@ -187,6 +187,11 @@ def test_requirements_and_what_entries_provide() -> None:
         assert "rate_differential" not in definition.provides
 
 
+def test_time_of_day_blocks_are_marked_intraday_only() -> None:
+    intraday = {n for n, d in BLOCKS.items() if d.intraday_only}
+    assert intraday == {"range_breakout", "session_window", "session_end"}
+
+
 # --- no lookahead -------------------------------------------------------------------
 # For random cut points t, a block computed on bars[:t+1] must give the values at 0..t
 # that it gives on the full frame. Any use of bar t+1 or later breaks the equality.
@@ -199,19 +204,19 @@ FULL = random_walk_bars(N_BARS, seed=3, volatility=0.0012)
 RATES = np.random.default_rng(5).normal(0.0, 1.0, N_BARS)
 
 
-def context_up_to(t: int) -> MarketContext:
+def context_up_to(t: int, provider: str = "channel_breakout") -> MarketContext:
     """The context a strategy would see at the close of bar t, with a breakout entry
     supplying entry signals and range levels, and random rate differentials."""
     bars = FULL.iloc[: t + 1]
-    provider = BLOCKS["channel_breakout"]
-    entry = typing.cast(EntryTrigger, provider.build(provider.params()))
+    definition = BLOCKS[provider]
+    entry = typing.cast(EntryTrigger, definition.build(definition.params()))
     entries = entry.entries(context(bars))
     return context(bars, entries=entries, rate_differential=RATES[: t + 1])
 
 
 @functools.cache
-def full_context() -> MarketContext:
-    return context_up_to(N_BARS - 1)
+def full_context(provider: str = "channel_breakout") -> MarketContext:
+    return context_up_to(N_BARS - 1, provider)
 
 
 def built(definition: BlockDefinition) -> Any:
@@ -298,6 +303,21 @@ def test_the_no_lookahead_frame_exercises_every_block(name: str) -> None:
         prepared = typing.cast(ExitRule, built(definition)).prepare(full_context())
         results = [prepared.on_close(t, trade_at(t, side)) for t in range(N_BARS) for side in Side]
         assert any(r.close or r.stop is not None or r.target is not None for r in results)
+
+
+RANGE_PROVIDERS = sorted(n for n, d in BLOCKS.items() if "range_levels" in d.provides)
+
+
+@pytest.mark.parametrize("provider", RANGE_PROVIDERS)
+def test_channel_opposite_has_no_lookahead_with_each_range_provider(provider: str) -> None:
+    definition = BLOCKS["channel_opposite"]
+    finite = 0
+    for t in CUTS:
+        prefix = values_at(definition, context_up_to(t, provider), t)
+        full = values_at(definition, full_context(provider), t)
+        np.testing.assert_equal(prefix, full, err_msg=f"{provider} differs at t={t}")
+        finite += bool(np.isfinite(full).all())
+    assert finite > len(CUTS) // 4  # the levels exist at many cuts: not passing vacuously
 
 
 def test_cut_points_cover_warm_up_and_the_end() -> None:

@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from desk.market_data.domain.bar import Timeframe
+from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.spec import (
     InvalidSpec,
     StrategySpec,
@@ -356,3 +357,53 @@ def test_check_spec_validates_a_parsed_spec() -> None:
     assert check_spec(StrategySpec.model_validate(raw), FAKE_REGISTRY).errors == (
         "entry: unknown block 'nope'",
     )
+
+
+# --- time-of-day blocks are intraday only ---------------------------------------------------
+
+
+def intraday_raw(timeframe: str) -> dict[str, Any]:
+    """A spec using all three time-of-day blocks, validated against the real catalogue."""
+    raw = valid_raw()
+    raw["timeframe"] = timeframe
+    raw["entry"] = {"block": "range_breakout", "params": {"range_end": "07:00"}}
+    raw["filters"] = [{"block": "session_window", "params": {"start": "07:00", "end": "16:00"}}]
+    raw["stop"] = {"block": "channel_opposite", "params": {}}
+    raw["exits"] = [{"block": "session_end", "params": {"time": "16:00"}}]
+    raw["tunable"] = {"entry.params.buffer_pips": [0, 5]}
+    return raw
+
+
+@pytest.mark.parametrize("timeframe", ["M15", "H1"])
+def test_time_of_day_blocks_are_fine_intraday(timeframe: str) -> None:
+    report = validate_spec(intraday_raw(timeframe), BLOCKS)
+    assert report.ok, report.errors
+
+
+def test_a_time_given_as_a_number_gets_a_hint_to_quote_it() -> None:
+    # What YAML makes of unquoted 07:00, 16:00 and 22:30.
+    raw = intraday_raw("M15")
+    raw["filters"][0]["params"] = {"start": 420, "end": 960}
+    raw["exits"][0]["params"] = {"time": 1350}
+    errors = validate_spec(raw, BLOCKS).errors
+    assert [e.split(":")[0] for e in errors] == [
+        "filters.0.params.start",
+        "filters.0.params.end",
+        "exits.0.params.time",
+    ]
+    for error in errors:
+        assert "quote times, e.g. '16:00'" in error
+
+
+@pytest.mark.parametrize("timeframe", ["H4", "D1"])
+def test_time_of_day_blocks_on_h4_or_d1_are_errors(timeframe: str) -> None:
+    report = validate_spec(intraday_raw(timeframe), BLOCKS)
+    assert list(report.errors) == [
+        f"{slot}: {block!r} works with times of day, so it needs an intraday timeframe"
+        f" (M15 or H1), not {timeframe}"
+        for slot, block in (
+            ("entry", "range_breakout"),
+            ("filters.0", "session_window"),
+            ("exits.0", "session_end"),
+        )
+    ]

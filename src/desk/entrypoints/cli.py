@@ -69,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         registry_factory=lambda: BLOCKS,
         store_factory=lambda: ParquetBarStore(DATA_ROOT),
         reports_dir=REPORTS_DIR,
+        data_source=f"Parquet bar store at {DATA_ROOT}",
     )
 
     args = parser.parse_args(argv)

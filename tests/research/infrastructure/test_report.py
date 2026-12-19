@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -55,9 +56,31 @@ def test_json_holds_provenance_metrics_and_every_trade(tmp_path: Path) -> None:
     assert first["side"] == run.result.trades[0].side.value
     assert first["pnl"] == run.result.trades[0].pnl
     assert first["entry_time"] == run.result.trades[0].entry_time.isoformat()
-    assert data["skipped"] == {}
+    assert data["skipped"] == dict(Counter(s.reason for s in run.result.skipped))
+    assert data["skipped"]["in_position"] > 0
     assert data["baseline_comparison"] is None
     assert data["equity_daily"][0]["equity"] == 10_000
+
+
+def test_equity_daily_is_the_last_close_of_each_fx_trade_date(tmp_path: Path) -> None:
+    run = a_run()
+    _, js = write_report(run, None, tmp_path, NOW)
+    daily = json.loads(js.read_text())["equity_daily"]
+    equity = run.result.equity
+    assert daily[0] == {
+        "trade_date": None,  # the starting equity, before the first bar
+        "time": equity.index[0].isoformat(),
+        "equity": 10_000,
+    }
+    # 4-hourly bars from Monday 00:00 UTC close at 04:00, ..., 20:00, 00:00 UTC. The roll is
+    # 17:00 New York (22:00 UTC), so 20:00 is Monday's last close and 00:00 is Tuesday's.
+    assert daily[1] == {
+        "trade_date": "2024-01-01",
+        "time": "2024-01-01T20:00:00+00:00",
+        "equity": float(equity.loc["2024-01-01 20:00"]),
+    }
+    assert daily[2]["trade_date"] == "2024-01-02"
+    assert daily[-1]["time"] == equity.index[-1].isoformat()
 
 
 def test_markdown_says_net_of_costs_and_shows_metrics(tmp_path: Path) -> None:

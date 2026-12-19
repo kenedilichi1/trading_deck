@@ -1,5 +1,7 @@
 import argparse
+import json
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,10 +11,12 @@ import yaml
 
 from desk.entrypoints.research_cli import register
 from desk.market_data.domain.bar import Timeframe
+from desk.risk.domain.policy import RiskPolicy
+from desk.risk.infrastructure.policy_file import RiskPolicyError
 from desk.shared.infrastructure.paths import REPO_ROOT
 from tests.bar_fixtures import random_walk_bars
 from tests.fake_blocks import FAKE_REGISTRY
-from tests.research.application.test_backtest import FakeStore
+from tests.research.application.test_backtest import FakeStore, policy
 from tests.strategies.domain.test_spec import valid_raw
 
 NOW = datetime(2026, 12, 19, 10, 0, tzinfo=UTC)
@@ -32,7 +36,13 @@ def full_store() -> FakeStore:
 class Desk:
     """A parser with only the research commands, wired to fakes and a temporary tree."""
 
-    def __init__(self, root: Path, store: FakeStore) -> None:
+    def __init__(
+        self,
+        root: Path,
+        store: FakeStore,
+        data_source: str | None = None,
+        policy_loader: Callable[[], RiskPolicy] = lambda: policy(),
+    ) -> None:
         self.root = root
         self.store = store
         self.reports = root / "reports" / "backtests"
@@ -45,6 +55,8 @@ class Desk:
             strategies_root=root / "strategies",
             reports_dir=self.reports,
             clock=lambda: NOW,
+            data_source=data_source,
+            policy_loader=policy_loader,
         )
         self.parser = parser
 
@@ -129,6 +141,50 @@ def test_backtest_prints_metrics_writes_reports_and_compares_with_the_baseline(
     stem = "mine-EURUSD-20261219T100000Z"
     assert sorted(p.name for p in desk.reports.iterdir()) == [f"{stem}.json", f"{stem}.md"]
     assert f"report: {desk.reports / stem}.md" in out
+
+
+def test_backtest_warns_about_trade_dates_without_bars(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bars = random_walk_bars(600, seed=3, freq="4h")
+    gap = (bars.index >= "2024-01-09 22:00") & (bars.index < "2024-01-11 22:00")
+    store = FakeStore({("EURUSD", Timeframe.H4): bars.loc[~gap]})
+    desk = Desk(tmp_path, store, data_source="the test store")
+    spec = write_spec(tmp_path / "mine.yaml", name="mine")
+    assert desk("backtest", str(spec)) == 0
+    out = capsys.readouterr().out
+    assert (
+        "warning: no bars on 2 FX trade dates (Mon-Fri) in the range: 2024-01-10, 2024-01-11"
+        " (data source: the test store)"
+    ) in out
+    (report,) = desk.reports.glob("*.json")
+    data = json.loads(report.read_text())
+    assert data["missing_trade_days"] == ["2024-01-10", "2024-01-11"]
+    assert data["data_source"] == "the test store"
+    (markdown,) = desk.reports.glob("*.md")
+    assert "no bars on 2 FX trade dates" in markdown.read_text()
+
+
+def test_backtest_sizes_with_the_risk_policy(tmp_path: Path) -> None:
+    desk = Desk(tmp_path, full_store(), policy_loader=lambda: policy(risk_pct="0.25"))
+    spec = write_spec(tmp_path / "mine.yaml", name="mine")
+    assert desk("backtest", str(spec)) == 0
+    (report,) = desk.reports.glob("*.json")
+    assert json.loads(report.read_text())["config"]["risk_pct"] == 0.25
+
+
+def test_backtest_refuses_to_run_without_a_valid_risk_policy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken() -> RiskPolicy:
+        raise RiskPolicyError("config/risk.yaml: per_trade.risk_pct is missing")
+
+    store = full_store()
+    desk = Desk(tmp_path, store, policy_loader=broken)
+    spec = write_spec(tmp_path / "mine.yaml", name="mine")
+    assert desk("backtest", str(spec)) == 1
+    assert "risk policy" in capsys.readouterr().err
+    assert store.calls == []
 
 
 def test_backtest_range_is_utc_days_end_inclusive(desk: Desk) -> None:

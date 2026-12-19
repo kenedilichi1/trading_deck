@@ -28,6 +28,7 @@ def _define[P: BlockParams](
     *,
     requires: frozenset[Requirement] = frozenset(),
     provides: frozenset[Requirement] = frozenset(),
+    intraday_only: bool = False,
 ) -> BlockDefinition:
     def build(given: BlockParams) -> Block:
         if not isinstance(given, params):
@@ -42,6 +43,7 @@ def _define[P: BlockParams](
         description=description,
         requires=requires,
         provides=provides,
+        intraday_only=intraday_only,
     )
 
 
@@ -70,6 +72,7 @@ _DEFINITIONS: Final = (
         entries.RangeBreakout,
         "price breaks the high/low of a fixed daily time window",
         provides=_SIGNALS_AND_RANGE,
+        intraday_only=True,
     ),
     _define(
         "band_reversion",
@@ -133,6 +136,7 @@ _DEFINITIONS: Final = (
         filters.SessionWindowParams,
         filters.SessionWindow,
         "bar time is within the UTC window",
+        intraday_only=True,
     ),
     _define(
         "spread_max",
@@ -229,6 +233,7 @@ _DEFINITIONS: Final = (
         exits.SessionEndParams,
         exits.SessionEnd,
         "the UTC time is reached",
+        intraday_only=True,
     ),
     _define(
         "band_mid_target",

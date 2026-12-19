@@ -30,7 +30,8 @@ class Trade:
 class SkippedSignal:
     signal_time: datetime
     side: Side | None  # None when both directions fired at once
-    reason: str  # invalid_stop, size_below_minimum, both_directions
+    # invalid_stop, stop_too_close, size_below_minimum, both_directions, in_position
+    reason: str
 
 
 class Metrics(Record):
@@ -38,7 +39,8 @@ class Metrics(Record):
     return_pct: float
     cagr_pct: float
     max_drawdown_pct: float  # positive number: the largest fall from a running peak
-    sharpe: float  # daily returns (last equity of each UTC day), annualised by sqrt(252)
+    # Daily returns (last equity of each FX trade date, 17:00 New York roll), x sqrt(252).
+    sharpe: float
     profit_factor: float | None  # None when undefined: no losing trades
     win_rate_pct: float
     trades: int

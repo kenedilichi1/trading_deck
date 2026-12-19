@@ -37,6 +37,7 @@ class ScriptedEntry:
 
     long_at: frozenset[int] = frozenset()
     short_at: frozenset[int] = frozenset()
+    max_one_per_day: bool = False
 
     def entries(self, ctx: MarketContext) -> Entries:
         n = len(ctx.bars)
@@ -44,7 +45,7 @@ class ScriptedEntry:
         short = np.zeros(n, dtype=np.bool_)
         long[[i for i in self.long_at if i < n]] = True
         short[[i for i in self.short_at if i < n]] = True
-        return Entries(long=long, short=short)
+        return Entries(long=long, short=short, max_one_per_day=self.max_one_per_day)
 
 
 @dataclass(frozen=True)

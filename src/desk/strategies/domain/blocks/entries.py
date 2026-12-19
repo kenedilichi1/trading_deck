@@ -122,8 +122,9 @@ class RangeBreakoutParams(BlockParams):
 @dataclass(frozen=True)
 class RangeBreakout:
     """Each UTC day, the range is the bid high/low of bars opening in
-    [range_start, range_end). Bars opening in [range_end, entry_until) signal when their
-    close breaks the range by more than the buffer: at most once per side per day.
+    [range_start, range_end). Every bar opening in [range_end, entry_until) whose close
+    breaks the range by more than the buffer signals; the strategy then acts on at most
+    one PERMITTED signal per side per day (max_one_per_day, applied after the filters).
     range_high/range_low are the day's range from range_end on (NaN while it forms).
     """
 
@@ -146,16 +147,12 @@ class RangeBreakout:
         range_high = day_extreme(bid(ctx, "high"), "max")
         range_low = day_extreme(bid(ctx, "low"), "min")
         close, buffer = bid(ctx, "close"), p.buffer_pips * pip(ctx)
-
-        def first_of_day(breaks: BoolArray) -> BoolArray:
-            count = pd.Series(breaks).groupby(day).cumsum().to_numpy(np.int64)
-            return np.asarray(breaks & (count == 1), dtype=np.bool_)
-
         return Entries(
-            long=first_of_day(in_entry & (close > range_high + buffer)),
-            short=first_of_day(in_entry & (close < range_low - buffer)),
+            long=in_entry & (close > range_high + buffer),
+            short=in_entry & (close < range_low - buffer),
             range_high=range_high,
             range_low=range_low,
+            max_one_per_day=True,
         )
 
 

@@ -2,22 +2,46 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 import pandas as pd
 
+from desk.market_data.domain.calendar import missing_trade_days
 from desk.market_data.domain.instrument import get_instrument
 from desk.research.application.ports import BarReader
 from desk.research.domain.config import BacktestConfig
 from desk.research.domain.engine import run_backtest
 from desk.research.domain.fingerprint import bars_hash
 from desk.research.domain.result import BacktestResult
+from desk.risk.domain.policy import RiskPolicy
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.spec import StrategySpec, build_strategy, check_spec
+
+MISSING_DAYS_SHOWN = 10
 
 
 class NoBars(Exception):
     pass
+
+
+class RiskAbovePolicy(ValueError):
+    """The backtest would risk more per trade than the owner's policy allows."""
+
+
+def backtest_config(policy: RiskPolicy) -> BacktestConfig:
+    """Backtest settings from the owner's risk policy: risk per trade is
+    per_trade.risk_pct; everything else is BacktestConfig's default."""
+    return BacktestConfig(risk_pct=float(policy.per_trade.risk_pct))
+
+
+def check_risk(config: BacktestConfig, policy: RiskPolicy) -> None:
+    ceiling = policy.per_trade.max_risk_pct
+    if Decimal(str(config.risk_pct)) > ceiling:
+        raise RiskAbovePolicy(
+            f"risk {config.risk_pct}% per trade is above the risk policy's"
+            f" per_trade.max_risk_pct {ceiling}%"
+        )
 
 
 class DataNotAvailable(Exception):
@@ -36,6 +60,25 @@ class BacktestRun:
     bars: int
     data_hash: str
     result: BacktestResult
+    # Weekday FX trade dates in the range with no bars at all (see market_data calendar).
+    missing_days: tuple[date, ...] = ()
+    data_source: str | None = None  # where the bars came from, when known
+
+    @property
+    def data_warning(self) -> str | None:
+        """A plain warning about trade dates without bars, or None when there are none."""
+        days = self.missing_days
+        if not days:
+            return None
+        shown = ", ".join(d.isoformat() for d in days[:MISSING_DAYS_SHOWN])
+        more = (
+            f" and {len(days) - MISSING_DAYS_SHOWN} more" if len(days) > MISSING_DAYS_SHOWN else ""
+        )
+        noun = "date" if len(days) == 1 else "dates"
+        source = f" (data source: {self.data_source})" if self.data_source else ""
+        return (
+            f"no bars on {len(days)} FX trade {noun} (Mon-Fri) in the range: {shown}{more}{source}"
+        )
 
 
 @dataclass(frozen=True)
@@ -71,8 +114,13 @@ def backtest_bars(
     *,
     start: datetime | None = None,
     end: datetime | None = None,
+    data_source: str | None = None,
+    policy: RiskPolicy | None = None,
 ) -> BacktestRun:
-    """Run `spec` on a validated bar frame of `pair` at the spec's timeframe."""
+    """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. With a
+    `policy`, a config risking more per trade than its max_risk_pct is refused."""
+    if policy is not None:
+        check_risk(config, policy)
     instrument = get_instrument(pair)
     unmet = check_spec(spec, registry).unmet_data
     if unmet:
@@ -84,6 +132,8 @@ def backtest_bars(
         raise NoBars(f"no {pair} {spec.timeframe} bars to backtest")
     index = bars.index
     assert isinstance(index, pd.DatetimeIndex)
+    window_start = start or index[0].to_pydatetime()
+    window_end = end or (index[-1] + spec.timeframe.duration).to_pydatetime()
     return BacktestRun(
         spec=spec,
         pair=pair,
@@ -95,6 +145,8 @@ def backtest_bars(
         bars=len(bars),
         data_hash=bars_hash(bars),
         result=run_backtest(strategy, bars, instrument, config),
+        missing_days=tuple(missing_trade_days(index, window_start, window_end)),
+        data_source=data_source,
     )
 
 
@@ -131,9 +183,12 @@ def backtest_spec(
     pair: str,
     start: datetime | None = None,
     end: datetime | None = None,
+    data_source: str | None = None,
 ) -> BacktestRun:
     bars = read_bars(store, pair, spec, start, end)
-    return backtest_bars(spec, bars, pair, registry, config, start=start, end=end)
+    return backtest_bars(
+        spec, bars, pair, registry, config, start=start, end=end, data_source=data_source
+    )
 
 
 def compare_with_baselines(

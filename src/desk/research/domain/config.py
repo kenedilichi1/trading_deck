@@ -17,3 +17,8 @@ class BacktestConfig(Record):
     risk_pct: float = Field(default=0.5, gt=0, le=100, allow_inf_nan=False)  # of equity per trade
     account_currency: str = "USD"
     costs: CostModel = CostModel()
+    # Notional (in the account currency) is capped at max_leverage x equity: 30:1 is the
+    # FCA/CySEC/ASIC retail cap on major pairs.
+    max_leverage: float = Field(default=30, gt=0, allow_inf_nan=False)
+    # A stop closer than this to the fill skips the trade (stop_too_close).
+    min_stop_pips: float = Field(default=1.0, ge=0, allow_inf_nan=False)

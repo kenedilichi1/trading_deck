@@ -1,24 +1,29 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pandas as pd
 import pytest
 
 from desk.market_data.domain.bar import Timeframe
+from desk.market_data.domain.calendar import trade_dates
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.research.application.backtest import (
     DataNotAvailable,
     NoBars,
+    RiskAbovePolicy,
     backtest_bars,
+    backtest_config,
     backtest_spec,
     compare_with_baselines,
 )
 from desk.research.domain.config import BacktestConfig
 from desk.research.domain.engine import run_backtest
 from desk.research.domain.fingerprint import bars_hash
+from desk.risk.domain.policy import RiskPolicy
 from desk.strategies.domain.spec import InvalidSpec, StrategySpec, build_strategy
 from tests.bar_fixtures import random_walk_bars
 from tests.fake_blocks import FAKE_REGISTRY
+from tests.risk.domain.test_policy import raw_policy
 from tests.strategies.domain.test_spec import valid_raw
 
 BARS = random_walk_bars(800, seed=7, freq="4h")
@@ -145,6 +150,68 @@ def test_verdict_wording() -> None:
     none = compare_with_baselines(candidate, BARS, [], FAKE_REGISTRY, config)
     assert (none.baseline, none.beats) == (None, None)
     assert none.verdict == "no baseline on EURUSD H4 to compare with (none on this timeframe)"
+
+
+# --- the risk policy ------------------------------------------------------------------------
+
+
+def policy(risk_pct: str = "0.5", max_risk_pct: str = "1.0") -> RiskPolicy:
+    raw = raw_policy()
+    raw["per_trade"].update(risk_pct=risk_pct, max_risk_pct=max_risk_pct)
+    raw["exposure"]["max_risk_per_currency_pct"] = max_risk_pct
+    return RiskPolicy.model_validate(raw)
+
+
+def test_the_backtest_config_takes_its_risk_from_the_risk_policy() -> None:
+    config = backtest_config(policy(risk_pct="0.25"))
+    assert config.risk_pct == 0.25
+    assert config == BacktestConfig(risk_pct=0.25)  # everything else at the defaults
+
+
+def test_the_use_case_refuses_risk_above_the_policy_ceiling() -> None:
+    config = BacktestConfig(risk_pct=1.5)
+    with pytest.raises(RiskAbovePolicy, match=r"1\.5% .*max_risk_pct 1\.0%"):
+        backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, config, policy=policy())
+
+
+def test_risk_at_the_policy_ceiling_is_allowed() -> None:
+    config = BacktestConfig(risk_pct=1.0)
+    run = backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, config, policy=policy())
+    assert run.config.risk_pct == 1.0
+
+
+# --- missing data ---------------------------------------------------------------------------
+
+
+def without_trade_date(bars: pd.DataFrame, day: str) -> pd.DataFrame:
+    keep = trade_dates(pd.DatetimeIndex(bars.index)) != pd.Timestamp(day)
+    return bars.loc[keep]
+
+
+def test_trade_dates_without_bars_are_reported_with_the_data_source() -> None:
+    gappy = without_trade_date(BARS, "2024-01-10")
+    run = backtest_bars(
+        make_spec(), gappy, "EURUSD", FAKE_REGISTRY, BacktestConfig(), data_source="test store"
+    )
+    assert run.missing_days == (date(2024, 1, 10),)
+    assert run.data_source == "test store"
+
+
+def test_missing_days_are_counted_over_the_range_asked_for() -> None:
+    # Bars from 2024-01-01 only; asking from 2023-12-27 (a Wednesday) finds Thursday's and
+    # Friday's sessions before the data starts, and nothing at the weekend.
+    store = FakeStore({("EURUSD", Timeframe.H4): BARS})
+    start = datetime(2023, 12, 27, tzinfo=UTC)
+    run = backtest_spec(
+        make_spec(), store, FAKE_REGISTRY, BacktestConfig(), pair="EURUSD", start=start
+    )
+    assert run.missing_days == (date(2023, 12, 28), date(2023, 12, 29))
+    assert run.data_source is None
+
+
+def test_complete_data_has_no_missing_days() -> None:
+    run = backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig())
+    assert run.missing_days == ()
 
 
 def test_period_is_reported_in_utc() -> None:

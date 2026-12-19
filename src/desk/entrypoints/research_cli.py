@@ -1,7 +1,9 @@
 """CLI module for `desk strategy validate` and `desk backtest`.
 
 cli.py calls `register(commands, registry_factory, store_factory)`; the factories are only
-called when a command needs them, so validating specs never opens the bar store.
+called when a command needs them, so validating specs never opens the bar store. Backtests
+take their risk per trade from the owner's risk policy (config/risk.yaml) and refuse to run
+without a valid one.
 """
 
 import argparse
@@ -16,13 +18,16 @@ from desk.research.application.backtest import (
     BaselineComparison,
     DataNotAvailable,
     NoBars,
+    RiskAbovePolicy,
     backtest_bars,
+    backtest_config,
     compare_with_baselines,
     read_bars,
 )
 from desk.research.application.ports import BarReader
-from desk.research.domain.config import BacktestConfig
 from desk.research.infrastructure.report import REPORTS_DIR, write_report
+from desk.risk.domain.policy import RiskPolicy
+from desk.risk.infrastructure.policy_file import RiskPolicyError, load_risk_policy
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
 from desk.strategies.application.validate_inbox import FileReport, validate_files
@@ -46,8 +51,18 @@ def register(
     strategies_root: Path = REPO_ROOT / "strategies",
     reports_dir: Path = REPORTS_DIR,
     clock: Callable[[], datetime] = _utc_now,
+    data_source: str | None = None,
+    policy_loader: Callable[[], RiskPolicy] = load_risk_policy,
 ) -> None:
-    cli = _ResearchCli(registry_factory, store_factory, strategies_root, reports_dir, clock)
+    cli = _ResearchCli(
+        registry_factory,
+        store_factory,
+        strategies_root,
+        reports_dir,
+        clock,
+        data_source,
+        policy_loader,
+    )
 
     strategy = subparsers.add_parser("strategy", help="strategy specs")
     strategy_commands = strategy.add_subparsers(required=True)
@@ -78,6 +93,8 @@ class _ResearchCli:
         strategies_root: Path,
         reports_dir: Path,
         clock: Callable[[], datetime],
+        data_source: str | None,
+        policy_loader: Callable[[], RiskPolicy],
     ) -> None:
         self.registry_factory = registry_factory
         self.store_factory = store_factory
@@ -85,6 +102,8 @@ class _ResearchCli:
         self.baselines = strategies_root / "baselines"
         self.reports_dir = reports_dir
         self.clock = clock
+        self.data_source = data_source
+        self.policy_loader = policy_loader
         self.files = YamlSpecFiles()
 
     # --- strategy validate --------------------------------------------------------------
@@ -108,12 +127,22 @@ class _ResearchCli:
             args.parser.error("give either SPEC.yaml or --baselines, not both or neither")
         start = _day_start(args.start)
         end = _day_start(args.end + timedelta(days=1)) if args.end else None
+        try:
+            policy = self.policy_loader()
+        except RiskPolicyError as e:
+            _err(f"cannot backtest without a valid risk policy: {e}")
+            return 1
         if args.baselines:
-            return self._backtest_baselines(args.pair, start, end)
-        return self._backtest_one(args.spec, args.pair, start, end)
+            return self._backtest_baselines(policy, args.pair, start, end)
+        return self._backtest_one(policy, args.spec, args.pair, start, end)
 
     def _backtest_one(
-        self, path: Path, pair: str | None, start: datetime | None, end: datetime | None
+        self,
+        policy: RiskPolicy,
+        path: Path,
+        pair: str | None,
+        start: datetime | None,
+        end: datetime | None,
     ) -> int:
         registry = self.registry_factory()
         report = self._load(path, registry)
@@ -126,11 +155,11 @@ class _ResearchCli:
         baselines = self._baseline_specs(registry)
         code = 0
         for p in [pair] if pair else spec.pairs:
-            code |= self._run(spec, p, start, end, registry, baselines)
+            code |= self._run(policy, spec, p, start, end, registry, baselines)
         return code
 
     def _backtest_baselines(
-        self, pair: str | None, start: datetime | None, end: datetime | None
+        self, policy: RiskPolicy, pair: str | None, start: datetime | None, end: datetime | None
     ) -> int:
         registry = self.registry_factory()
         code = 0
@@ -143,11 +172,12 @@ class _ResearchCli:
                 print(f"SKIPPED {report.spec.name}: {_unmet_reason(report)}")
                 continue
             for p in [pair] if pair else report.spec.pairs:
-                code |= self._run(report.spec, p, start, end, registry, None)
+                code |= self._run(policy, report.spec, p, start, end, registry, None)
         return code
 
     def _run(
         self,
+        policy: RiskPolicy,
         spec: StrategySpec,
         pair: str,
         start: datetime | None,
@@ -156,16 +186,26 @@ class _ResearchCli:
         baselines: Sequence[StrategySpec] | None,
     ) -> int:
         """Backtest one pair; compare with `baselines` unless None (baseline runs)."""
-        config = BacktestConfig()
+        config = backtest_config(policy)
         try:
             bars = read_bars(self.store_factory(), pair, spec, start, end)
-            run = backtest_bars(spec, bars, pair, registry, config, start=start, end=end)
+            run = backtest_bars(
+                spec,
+                bars,
+                pair,
+                registry,
+                config,
+                start=start,
+                end=end,
+                data_source=self.data_source,
+                policy=policy,
+            )
             comparison = (
                 None
                 if baselines is None
                 else compare_with_baselines(run, bars, baselines, registry, config)
             )
-        except (NoBars, DataNotAvailable, KeyError) as e:
+        except (NoBars, DataNotAvailable, RiskAbovePolicy, KeyError) as e:
             _err(f"{spec.name} {pair}: {e}")
             return 1
         md, _ = write_report(run, comparison, self.reports_dir, self.clock())
@@ -239,6 +279,8 @@ def _print_run(run: BacktestRun, comparison: BaselineComparison | None, report: 
         f"  win {m.win_rate_pct:.1f}%  trades {m.trades}  avg R {m.average_r:.2f}"
         f"  exposure {m.exposure_pct:.1f}%"
     )
+    if run.data_warning is not None:
+        print(f"  warning: {run.data_warning}")
     if comparison is not None:
         print(f"  {comparison.verdict}")
     print(f"  report: {report}")

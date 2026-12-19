@@ -45,6 +45,9 @@ class Entries:
     # For breakout entries: the range/channel being broken, for the channel_opposite stop.
     range_high: FloatArray | None = None
     range_low: FloatArray | None = None
+    # Keep only the first PERMITTED signal per side per UTC day, counted after the filters
+    # and the direction (strategies.domain.entry_signals.permitted_entries).
+    max_one_per_day: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,3 +134,6 @@ class BlockDefinition:
     # "entry_signals"; breakout entries also provide "range_levels". "rate_differential"
     # comes from market data, never from a block.
     provides: frozenset[Requirement] = frozenset()
+    # Works with times of day (UTC HH:MM), so it only makes sense on intraday timeframes
+    # (M15, H1); the validator reports it on H4 or D1 as an error.
+    intraday_only: bool = False
