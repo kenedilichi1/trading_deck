@@ -2,7 +2,9 @@
 
 Unless a test says otherwise: EURUSD, hourly bars, ask = bid + 1 pip, slippage 0.2 pip
 (0.00002), commission 3.5 USD per side per lot, 10,000 USD equity risking 0.5% (50 USD).
-A 20-pip stop then sizes 25,000 units and costs 0.875 USD commission per side.
+A full stop-out must cost at most the 50 USD: a 20-pip stop loses 0.0020 + 0.00002 slippage
++ 2 x 0.000035 commission = 0.00209 USD per unit, so it sizes 23,000 units (50 / 0.00209 =
+23,923) and costs 0.805 USD commission per side.
 """
 
 from collections.abc import Sequence
@@ -19,6 +21,7 @@ from desk.research.domain.engine import run_backtest
 from desk.research.domain.result import BacktestResult, Trade
 from desk.research.domain.sizing import UnsupportedConversion
 from desk.shared.domain.primitives import Side
+from desk.strategies.domain.blocks import exits
 from desk.strategies.domain.blocks.base import (
     NO_CHANGE,
     EntryTrigger,
@@ -118,23 +121,30 @@ def test_long_entry_fills_at_next_ask_open_plus_slippage_and_stops_out() -> None
     assert trade.entry_time == bars.index[1]  # the next bar's open, never the signal bar
     assert trade.entry_price == pytest.approx(1.10012)  # ask 1.1001 + 0.2 pip
     assert trade.initial_stop == pytest.approx(1.09812)
-    assert trade.units == 25_000
+    assert trade.units == 23_000
     assert trade.exit_time == bars.index[2]
     assert trade.exit_reason == "stop"
     assert trade.exit_price == pytest.approx(1.09810)  # stop - 0.2 pip
-    assert trade.commission == pytest.approx(1.75)
-    # (1.09810 - 1.10012) * 25,000 = -50.50, less 1.75 commission.
-    assert trade.pnl == pytest.approx(-52.25, abs=0.005)
-    assert trade.r_multiple == pytest.approx(-52.25 / 50)
+    assert trade.commission == pytest.approx(1.61)
+    # (1.09810 - 1.10012) * 23,000 = -46.46, less 1.61 commission: within the 50 USD budget.
+    assert trade.pnl == pytest.approx(-48.07, abs=0.005)
+    assert trade.r_multiple == pytest.approx(-48.07 / 46)  # R is against the 20-pip risk
 
 
 def test_equity_is_marked_to_market_at_each_close() -> None:
     result, bars = run([FLAT, UP, (1.1020, 1.1025, 1.0970, 1.0980)], long_at(0))
-    # Start, bar 0 (flat), bar 1 (open: 10,000 - 0.875 + (1.1020 - 1.10012) * 25,000), bar 2.
-    assert list(result.equity.round(4)) == [10_000, 10_000, 10_046.125, 9_947.75]
+    # Start, bar 0 (flat), bar 1 (open: 10,000 - 0.805 + (1.1020 - 1.10012) * 23,000), bar 2.
+    assert list(result.equity.round(4)) == [10_000, 10_000, 10_042.435, 9_951.93]
     assert result.equity.index[0] == bars.index[0]
     assert list(result.equity.index[1:]) == [t + pd.Timedelta(hours=1) for t in bars.index]
     assert list(result.in_market) == [False, True, True]
+
+
+def test_equity_is_float_even_without_trades() -> None:
+    # The default start equity is the int 10,000: the curve must not become int64 when
+    # nothing trades, or curves with and without trades compare unequal.
+    result, _ = run([FLAT, FLAT], ScriptedEntry())
+    assert result.equity.dtype == np.float64
 
 
 def test_short_entry_fills_at_next_bid_open_minus_slippage_and_hits_target() -> None:
@@ -146,18 +156,18 @@ def test_short_entry_fills_at_next_bid_open_minus_slippage_and_hits_target() -> 
     assert trade.initial_stop == pytest.approx(1.10198)
     assert trade.exit_reason == "target"
     assert trade.exit_price == pytest.approx(1.0950)  # ask low 1.0941 reached it; no slippage
-    # (1.09998 - 1.0950) * 25,000 = 124.50, less 1.75.
-    assert trade.pnl == pytest.approx(122.75, abs=0.005)
-    assert trade.r_multiple == pytest.approx(122.75 / 50)
+    # (1.09998 - 1.0950) * 23,000 = 114.54, less 1.61.
+    assert trade.pnl == pytest.approx(112.93, abs=0.005)
+    assert trade.r_multiple == pytest.approx(112.93 / 46)
 
 
 def test_round_trip_costs_spread_slippage_and_commission_to_the_cent() -> None:
     close_next = every_close(ExitInstruction(close=True, reason="out"))
     result, _ = run([FLAT, FLAT, FLAT], long_at(0), exits=[close_next])
     trade = only_trade(result)
-    # Spread 1 pip (2.50) + slippage 2 x 0.2 pip (1.00) + commission 2 x 0.875 (1.75).
-    assert trade.pnl == pytest.approx(-5.25, abs=0.005)
-    assert result.metrics.net_pnl == pytest.approx(-5.25, abs=0.005)
+    # Spread 1 pip (2.30) + slippage 2 x 0.2 pip (0.92) + commission 2 x 0.805 (1.61).
+    assert trade.pnl == pytest.approx(-4.83, abs=0.005)
+    assert result.metrics.net_pnl == pytest.approx(-4.83, abs=0.005)
 
 
 def test_costs_come_from_the_config() -> None:
@@ -165,9 +175,10 @@ def test_costs_come_from_the_config() -> None:
     config = BacktestConfig(costs=CostModel(commission_per_lot=7.0, slippage_pips=0.0))
     result, _ = run([FLAT, FLAT, FLAT], long_at(0), exits=[close_next], config=config)
     trade = only_trade(result)
+    # 50 / (0.0020 + 2 x 0.00007) = 23,364 -> 23,000 units.
     assert trade.entry_price == pytest.approx(1.1001)
-    assert trade.commission == pytest.approx(3.5)
-    assert trade.pnl == pytest.approx(-2.5 - 3.5, abs=0.005)
+    assert trade.commission == pytest.approx(3.22)
+    assert trade.pnl == pytest.approx(-2.30 - 3.22, abs=0.005)
 
 
 # --- intrabar order: gap, stop, target ------------------------------------------------------
@@ -188,15 +199,40 @@ def test_gap_through_a_short_stop_exits_at_the_ask_open_plus_slippage() -> None:
     assert trade.exit_price == pytest.approx(1.10312)  # ask open 1.1031 + 0.2 pip
 
 
-def test_no_gap_check_on_the_entry_bar() -> None:
-    # Stop 1.1 pip under the 1.10012 fill is above the 1.1000 bid open: the entry bar can
-    # only stop out at the stop, not at the open.
-    result, _ = run(
-        [FLAT, (1.1000, 1.1010, 1.0995, 1.1005)], long_at(0), stop=DistanceStop(0.00011)
-    )
+@pytest.mark.parametrize(
+    ("entry", "stop"),
+    [
+        # Long: fill 1.10012 at ask open 1.1001; bid open 1.1000. Stops at or above the bid
+        # open are inside the spread: a broker would refuse them.
+        (long_at(0), LevelStop(1.10005)),
+        (long_at(0), LevelStop(1.1000)),
+        # Short: fill 1.09998 at bid open 1.1000; ask open 1.1001.
+        (short_at(0), LevelStop(1.10005)),
+        (short_at(0), LevelStop(1.1001)),
+    ],
+)
+def test_a_stop_inside_the_spread_at_the_entry_open_skips_the_trade(
+    entry: ScriptedEntry, stop: LevelStop
+) -> None:
+    result, _ = run([FLAT, (1.1000, 1.1010, 1.0990, 1.1005), FLAT], entry, stop=stop)
+    assert result.trades == ()
+    assert [s.reason for s in result.skipped] == ["invalid_stop"]
+
+
+def test_a_stop_inside_a_wide_rollover_spread_skips_the_trade() -> None:
+    # 10-pip spread at the entry open; a 5-pip stop from the 1.10102 fill sits at 1.10052,
+    # above the 1.1000 bid open: the long would be stopped the moment it opened.
+    rows = [FLAT, (1.1000, 1.1005, 1.0999, 1.1002), FLAT]
+    result, _ = run(rows, long_at(0), stop=DistanceStop(0.0005), spread=0.0010)
+    assert result.trades == ()
+    assert [s.reason for s in result.skipped] == ["invalid_stop"]
+
+
+def test_a_stop_just_beyond_the_exit_side_open_is_valid_and_can_stop_on_the_entry_bar() -> None:
+    result, _ = run([FLAT, (1.1000, 1.1010, 1.0985, 1.1005)], long_at(0), stop=LevelStop(1.0990))
     trade = only_trade(result)
     assert trade.exit_reason == "stop"
-    assert trade.exit_price == pytest.approx(1.10001 - 0.00002)
+    assert trade.exit_price == pytest.approx(1.0990 - 0.00002)
     assert trade.exit_time == trade.entry_time
 
 
@@ -207,22 +243,45 @@ def test_stop_and_target_in_one_bar_assumes_the_stop_first() -> None:
 
 
 @pytest.mark.parametrize(
-    ("entry", "next_bar", "target", "expected_open"),
+    ("entry", "next_bar", "target", "expected_fill", "better_open"),
     [
-        (long_at(0), (1.1060, 1.1070, 1.1050, 1.1065), 1.1040, 1.1060),
-        (short_at(0), (1.0950, 1.0960, 1.0940, 1.0955), 1.0980, 1.0951),
+        # Long, target 1.1040: the bar's bid range [1.1040, 1.1070] holds it.
+        (long_at(0), (1.1050, 1.1070, 1.1040, 1.1065), 1.1040, 1.1040, 1.1050),
+        # Short, target 1.0980: the ask range [1.0941, 1.0980] holds it.
+        (short_at(0), (1.0950, 1.0979, 1.0940, 1.0955), 1.0980, 1.0980, 1.0951),
     ],
 )
 def test_a_gap_through_the_target_fills_at_the_target_not_the_better_open(
-    entry: ScriptedEntry, next_bar: Row, target: float, expected_open: float
+    entry: ScriptedEntry, next_bar: Row, target: float, expected_fill: float, better_open: float
 ) -> None:
     # Conservative (M1-DESIGN.md): the better open price is ignored.
     rows = [FLAT, (1.1000, 1.1010, 1.0995, 1.1000), next_bar]
     result, _ = run(rows, entry, exits=[every_close(ExitInstruction(target=target))])
     trade = only_trade(result)
     assert trade.exit_reason == "target"
-    assert trade.exit_price == pytest.approx(target)
-    assert trade.exit_price != pytest.approx(expected_open)
+    assert trade.exit_price == pytest.approx(expected_fill)
+    assert trade.exit_price != pytest.approx(better_open)
+
+
+@pytest.mark.parametrize(
+    ("entry", "next_bar", "target", "worst_traded"),
+    [
+        # Long, target 1.1040; the bar never trades below 1.1050 (bid low).
+        (long_at(0), (1.1060, 1.1070, 1.1050, 1.1065), 1.1040, 1.1050),
+        # Short, target 1.0980; the bar never trades above 1.0961 (ask high).
+        (short_at(0), (1.0950, 1.0960, 1.0940, 1.0955), 1.0980, 1.0961),
+    ],
+)
+def test_a_bar_wholly_beyond_the_target_fills_at_its_worst_traded_price(
+    entry: ScriptedEntry, next_bar: Row, target: float, worst_traded: float
+) -> None:
+    # The target itself never traded in that bar: the fill is the price nearest the target
+    # that did, still no better than the open.
+    rows = [FLAT, (1.1000, 1.1010, 1.0995, 1.1000), next_bar]
+    result, _ = run(rows, entry, exits=[every_close(ExitInstruction(target=target))])
+    trade = only_trade(result)
+    assert trade.exit_reason == "target"
+    assert trade.exit_price == pytest.approx(worst_traded)
 
 
 def test_target_alone_fills_at_the_target() -> None:
@@ -380,14 +439,80 @@ def test_stops_and_exits_are_prepared_with_the_entry_signals() -> None:
     assert len(result.trades) == 1
 
 
+@pytest.mark.parametrize("pips", [0.5, 0.99])
+def test_a_stop_closer_than_min_stop_pips_skips_the_trade(pips: float) -> None:
+    # A 0.1-pip spread keeps the stop below the bid open, so only its distance is at fault.
+    rows = [FLAT, UP, FLAT]
+    result, bars = run(rows, long_at(0), stop=DistanceStop(pips * 0.0001), spread=0.00001)
+    assert result.trades == ()
+    assert [(s.signal_time, s.reason) for s in result.skipped] == [
+        (bars.index[0], "stop_too_close")
+    ]
+
+
+def test_min_stop_pips_comes_from_the_config() -> None:
+    config = BacktestConfig(min_stop_pips=25)
+    result, _ = run([FLAT, UP, FLAT], long_at(0), config=config)
+    assert [s.reason for s in result.skipped] == ["stop_too_close"]
+
+
+def test_size_is_capped_at_max_leverage_times_equity() -> None:
+    # 5% of 10,000 over a 1-pip stop asks for millions of units; 30:1 allows 300,000 USD.
+    config = BacktestConfig(risk_pct=5.0)
+    rows = [FLAT, (1.1000, 1.1010, 1.0995, 1.1005), FLAT]
+    result, _ = run(rows, long_at(0), stop=DistanceStop(0.00015), config=config)
+    trade = only_trade(result)
+    assert trade.units * trade.entry_price <= 30 * 10_000
+    assert trade.units == 272_000  # 300,000 / 1.10012 = 272,697
+
+
+def test_a_full_stop_out_loses_at_most_the_risk_budget_after_costs() -> None:
+    # Many random trades on EURUSD and USDJPY: random equity, risk, stop distance, spread
+    # and costs. The entry bar falls through the stop without gapping, so the loss is the
+    # stop distance plus stop slippage plus both commissions: never more than risk_pct.
+    rng = np.random.default_rng(11)
+    checked = 0
+    for _ in range(300):
+        instrument = INSTRUMENTS[str(rng.choice(["EURUSD", "USDJPY"]))]
+        pip = float(instrument.pip_size)
+        price = 1.1 if instrument.symbol == "EURUSD" else 150.0
+        config = BacktestConfig(
+            start_equity=float(rng.uniform(2_000, 200_000)),
+            risk_pct=float(rng.uniform(0.1, 3.0)),
+            costs=CostModel(
+                commission_per_lot=float(rng.uniform(0, 10)),
+                slippage_pips=float(rng.uniform(0, 2)),
+            ),
+        )
+        distance = float(rng.uniform(1.5, 80)) * pip
+        spread = float(rng.uniform(0.1, 3)) * pip
+        side = Side.BUY if rng.random() < 0.5 else Side.SELL
+        # The entry bar opens at `price` and trades 2x the stop distance both ways.
+        span = 2 * distance + 10 * pip
+        rows = [(price, price, price, price), (price, price + span, price - span, price)]
+        entry = long_at(0) if side is Side.BUY else short_at(0)
+        bars = bars_from_ohlc(rows, spread=spread)
+        strategy = make_strategy(entry, stop=DistanceStop(distance))
+        result = run_backtest(strategy, bars, instrument, config)
+        if not result.trades:
+            continue
+        trade = only_trade(result)
+        assert trade.exit_reason == "stop"
+        budget = config.start_equity * config.risk_pct / 100
+        assert -trade.pnl <= budget * (1 + 1e-9), (instrument.symbol, side, config, distance)
+        checked += 1
+    assert checked > 250
+
+
 def test_sizing_uses_equity_after_earlier_trades() -> None:
     close_next = every_close(ExitInstruction(close=True))
     result, _ = run(
-        [FLAT] * 6, long_at(0, 3), exits=[close_next], config=BacktestConfig(risk_pct=1.0)
+        [FLAT] * 6, long_at(0, 3), exits=[close_next], config=BacktestConfig(risk_pct=0.9825)
     )
     first, second = result.trades
-    assert first.units == 50_000  # 100 USD / 20 pips
-    assert second.units == 49_000  # equity is now ~9,989.50: 99.895 / 0.0020 = 49,947
+    assert first.units == 47_000  # 98.25 USD / 0.00209 = 47,009
+    assert first.pnl == pytest.approx(-9.87, abs=0.005)  # spread 4.70, slip 1.88, comm 3.29
+    assert second.units == 46_000  # 0.9825% of 9,990.13 = 98.15 USD: 46,963
 
 
 def test_both_directions_at_once_means_no_trade() -> None:
@@ -405,6 +530,17 @@ def test_filters_must_permit_the_side() -> None:
     assert len(result.trades) == 1
 
 
+def test_once_per_day_entries_count_only_permitted_signals() -> None:
+    # The entry fires at bars 0, 1 and 3 of one UTC day and asks for one signal per side
+    # per day. A filter blocks bar 0, so bar 1 is the day's signal; bar 3 is not used.
+    entry = ScriptedEntry(long_at=frozenset({0, 1, 3}), max_one_per_day=True)
+    blocked_first = ScriptedFilter(long=(False, True, True, True, True, True))
+    close_next = every_close(ExitInstruction(close=True, reason="out"))
+    result, bars = run([FLAT] * 6, entry, filters=[blocked_first], exits=[close_next])
+    trade = only_trade(result)
+    assert trade.signal_time == bars.index[1]
+
+
 def test_direction_limits_the_side() -> None:
     result, _ = run([FLAT, UP, FLAT], long_at(0), direction="short")
     assert result.trades == ()
@@ -412,10 +548,47 @@ def test_direction_limits_the_side() -> None:
     assert len(result.trades) == 1
 
 
-def test_one_position_at_a_time_and_signals_while_open_are_ignored() -> None:
-    result, _ = run([FLAT, UP, UP, UP], long_at(0, 1, 2))
+def test_one_position_at_a_time_and_signals_while_open_are_skipped_as_in_position() -> None:
+    entry = ScriptedEntry(long_at=frozenset({0, 1, 2}), short_at=frozenset({2}))
+    result, bars = run([FLAT, UP, UP, UP], entry)
     assert len(result.trades) == 1
+    assert [(s.signal_time, s.side, s.reason) for s in result.skipped] == [
+        (bars.index[1], Side.BUY, "in_position"),
+        (bars.index[2], None, "in_position"),
+    ]
+
+
+OPPOSITE = exits.OppositeSignal(exits.OppositeSignalParams())
+
+
+@pytest.mark.parametrize(
+    ("entry", "first", "second"),
+    [
+        (ScriptedEntry(long_at=frozenset({0}), short_at=frozenset({2})), Side.BUY, Side.SELL),
+        (ScriptedEntry(short_at=frozenset({0}), long_at=frozenset({2})), Side.SELL, Side.BUY),
+    ],
+)
+def test_opposite_signal_reverses_at_the_same_open(
+    entry: ScriptedEntry, first: Side, second: Side
+) -> None:
+    # The signal at bar 2's close both closes the trade (opposite_signal) and opens the
+    # reverse one: the exit fills at bar 3's open, then the new entry at the same open.
+    rows = [FLAT, FLAT, FLAT, FLAT, FLAT]
+    result, bars = run(rows, entry, exits=[OPPOSITE], exit_names=["opposite_signal"])
+    old, new = result.trades
+    assert (old.side, old.exit_reason, old.exit_time) == (first, "opposite_signal", bars.index[3])
+    assert (new.side, new.signal_time, new.entry_time) == (second, bars.index[2], bars.index[3])
+    assert new.exit_reason == "end_of_data"
     assert result.skipped == ()
+    assert list(result.in_market) == [False, True, True, True, True]
+
+
+def test_re_entry_on_the_bar_whose_close_exits() -> None:
+    close_at_2 = ScriptedExit(lambda i, trade: ExitInstruction(close=i == 2, reason="out"))
+    result, bars = run([FLAT] * 5, long_at(0, 2), exits=[close_at_2])
+    first, second = result.trades
+    assert (first.exit_reason, first.exit_time) == ("out", bars.index[3])
+    assert (second.signal_time, second.entry_time) == (bars.index[2], bars.index[3])
 
 
 def test_re_entry_after_an_intrabar_exit() -> None:
@@ -441,9 +614,9 @@ def test_long_still_open_at_the_end_closes_at_the_last_bid_close() -> None:
     trade = only_trade(result)
     assert trade.exit_reason == "end_of_data"
     assert trade.exit_price == pytest.approx(1.1020)
-    # (1.1020 - 1.10012) * 25,000 = 47.00, less 1.75.
-    assert trade.pnl == pytest.approx(45.25, abs=0.005)
-    assert result.equity.iloc[-1] == pytest.approx(10_045.25)
+    # (1.1020 - 1.10012) * 23,000 = 43.24, less 1.61.
+    assert trade.pnl == pytest.approx(41.63, abs=0.005)
+    assert result.equity.iloc[-1] == pytest.approx(10_041.63)
 
 
 def test_short_still_open_at_the_end_closes_at_the_last_ask_close() -> None:
@@ -459,10 +632,11 @@ def test_usd_base_pair_converts_pnl_at_the_exit_price() -> None:
     result, _ = run(rows, long_at(0), instrument=usdjpy, spread=0.01, stop=DistanceStop(0.30))
     trade = only_trade(result)
     assert trade.entry_price == pytest.approx(150.012)  # ask 150.01 + 0.2 pip of 0.01
-    # 50 USD / (0.30 / 150.012) = 25,001 -> 25,000 units.
-    assert trade.units == 25_000
-    # (151.0 - 150.012) * 25,000 = 24,700 JPY at 151.0 = 163.58 USD, less 1.75.
-    assert trade.pnl == pytest.approx(24_700 / 151.0 - 1.75, abs=0.005)
+    # A stop-out exits at 149.710: 0.302 JPY per unit at 149.71 plus 0.00007 USD of
+    # commission = 0.0020872 USD per unit; 50 USD / 0.0020872 = 23,955 -> 23,000 units.
+    assert trade.units == 23_000
+    # (151.0 - 150.012) * 23,000 = 22,724 JPY at 151.0 = 150.49 USD, less 1.61.
+    assert trade.pnl == pytest.approx(22_724 / 151.0 - 1.61, abs=0.005)
 
 
 def test_cross_pairs_are_refused() -> None:
@@ -482,7 +656,7 @@ def test_cross_pairs_are_refused() -> None:
 def test_metrics_come_with_the_result() -> None:
     result, _ = run([FLAT, UP, (1.1020, 1.1025, 1.0970, 1.0980)], long_at(0))
     assert result.metrics.trades == 1
-    assert result.metrics.net_pnl == pytest.approx(-52.25, abs=0.005)
+    assert result.metrics.net_pnl == pytest.approx(-48.07, abs=0.005)
     assert result.metrics.exposure_pct == pytest.approx(200 / 3)
 
 

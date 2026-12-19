@@ -1,9 +1,11 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
+from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.spec import validate_spec
 from desk.strategies.infrastructure.spec_file import YamlSpecFiles, load_spec_file
 from tests.fake_blocks import FAKE_REGISTRY
@@ -49,6 +51,28 @@ def test_find_expands_folders_to_sorted_yaml_files(tmp_path: Path) -> None:
     single = tmp_path / "elsewhere.yaml"
     files = YamlSpecFiles()
     assert files.find([tmp_path, single]) == [tmp_path / "a.yaml", tmp_path / "b.yaml", single]
+
+
+def test_unquoted_times_get_a_hint_to_quote_them(tmp_path: Path) -> None:
+    # YAML 1.1 reads an unquoted 16:00 as the base-60 integer 960.
+    raw = yaml.safe_load((BASELINES / "london_breakout.yaml").read_text())
+    raw["exits"][1]["params"]["time"] = "TIME"
+    path = tmp_path / "unquoted.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False).replace("time: TIME", "time: 16:00"))
+    loaded = load_spec_file(path)
+    assert isinstance(loaded, dict)
+    assert loaded["exits"][1]["params"]["time"] == 960
+    errors = validate_spec(loaded, BLOCKS).errors
+    assert len(errors) == 1
+    assert errors[0].startswith("exits.1.params.time:")
+    assert "quote times, e.g. '16:00'" in errors[0]
+
+
+def test_every_baseline_validates_against_the_real_catalogue() -> None:
+    files = YamlSpecFiles()
+    for path in files.find([BASELINES]):
+        report = validate_spec(files.load(path), BLOCKS)
+        assert report.ok, (path.name, report.errors)
 
 
 def test_every_baseline_parses_and_validates_against_the_catalogue_names() -> None:

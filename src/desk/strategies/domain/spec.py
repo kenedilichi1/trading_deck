@@ -32,6 +32,7 @@ from desk.strategies.domain.blocks.base import (
 )
 
 DATA_NOT_AVAILABLE_YET: Final = frozenset({"rate_differential"})
+INTRADAY: Final = (Timeframe.M15, Timeframe.H1)
 MAX_TUNABLES: Final = 4
 
 Direction = Literal["long", "short", "both"]
@@ -218,6 +219,11 @@ def _check(
         if definition is None:
             continue
         definitions[slot] = definition
+        if definition.intraday_only and spec.timeframe not in INTRADAY:
+            check.errors.append(
+                f"{slot}: {ref.block!r} works with times of day, so it needs an intraday"
+                f" timeframe ({' or '.join(INTRADAY)}), not {spec.timeframe}"
+            )
         try:
             params[slot] = definition.params.model_validate(ref.params)
         except ValidationError as e:

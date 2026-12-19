@@ -1,15 +1,24 @@
 """The bar-by-bar backtest engine (docs/M1-DESIGN.md, "Backtest engine").
 
 One position per strategy at a time. For each bar i:
-1. At the open: a pending market exit (an exit's `close` at bar i-1's close) fills, or a
-   pending entry (a signal at bar i-1's close while flat) fills at ask/bid open plus slippage.
+1. At the open: a pending market exit (an exit's `close` at bar i-1's close) fills, then a
+   pending entry (a signal at bar i-1's close) fills at ask/bid open plus slippage.
+   A trade is valid only if its stop lies beyond the exit side's open at entry (long: below
+   the bid open; short: above the ask open), so the entry bar can never gap through its own
+   stop; otherwise, or when the stop is not finite (a block's warm-up NaN), the signal is
+   skipped as invalid_stop. A stop closer than min_stop_pips is skipped as stop_too_close.
+   Units are sized so a full stop-out (no gap) costs at most risk_pct of equity after
+   slippage and both commissions, and the notional is at most max_leverage x equity.
 2. Intrabar, while open: gap through the stop, then the stop, then the target. A stop and a
-   target in one bar: the stop is assumed first. No gap check on the entry bar. A bar that
-   opens beyond the target still fills at the target, not the better open (conservative).
-   A non-finite initial stop (a block's warm-up NaN) skips the trade as invalid_stop.
+   target in one bar: the stop is assumed first. A bar that opens beyond the target fills
+   at the target, not the better open (conservative), or at the bar's worst traded price
+   (bid low for a long, ask high for a short) if the whole bar is beyond the target, so
+   every fill is a price the bar traded.
 3. At the close: an open trade on the last bar ends with `end_of_data`; otherwise the exits
    run in spec order (stops only tighten, the nearest target wins, any `close` exits at the
-   next open). When flat, a signal queues an entry for the next open.
+   next open). If the position will be flat at the next open (flat now, or a `close` just
+   issued), a signal queues an entry for that open, after the exit: a reversal enters at
+   the same open. A signal while the position stays open is skipped as in_position.
 4. Equity is marked to market at the close.
 
 Longs exit on bid prices, shorts on ask prices. Signals and blocks see bars[0..i] only through
@@ -29,19 +38,20 @@ from desk.research.domain.config import BacktestConfig
 from desk.research.domain.metrics import compute_metrics
 from desk.research.domain.position import OpenPosition
 from desk.research.domain.result import BacktestResult, SkippedSignal, Trade
-from desk.research.domain.sizing import position_units, quote_to_account
+from desk.research.domain.sizing import position_units, quote_to_account, stop_out_loss_per_unit
 from desk.shared.domain.primitives import Side
 from desk.strategies.domain.blocks.base import (
-    BoolArray,
-    Entries,
     ExitInstruction,
     MarketContext,
     PreparedExit,
     PreparedStop,
 )
+from desk.strategies.domain.entry_signals import permitted_entries
 from desk.strategies.domain.spec import Strategy
 
 UNITS_PER_LOT = 100_000
+# Price comparisons allow this much float slack, far below a pipette.
+EPSILON = 1e-9
 
 
 def run_backtest(
@@ -53,7 +63,7 @@ def run_backtest(
     rate = quote_to_account(instrument, config.account_currency)
     ctx = MarketContext(bars=bars, instrument=instrument, timeframe=strategy.spec.timeframe)
     entries = strategy.entry.entries(ctx)
-    go_long, go_short = _entry_signals(strategy, ctx, entries)
+    permitted = permitted_entries(strategy, ctx, entries)
     prepared = replace(ctx, entries=entries)
     sim = _Simulation(
         bars=bars,
@@ -65,12 +75,14 @@ def run_backtest(
         exit_names=strategy.exit_names,
     )
     for i in range(len(bars)):
-        sim.step(i, bool(go_long[i]), bool(go_short[i]))
+        sim.step(i, bool(permitted.long[i]), bool(permitted.short[i]))
 
     index = bars.index
     assert isinstance(index, pd.DatetimeIndex)
     times = pd.DatetimeIndex([index[0], *(index + strategy.spec.timeframe.duration)], name="time")
-    equity = pd.Series([config.start_equity, *sim.equity], index=times, name="equity")
+    equity = pd.Series(
+        [config.start_equity, *sim.equity], index=times, name="equity", dtype=np.float64
+    )
     return BacktestResult(
         trades=tuple(sim.trades),
         skipped=tuple(sim.skipped),
@@ -80,20 +92,10 @@ def run_backtest(
     )
 
 
-def _entry_signals(
-    strategy: Strategy, ctx: MarketContext, entries: Entries
-) -> tuple[BoolArray, BoolArray]:
-    go_long = np.asarray(entries.long, dtype=np.bool_).copy()
-    go_short = np.asarray(entries.short, dtype=np.bool_).copy()
-    for f in strategy.filters:
-        permission = f.permits(ctx)
-        go_long &= np.asarray(permission.long, dtype=np.bool_)
-        go_short &= np.asarray(permission.short, dtype=np.bool_)
-    if strategy.spec.direction == "long":
-        go_short[:] = False
-    elif strategy.spec.direction == "short":
-        go_long[:] = False
-    return go_long, go_short
+def _signal_side(go_long: bool, go_short: bool) -> Side | None:
+    if go_long and go_short:
+        return None
+    return Side.BUY if go_long else Side.SELL
 
 
 class _Simulation:
@@ -115,12 +117,13 @@ class _Simulation:
         self.instrument = instrument
         self.config = config
         self.slippage = config.costs.slippage_pips * float(instrument.pip_size)
+        self.min_stop = config.min_stop_pips * float(instrument.pip_size)
         self.rate = rate  # account currency per unit of quote currency, at a price
         self.stop_rule = stop_rule
         self.exits = exits
         self.exit_names = exit_names
 
-        self.balance = config.start_equity
+        self.balance = float(config.start_equity)
         self.position: OpenPosition | None = None
         self.pending_entry: tuple[int, Side] | None = None
         self.pending_close: str | None = None
@@ -140,8 +143,12 @@ class _Simulation:
                 self._exit(i, float(close), "end_of_data")
             else:
                 self._at_close(i, self.position)
-        else:
+        if self.position is None or self.pending_close is not None:
+            # Flat at the next open (an exit at this close fills first), so a signal at
+            # this close can enter there: a reversal enters at the same open.
             self._queue_entry(i, go_long, go_short)
+        elif go_long or go_short:
+            self._skip(i, _signal_side(go_long, go_short), "in_position")
         self.equity.append(self._mark(i))
 
     # --- the open -------------------------------------------------------------------------
@@ -150,7 +157,7 @@ class _Simulation:
         if self.position is not None and self.pending_close is not None:
             reason, self.pending_close = self.pending_close, None
             self._exit(i, self._market_exit_price(i, self.position.is_long), reason)
-        elif self.pending_entry is not None:
+        if self.pending_entry is not None:
             (signal_index, side), self.pending_entry = self.pending_entry, None
             self._enter(i, signal_index, side)
 
@@ -166,15 +173,28 @@ class _Simulation:
         else:
             fill = float(self.col["bid_open"][i]) - self.slippage
         stop = float(self.stop_rule.initial_stop(signal_index, side, fill))
-        if not math.isfinite(stop) or side.sign * (fill - stop) <= 0:
+        # The stop must lie beyond the price the position would exit at right now (bid
+        # open for a long, ask open for a short); a stop inside the spread is refused.
+        exit_side_open = float(self.col["bid_open" if long else "ask_open"][i])
+        if not math.isfinite(stop) or side.sign * (exit_side_open - stop) <= 0:
             self._skip(signal_index, side, "invalid_stop")
             return
+        if abs(fill - stop) < self.min_stop - EPSILON:
+            self._skip(signal_index, side, "stop_too_close")
+            return
+        loss_per_unit = stop_out_loss_per_unit(
+            fill,
+            stop,
+            slippage=self.slippage,
+            commission_per_unit=self._commission(1),
+            rate=self.rate,
+        )
         units = position_units(
             self.balance,
             self.config.risk_pct,
-            fill,
-            stop,
-            self.rate(fill),
+            loss_per_unit,
+            notional_per_unit=fill * self.rate(fill),
+            max_leverage=self.config.max_leverage,
             unit_step=self.instrument.unit_step,
         )
         if units < self.instrument.min_units:
@@ -199,22 +219,22 @@ class _Simulation:
     # --- intrabar -------------------------------------------------------------------------
 
     def _intrabar(self, i: int, pos: OpenPosition) -> None:
-        gap_allowed = i != pos.entry_index
         c = self.col
         if pos.is_long:
-            if gap_allowed and c["bid_open"][i] <= pos.stop:
+            if c["bid_open"][i] <= pos.stop:
                 self._exit(i, float(c["bid_open"][i]) - self.slippage, "stop_gap")
             elif c["bid_low"][i] <= pos.stop:
                 self._exit(i, pos.stop - self.slippage, "stop")
             elif pos.target is not None and c["bid_high"][i] >= pos.target:
-                self._exit(i, pos.target, "target")
+                # A bar wholly above the target fills at its low: a price that traded.
+                self._exit(i, max(pos.target, float(c["bid_low"][i])), "target")
         else:
-            if gap_allowed and c["ask_open"][i] >= pos.stop:
+            if c["ask_open"][i] >= pos.stop:
                 self._exit(i, float(c["ask_open"][i]) + self.slippage, "stop_gap")
             elif c["ask_high"][i] >= pos.stop:
                 self._exit(i, pos.stop + self.slippage, "stop")
             elif pos.target is not None and c["ask_low"][i] <= pos.target:
-                self._exit(i, pos.target, "target")
+                self._exit(i, min(pos.target, float(c["ask_high"][i])), "target")
 
     # --- the close ------------------------------------------------------------------------
 

@@ -5,7 +5,6 @@ permitted.
 """
 
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Annotated, Final, Literal, Self
 
 import numpy as np
@@ -13,6 +12,7 @@ import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 from pydantic import Field, field_validator, model_validator
 
+from desk.market_data.domain.calendar import trade_dates
 from desk.strategies.domain.blocks.base import BlockParams, FloatArray, MarketContext, Permission
 from desk.strategies.domain.blocks.common import (
     EPSILON,
@@ -222,14 +222,10 @@ class DayOfWeekParams(BlockParams):
         return value
 
 
-# The FX trade date rolls at 17:00 New York: shifting New York time by 7 hours puts the
-# roll at midnight. Sunday 17:00 NY (Sunday 21:00/22:00 UTC) is the start of Monday.
-_TRADE_DATE_SHIFT: Final = timedelta(hours=7)
-
-
 def trade_weekday(index: pd.DatetimeIndex) -> list[Weekday]:
-    shifted = index.tz_convert("America/New_York") + _TRADE_DATE_SHIFT
-    return [WEEKDAYS[d] for d in shifted.day_of_week]
+    """The weekday of each bar's FX trade date (17:00 New York roll), taken at its open:
+    Sunday 17:00 NY (Sunday 21:00/22:00 UTC) is the start of Monday."""
+    return [WEEKDAYS[d] for d in trade_dates(index).day_of_week]
 
 
 @dataclass(frozen=True)

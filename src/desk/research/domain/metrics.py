@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
+from desk.market_data.domain.calendar import closing_trade_dates
 from desk.research.domain.result import Metrics, Trade
 from desk.strategies.domain.blocks.base import BoolArray
 
@@ -49,8 +50,19 @@ def _max_drawdown_pct(values: np.ndarray) -> float:
     return float(((peaks - values) / peaks).max() * 100)
 
 
+def equity_by_trade_date(equity: pd.Series) -> pd.DataFrame:
+    """The last of `equity` (values stamped at bar closes) on each FX trade date (17:00
+    New York roll): indexed by trade date, with the close `time` and the `equity`. A close
+    at exactly 17:00 New York ends its trade date, so intraday curves and NY-close D1 curves
+    bucket the same way."""
+    index = pd.DatetimeIndex(equity.index)
+    frame = pd.DataFrame({"time": index, "equity": equity.to_numpy(dtype=np.float64)})
+    frame.index = closing_trade_dates(index).rename("trade_date")
+    return frame.groupby(level=0, sort=True).last()
+
+
 def _sharpe(equity: pd.Series) -> float:
-    day_ends = equity.iloc[1:].resample("1D").last().dropna().to_numpy(dtype=np.float64)
+    day_ends = equity_by_trade_date(equity.iloc[1:])["equity"].to_numpy(dtype=np.float64)
     daily = np.concatenate([[float(equity.iloc[0])], day_ends])
     returns = daily[1:] / daily[:-1] - 1
     if len(returns) < 2:

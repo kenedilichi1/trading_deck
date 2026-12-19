@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from desk.research.application.backtest import BacktestRun, BaselineComparison
+from desk.research.domain.metrics import equity_by_trade_date
 from desk.research.domain.result import Metrics, Trade
 from desk.shared.infrastructure.paths import REPO_ROOT
 
@@ -45,7 +46,7 @@ def write_report(
 def report_data(run: BacktestRun, comparison: BaselineComparison | None) -> dict[str, Any]:
     result = run.result
     equity = result.equity
-    daily = equity.iloc[1:].resample("1D").last().dropna()
+    daily = equity_by_trade_date(equity.iloc[1:])
     return {
         "strategy": {"name": run.spec.name, "version": run.spec.version, "source": run.spec.source},
         "pair": run.pair,
@@ -59,6 +60,8 @@ def report_data(run: BacktestRun, comparison: BaselineComparison | None) -> dict
             "bars": run.bars,
         },
         "data_hash": run.data_hash,
+        "data_source": run.data_source,
+        "missing_trade_days": [d.isoformat() for d in run.missing_days],
         "config": run.config.model_dump(mode="json"),
         "spec": run.spec.model_dump(mode="json"),
         "metrics": result.metrics.model_dump(mode="json"),
@@ -67,9 +70,23 @@ def report_data(run: BacktestRun, comparison: BaselineComparison | None) -> dict
         else {**asdict(comparison), "verdict": comparison.verdict},
         "skipped": dict(Counter(s.reason for s in result.skipped)),
         "trades": [_trade_data(t) for t in result.trades],
+        # The starting equity, then the last close of each FX trade date (17:00 NY roll).
         "equity_daily": [
-            {"time": pd.Timestamp(t).isoformat(), "equity": float(v)}
-            for t, v in [(equity.index[0], equity.iloc[0]), *daily.items()]
+            {
+                "trade_date": None,
+                "time": pd.Timestamp(equity.index[0]).isoformat(),
+                "equity": float(equity.iloc[0]),
+            },
+            *(
+                {
+                    "trade_date": day.date().isoformat(),
+                    "time": pd.Timestamp(time).isoformat(),
+                    "equity": float(value),
+                }
+                for day, time, value in zip(
+                    pd.DatetimeIndex(daily.index), daily["time"], daily["equity"], strict=True
+                )
+            ),
         ],
     }
 
@@ -82,6 +99,7 @@ def render_markdown(run: BacktestRun, comparison: BaselineComparison | None) -> 
         "",
         NET_OF_COSTS,
         "",
+        *_warning_lines(run),
         "## Baseline comparison",
         "",
         comparison.verdict if comparison else "Not compared with a baseline.",
@@ -98,6 +116,7 @@ def render_markdown(run: BacktestRun, comparison: BaselineComparison | None) -> 
         f"- Bars: {run.first_bar.isoformat()} to {run.last_bar.isoformat()} ({run.bars} bars)",
         f"- Range asked for: {_iso(run.start) or 'all'} to {_iso(run.end) or 'all'}",
         f"- Data hash (SHA-256): `{run.data_hash}`",
+        f"- Data source: {run.data_source or 'not recorded'}",
         f"- Start equity {config.start_equity:,.2f} {ccy}, risk {config.risk_pct}% per trade,"
         f" commission {config.costs.commission_per_lot} {ccy} per side per lot,"
         f" slippage {config.costs.slippage_pips} pips",
@@ -114,6 +133,11 @@ def render_markdown(run: BacktestRun, comparison: BaselineComparison | None) -> 
     return "\n".join(lines)
 
 
+def _warning_lines(run: BacktestRun) -> list[str]:
+    warning = run.data_warning
+    return [] if warning is None else ["## Data warning", "", f"Warning: {warning}.", ""]
+
+
 def _metric_rows(m: Metrics, ccy: str) -> list[tuple[str, str]]:
     pf = "n/a (no losing trades)" if m.profit_factor is None else f"{m.profit_factor:.2f}"
     return [
@@ -121,7 +145,7 @@ def _metric_rows(m: Metrics, ccy: str) -> list[tuple[str, str]]:
         ("Return", f"{m.return_pct:.2f}%"),
         ("CAGR", f"{m.cagr_pct:.2f}%"),
         ("Max drawdown", f"{m.max_drawdown_pct:.2f}%"),
-        ("Sharpe (daily, x sqrt 252)", f"{m.sharpe:.2f}"),
+        ("Sharpe (FX trade days, x sqrt 252)", f"{m.sharpe:.2f}"),
         ("Profit factor", pf),
         ("Win rate", f"{m.win_rate_pct:.1f}%"),
         ("Trades", str(m.trades)),

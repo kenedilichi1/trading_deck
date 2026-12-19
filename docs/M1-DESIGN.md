@@ -29,6 +29,7 @@ A pandas DataFrame with a UTC `DatetimeIndex` named `time` holding the bar's **o
   - Flat filler minutes (zero volume in both files) are dropped; `volume` is the BID file's volume. Raw files, including "no file", are cached only for days at least two days old, since recent days may not be published yet, and **only after the day decodes and validates**, so a bad 200 body (an HTML page, a truncated file) is never cached. Decode errors name the URL, and the cache file when the body came from the cache.
 - **CSV adapter:** reads M1 bid (and optionally ask) CSVs, such as HistData or broker exports. Without ask prices, ask = bid + a configured fixed spread (`desk data import-csv` defaults to one pip). HistData times are EST without DST (UTC-5) by default. The source name is `csv` when every file has ask prices and `csv with assumed spread` when any does not; then `desk data import-csv` prints a warning (stderr) that costs on those days are assumed, not real.
 - **Parquet store** (`infrastructure/parquet_store.py`): `data/bars/{SYMBOL}/{TF}/{YYYY}.parquet`, plus a per-symbol source manifest `data/bars/{SYMBOL}/sources.json` (`{"YYYY-MM-DD": ["source", ...]}`, written atomically). `desk data status` lists the stored sources.
+- **FX calendar** (`domain/calendar.py`): a trade date runs from 17:00 New York (DST-aware) on the previous day to 17:00 New York, the same sessions as the D1 bars. `trade_dates(times)` gives the trade date of instants such as bar opens (17:00 NY starts the next date); `closing_trade_dates(times)` of close stamps (a close at 17:00 NY ends its date). `missing_trade_days(index, start, end)` lists the Monday-to-Friday trade dates whose whole session lies in `[start, end)` and that have no bar; sessions cut by the window's edges are not checked. `day_of_week`, the Sharpe ratio and the backtest's data warning all use it.
 - **Tests** use recorded or synthesised fixtures, never the network.
 
 ## Building blocks (`strategies/domain/blocks/`)
@@ -36,11 +37,12 @@ A pandas DataFrame with a UTC `DatetimeIndex` named `time` holding the bar's **o
 Interfaces are in `blocks/base.py` (done). Each block is a params model plus a class, registered in `blocks/registry.py` as `BLOCKS: dict[str, BlockDefinition]`. The 26 blocks, their names, parameters and defaults are exactly the catalogue in `strategies/PROMPT.md`, and a test parses PROMPT.md's tables and compares them to the registry.
 
 - **Indicators** (`strategies/domain/indicators.py`): SMA, EMA, Wilder ATR, Wilder RSI, ADX, Bollinger bands, Donchian highest/lowest, swing high/low. All computed on bid prices, with NaN during warm-up. Each one is tested against TA-Lib.
-- **No lookahead, proven per block:** for random cut points t, a block computed on `bars[:t+1]` gives the same value at t as one computed on the full frame. One generic property test covers every registered block.
+- **No lookahead, proven per block:** for random cut points t, a block computed on `bars[:t+1]` gives the same value at t as one computed on the full frame. One generic property test covers every registered block; `channel_opposite` is also run on the levels of each range provider (`channel_breakout` and `range_breakout`).
 - **Signals during warm-up** (indicator NaN) are False. Filters during warm-up don't permit.
-- **Times** are UTC `HH:MM`. A bar's time of day is its open time.
+- **Times** are UTC `HH:MM`. A bar's time of day is its open time. In YAML they must be quoted (`"16:00"`): unquoted, YAML reads `16:00` as the number 960, and a time param given a number fails validation with the hint "quote times, e.g. '16:00'". PROMPT.md says so.
+- **Time-of-day blocks are intraday only.** `BlockDefinition.intraday_only` is set for `range_breakout`, `session_window` and `session_end`; the validator reports them on H4 or D1 as an error.
   - `session_window` permits bars whose open time is in `[start, end)`.
-  - `range_breakout` builds each day's range from bars opening in `[range_start, range_end)` and signals on bars opening in `[range_end, entry_until)` whose close breaks the range (plus the buffer). It fires at most once per side per day, and exposes `range_high/range_low`.
+  - `range_breakout` builds each day's range from bars opening in `[range_start, range_end)` and signals on every bar opening in `[range_end, entry_until)` whose close breaks the range (plus the buffer). It exposes `range_high/range_low` and sets `Entries.max_one_per_day`: the strategy acts on at most one PERMITTED signal per side per UTC day (see "Permitted signals" below), so a first break blocked by a filter doesn't use up the day.
   - `session_end` closes a trade when the next bar would open at or after `time`. The next open is the bar's open plus the timeframe (never bar i+1's actual time), so a bar followed by midnight compares 00:00.
   - `range_breakout` windows lie inside one UTC day (`range_start < range_end < entry_until`); windows crossing midnight are rejected in M1.
   - `day_of_week` uses the bar's FX trade date, which rolls at 17:00 New York (DST-aware), so the NY-close D1 and H4 bars that open on Sunday evening UTC count as Monday.
@@ -53,6 +55,10 @@ Interfaces are in `blocks/base.py` (done). Each block is a params model plus a c
   - `opposite_signal` requires entry signals.
   - `carry_filter` requires `rate_differential`. No rate data exists until M4, so the validator reports it as "needs data not available yet" and the carry baseline is skipped in M1.
 
+## Permitted signals (`strategies/domain/entry_signals.py`)
+
+`permitted_entries(strategy, ctx, entries)` turns an entry's raw signals into the ones a strategy acts on, in this order: every filter must permit the side; the spec's direction removes the other side; if `entries.max_one_per_day`, only the first remaining signal per side per UTC day is kept (`first_per_utc_day`). It is pure and causal, so the backtest engine uses it now and the live loop (M2) can reuse it.
+
 ## Strategy spec and validator (`strategies`)
 
 - `StrategySpec` (domain) is the YAML config in PROMPT.md's format. Validation covers:
@@ -60,6 +66,7 @@ Interfaces are in `blocks/base.py` (done). Each block is a params model plus a c
   - 1 to 4 `tunable` paths, each resolving to a numeric param, with `low < high` and the configured value inside `[low, high]`;
   - pairs known to `INSTRUMENTS`;
   - block requirements met;
+  - time-of-day blocks only on M15 or H1 (`intraday_only`);
   - `missing_blocks` listed back.
 - The YAML loader (infrastructure) rejects duplicate keys.
 - `validate_inbox` (application) checks every `*.yaml` in a folder and returns one report per file: ok or errors, missing blocks, unmet data needs, and the baseline to beat (same pair and timeframe).
@@ -68,26 +75,29 @@ Interfaces are in `blocks/base.py` (done). Each block is a params model plus a c
 
 Pure domain code: `run_backtest(strategy, bars, instrument, config) -> BacktestResult`, where `strategy` is the spec with its blocks built (`build_strategy(spec, registry)`). One position per strategy at a time.
 
-- **Entry:** when flat and `entries.long[i] & permits.long[i]` (or short) at the close of bar i, enter at the open of bar i+1.
+- **Entry:** a permitted signal (see "Permitted signals") at the close of bar i enters at the open of bar i+1 if the position will be flat then: flat at the close of bar i, or closing at the open of bar i+1 because an exit said `close` at bar i's close. The exit fills first, then the entry, so an `opposite_signal` reversal enters at the same open. A signal while the position stays open is recorded as skipped with reason `in_position`.
   - Long fills at `ask_open[i+1] + slippage`; short at `bid_open[i+1] - slippage`.
-  - The initial stop comes from the stop rule (`signal_index=i`, the fill price). A stop on the wrong side of the fill means the trade is skipped and recorded as skipped.
-  - If both long and short fire at once, there is no trade.
-- **Size:**
-  - Formula: `units = floor(equity * risk_pct / (|entry - stop| * quote_to_account_rate) / unit_step) * unit_step`.
-  - Below `min_units`, the trade is skipped.
-  - Defaults: `risk_pct` 0.5, account USD, start equity 10,000.
+  - The initial stop comes from the stop rule (`signal_index=i`, the fill price). It must lie beyond the exit side's own price at that open: a long needs `stop < bid_open[i+1]`, a short `stop > ask_open[i+1]`. Otherwise (a stop inside the spread, which a broker would refuse) or when the stop isn't finite, the trade is skipped as `invalid_stop`. So the entry bar can never gap through its own stop.
+  - A stop closer to the fill than `min_stop_pips` (default 1.0) is skipped as `stop_too_close`.
+  - If both long and short fire at once, there is no trade (`both_directions`).
+- **Size:** a full stop-out without a gap costs at most `risk_pct` of equity, costs included, and the notional is capped by leverage.
+  - Loss per unit at the stop: `(|entry - stop| + slippage) * rate(stop exit price) + 2 * commission per unit`.
+  - Formula: `units = floor(min(equity * risk_pct / loss_per_unit, max_leverage * equity / (entry * rate(entry))) / unit_step) * unit_step`.
+  - Below `min_units`, the trade is skipped (`size_below_minimum`).
+  - Defaults: `risk_pct` 0.5, `max_leverage` 30 (the FCA/CySEC/ASIC retail cap on majors), `min_stop_pips` 1.0, account USD, start equity 10,000. `BacktestConfig` rejects `risk_pct` above 100.
   - Conversion: if the quote currency is USD the rate is 1; if the base is USD, divide by the price. Anything else is an error in M1.
+  - R multiples stay relative to the price risk `|entry - stop|`, so a full stop-out is slightly worse than -1R after costs.
 - **Each bar while open** (the entry bar included, after the open). Longs are checked on bid prices; shorts are the mirror on ask.
   1. **Gap:** if `bid_open <= stop`, exit at `bid_open - slippage`.
   2. **Stop:** if `bid_low <= stop`, exit at `stop - slippage`.
   3. **Target:** if `bid_high >= target`, exit at `target`.
 
-  A stop and a target in the same bar means the **stop is assumed first**, conservatively. A gap check doesn't apply on the entry bar.
+  A stop and a target in the same bar means the **stop is assumed first**, conservatively. The gap check also runs on the entry bar, but can't fire there because the stop lies beyond the exit side's open. A bar that opens beyond the target fills at the target, or at the bar's worst traded price (`bid_low` for a long, `ask_high` for a short) when the whole bar lies beyond it, so every fill is a price the bar traded; never the better open.
 - **At the close of each bar while open:**
   - Update `best_price`, then call every exit's `on_close` in spec order.
   - Any `close` means exit at the next open at market.
   - Stops: the engine applies the tightest of the current stop and all proposals, and never widens.
-  - Targets: of the targets proposed at this close, the one nearest the price wins; with no proposal the current target stays. A bar that opens beyond the target fills at the target (conservative).
+  - Targets: of the targets proposed at this close, the one nearest the price wins; with no proposal the current target stays.
 - **Costs:**
   - Spread comes from the bid/ask data.
   - `commission_per_lot` is 3.5 USD per side per 100k units by default.
@@ -98,6 +108,10 @@ Pure domain code: `run_backtest(strategy, bars, instrument, config) -> BacktestR
   - Trades: signal time, entry and exit time and price, side, units, initial stop, exit reason, P&L in USD and R, commission.
   - The equity curve, marked to market at each close.
   - Metrics: net P&L, return %, CAGR, max drawdown %, Sharpe (daily returns, √252), profit factor, win rate, trade count, average R, exposure %.
+  - Days are FX trade dates (17:00 New York roll, `closing_trade_dates`), for the Sharpe ratio and the report's `equity_daily`, so an intraday curve and the same P&L sampled at the New York close give the same Sharpe.
+  - Invariants, tested on the runnable baselines over gappy bars: every entry lies in the entry bar's ask range (long, plus slippage) or bid range (short, minus slippage); every exit in the exit bar's bid range (long, `[bid_low - slippage, bid_high]`) or ask range (short, `[ask_low, ask_high + slippage]`); and no lookahead, both in the permitted signals up to bar t and in everything the engine has done by bar t.
+- **Settings come from the risk policy:** the CLI loads `config/risk.yaml` with the risk policy loader and builds `BacktestConfig` with `risk_pct = per_trade.risk_pct` (`backtest_config(policy)`); without a valid policy it refuses to backtest. Given the policy, the use case refuses a `risk_pct` above `per_trade.max_risk_pct` (`RiskAbovePolicy`). Tests may use `BacktestConfig()`'s defaults.
+- **Missing data:** the use case lists the weekday trade dates without bars in the range asked for (or the bars' own span) with `missing_trade_days`. The CLI prints them as a warning, and the report shows them (markdown "Data warning", JSON `missing_trade_days`) with the data source when known (the CLI names the Parquet store).
 - **CLI** (`entrypoints`):
   - `desk data fetch --symbol EURUSD --start 2015-01-01 --end 2025-12-31`
   - `desk data import-csv …`

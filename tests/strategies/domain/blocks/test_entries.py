@@ -108,7 +108,7 @@ def range_day_rows() -> list[Row]:
     rows[5] = closing_at(0.9990)  # day 1 short breakout
     rows[6] = closing_at(1.0020)  # 06:00 is at entry_until: outside the window
     rows[24 + 3] = closing_at(1.0010)  # day 2 long
-    rows[24 + 4] = closing_at(1.0012)  # second long break on day 2: suppressed
+    rows[24 + 4] = closing_at(1.0012)  # second long break on day 2: also a signal
     rows[24 + 5] = closing_at(0.9980)  # day 2 short
     return rows
 
@@ -116,16 +116,20 @@ def range_day_rows() -> list[Row]:
 RANGE_PARAMS = RangeBreakoutParams(range_start="00:00", range_end="03:00", entry_until="06:00")
 
 
-def test_range_breakout_fires_once_per_side_per_day_inside_the_entry_window() -> None:
+def test_range_breakout_signals_every_break_inside_the_entry_window() -> None:
+    # Every qualifying break is a signal; "once per side per day" is applied after the
+    # filters (desk.strategies.domain.entry_signals), so a filtered first break can't use
+    # up the day.
     out = RangeBreakout(RANGE_PARAMS).entries(context(bars_from_ohlc(range_day_rows())))
-    assert where(out.long) == [4, 27]
+    assert where(out.long) == [4, 27, 28]
     assert where(out.short) == [5, 29]
+    assert out.max_one_per_day is True
 
 
 def test_range_breakout_short_side_mirrors_the_long_side() -> None:
     bars = bars_from_ohlc(mirror_rows(range_day_rows()))
     out = RangeBreakout(RANGE_PARAMS).entries(context(bars))
-    assert where(out.short) == [4, 27]
+    assert where(out.short) == [4, 27, 28]
     assert where(out.long) == [5, 29]
 
 
