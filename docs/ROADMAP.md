@@ -54,7 +54,20 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 - [x] **C. Spec, validator, engine** (quant): `StrategySpec`, YAML loader, inbox validator; bar-by-bar engine with costs; metrics; reports; `desk strategy` / `desk backtest` CLI module
 - [x] Integration: wire CLI, run validator on baselines, end-to-end backtest on fixture data (pm). Sanity check: on a pure random walk every baseline loses slightly after costs, as it should
 - [ ] Owner runs `desk data fetch` (needs network) and `desk backtest --baselines` on real EUR/USD history
-- [ ] Reviewer + risk-officer sign-off; owner demo + go/no-go for M2
+- [x] Reviewer findings and risk-officer blockers fixed test-first; risk-officer APPROVE (final re-audit at a02ca15)
+- [ ] Owner demo + go/no-go for M2
+
+### M1 demo (for the owner, about 30 minutes plus download time)
+
+1. `make check`: everything green (745 tests).
+2. `uv run desk strategy validate`: the five baselines are OK; daily_trend_carry warns that it needs rate data (M4).
+3. `uv run desk data fetch --symbol EURUSD --start 2024-01-02 --end 2024-01-05` (needs network). Check `uv run desk data status --symbol EURUSD`: there should be five D1 bars per full week, and the source should be `dukascopy`.
+4. **Check the decoder against reality (required before any promotion).** Pick two or three minutes on one day and compare their open, high, low and close with Dukascopy's own chart or historical export. If the fetch fails with "open and close look swapped" or "field order", stop and tell the pm.
+5. `uv run desk data fetch --symbol EURUSD --start 2015-01-01 --end 2025-12-31`. This is about 4,000 days at two files a day, roughly an hour. It can be resumed: re-running skips the days already stored.
+6. `uv run desk backtest --baselines`: real results for four baselines, written to `reports/backtests/`. Read one `.md` report. Every number is net of spread, commission and slippage, and any data warnings are at the top.
+7. Optional: `uv run desk backtest strategies/baselines/london_breakout.yaml --start 2023-01-01 --end 2023-12-31` to see a single year.
+
+Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
 ## M1 — notes carried from M0
 
