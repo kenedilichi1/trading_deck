@@ -33,8 +33,14 @@ Interfaces are in `blocks/base.py` (done). Each block is a params model plus a c
 - **Times** are UTC `HH:MM`. A bar's time of day is its open time.
   - `session_window` permits bars whose open time is in `[start, end)`.
   - `range_breakout` builds each day's range from bars opening in `[range_start, range_end)` and signals on bars opening in `[range_end, entry_until)` whose close breaks the range (plus the buffer). It fires at most once per side per day, and exposes `range_high/range_low`.
-  - `session_end` closes a trade when the next bar would open at or after `time`.
-- **Requirements:**
+  - `session_end` closes a trade when the next bar would open at or after `time`. The next open is the bar's open plus the timeframe (never bar i+1's actual time), so a bar followed by midnight compares 00:00.
+  - `range_breakout` windows lie inside one UTC day (`range_start < range_end < entry_until`); windows crossing midnight are rejected in M1.
+  - `day_of_week` uses the bar's FX trade date, which rolls at 17:00 New York (DST-aware), so the NY-close D1 and H4 bars that open on Sunday evening UTC count as Monday.
+- **Channels:** Donchian levels (`channel_breakout`, `channel_trailing`) cover the previous N bars and exclude the current one; swing levels (`swing_point`) cover the last N bars including the signal bar.
+- **Stops during warm-up are NaN.** The engine treats a non-finite initial stop as "no trade", like a stop on the wrong side.
+- **Exits** propose: `fixed_rr_target` and `band_mid_target` set `target` (`band_mid_target` sets `close` instead when the close has already reached the band); `atr_trailing` and `breakeven_after_r` propose `stop`; `channel_trailing`, `opposite_signal`, `time_stop` and `session_end` set `close`. `time_stop` counts the entry bar as bar one.
+- **`trend_filter`** supports `timeframe: same` only in M1; other values fail validation (known gap).
+- **Requirements** (`BlockDefinition.requires`; what an entry makes available is `BlockDefinition.provides`: every entry provides `entry_signals`, and `channel_breakout` and `range_breakout` also provide `range_levels`):
   - `channel_opposite` requires range levels, so it pairs with `channel_breakout` or `range_breakout` only.
   - `opposite_signal` requires entry signals.
   - `carry_filter` requires `rate_differential`. No rate data exists until M4, so the validator reports it as "needs data not available yet" and the carry baseline is skipped in M1.
