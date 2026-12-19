@@ -5,7 +5,8 @@
 - `desk kill --status` shows it without opening the database.
 - `desk kill --clear` is for the owner only: it needs an interactive terminal and the typed
   word CLEAR. Agents are denied this command in .claude/settings.json.
-- `desk kill --flatten` arrives with the replay/live loop.
+- `desk kill --flatten` has nothing to close until the live broker arrives in M5: replays run
+  on a throwaway paper broker that lives only inside the replay.
 """
 
 import argparse
@@ -60,7 +61,9 @@ def register(
     mode.add_argument(
         "--clear", action="store_true", help="owner only: clear it (asks you to type CLEAR)"
     )
-    mode.add_argument("--flatten", action="store_true", help="close open positions (task D)")
+    mode.add_argument(
+        "--flatten", action="store_true", help="close open positions (needs the live broker, M5)"
+    )
     kill.add_argument("--reason", default="", help="why it is engaged or cleared")
     kill.add_argument("--risk-config", type=Path, default=risk_config)
     kill.add_argument("--db", type=Path, default=db_path)
@@ -81,7 +84,7 @@ class _KillCli:
     def run(self, args: argparse.Namespace) -> int:
         if args.flatten:
             print(
-                "desk kill --flatten: available from the replay/live loop in task D",
+                "desk kill --flatten: no live broker yet (M5), so there are no positions to close",
                 file=sys.stderr,
             )
             return 2

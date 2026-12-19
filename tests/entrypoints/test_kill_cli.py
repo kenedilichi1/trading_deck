@@ -197,7 +197,7 @@ def test_flatten_is_not_available_yet(tmp_path: Path, capsys: pytest.CaptureFixt
     desk = Desk(tmp_path)
     assert desk(["kill", "--flatten"]) == 2
     captured = capsys.readouterr()
-    assert "available from the replay/live loop in task D" in captured.out + captured.err
+    assert "no live broker yet (M5)" in captured.out + captured.err
     assert not desk.flag.exists()
 
 

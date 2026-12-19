@@ -64,6 +64,11 @@ class Broker(Protocol):
         """Move a stop toward the market only. Widening or removing it raises OrderRejected."""
         ...
 
+    def modify_take_profit(self, position_id: str, price: Decimal | None) -> Position:
+        """Set, move (either way) or with None remove the take-profit. A price off the grid
+        or already through the market raises OrderRejected and changes nothing."""
+        ...
+
     def close_position(self, position_id: str) -> Fill: ...
 
 

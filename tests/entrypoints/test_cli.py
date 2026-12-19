@@ -48,7 +48,7 @@ def test_init_db_migrates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     db = tmp_path / "desk.db"
     assert main(["init-db", "--db", str(db)]) == 0
     assert db.exists()
-    assert "schema version 2" in capsys.readouterr().out
+    assert "schema version 3" in capsys.readouterr().out
 
 
 def test_data_commands_are_wired(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

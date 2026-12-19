@@ -100,8 +100,11 @@ class Executor:
                 return self._close(position, "stop_through_market")
             self._tighten(position, stop)
         target = instruction.target
-        if target is not None and sign * (exit_price - target) >= 0:
-            return self._close(position, "target_through_market")
+        if target is not None:
+            if sign * (exit_price - target) >= 0:
+                return self._close(position, "target_through_market")
+            if target != position.take_profit_price:
+                self._set_target(position, target)
         return None
 
     # --- internals ---------------------------------------------------------
@@ -188,6 +191,21 @@ class Executor:
             account_id,
             self._now(),
             f"{position.id} {position.stop_price} -> {wanted}",
+        )
+
+    def _set_target(self, position: Position, target: Decimal) -> None:
+        """Send a new take-profit. A refusal leaves the old one and is recorded."""
+        account_id = self._account_id(position.client_id)
+        try:
+            self._broker.modify_take_profit(position.id, target)
+        except OrderRejected as e:
+            self._events.record("target_rejected", account_id, self._now(), f"{position.id}: {e}")
+            return
+        self._events.record(
+            "target_set",
+            account_id,
+            self._now(),
+            f"{position.id} {position.take_profit_price} -> {target}",
         )
 
     def _close(self, position: Position, reason: str) -> Fill:

@@ -80,3 +80,13 @@ def test_event_recorder_writes_account_scoped_rows(conn: sqlite3.Connection) -> 
     rec.record("stop_tightened", "acct", at(2), "P1 1.0950 -> 1.0960")
     row = conn.execute("SELECT kind, account_id, time, detail FROM events").fetchone()
     assert tuple(row) == ("stop_tightened", "acct", at(2).isoformat(), "P1 1.0950 -> 1.0960")
+
+
+def test_event_recorder_counts_an_accounts_events_by_kind(conn: sqlite3.Connection) -> None:
+    rec = SqliteEventRecorder(conn)
+    rec.record("stop_tightened", "acct", at(2), "a")
+    rec.record("stop_tightened", "acct", at(3), "b")
+    rec.record("reconciled", "acct", at(4), "c")
+    rec.record("reconciled", "other", at(4), "d")
+    assert rec.counts("acct") == {"reconciled": 1, "stop_tightened": 2}
+    assert rec.counts("nobody") == {}

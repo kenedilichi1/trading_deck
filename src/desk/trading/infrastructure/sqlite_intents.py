@@ -97,3 +97,11 @@ class SqliteEventRecorder:
             "INSERT INTO events (time, kind, detail, account_id) VALUES (?, ?, ?, ?)",
             (time.isoformat(), kind, detail, account_id),
         )
+
+    def counts(self, account_id: str) -> dict[str, int]:
+        """How many events of each kind the account has."""
+        rows = self._conn.execute(
+            "SELECT kind, COUNT(*) FROM events WHERE account_id = ? GROUP BY kind ORDER BY kind",
+            (account_id,),
+        ).fetchall()
+        return {kind: count for kind, count in rows}
