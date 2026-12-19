@@ -363,6 +363,33 @@ def test_manage_target_through_the_market_closes_at_market(
     assert stored(repo).reason == "target_through_market"
 
 
+def test_manage_sets_a_new_target_through_the_broker(
+    executor: Executor, broker: ScriptedBroker, opened: Position, events: Events
+) -> None:
+    assert executor.manage(opened, instruct(target=D("1.12000"))) is None
+    assert broker.positions()[0].take_profit_price == D("1.12000")
+    assert "target_set" in events.kinds()
+
+
+def test_manage_moves_the_target_both_ways_and_leaves_an_equal_one_alone(
+    executor: Executor, broker: ScriptedBroker, opened: Position, events: Events
+) -> None:
+    executor.manage(opened, instruct(target=D("1.12000")))
+    held = broker.positions()[0]
+    executor.manage(held, instruct(target=D("1.12000")))  # unchanged: nothing is sent
+    assert events.kinds().count("target_set") == 1
+    executor.manage(held, instruct(target=D("1.10500")))
+    assert broker.positions()[0].take_profit_price == D("1.10500")
+
+
+def test_manage_a_refused_target_is_recorded_and_the_position_stays_open(
+    executor: Executor, broker: ScriptedBroker, opened: Position, events: Events
+) -> None:
+    assert executor.manage(opened, instruct(target=D("1.120005"))) is None  # off the grid
+    assert broker.positions()[0].take_profit_price == D("1.11000")
+    assert "target_rejected" in events.kinds()
+
+
 def test_manage_target_not_reached_does_nothing(
     executor: Executor, broker: ScriptedBroker, opened: Position
 ) -> None:

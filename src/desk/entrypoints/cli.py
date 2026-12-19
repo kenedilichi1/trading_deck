@@ -1,11 +1,11 @@
 """Command line: `desk check`, `desk init-db`, `desk data ...`, `desk strategy ...`,
-`desk backtest ...`. This is where adapters are wired into the use cases."""
+`desk backtest ...`, `desk replay ...`. This is where adapters are wired into the use cases."""
 
 import argparse
 import sys
 from pathlib import Path
 
-from desk.entrypoints import data_cli, kill_cli, research_cli
+from desk.entrypoints import data_cli, kill_cli, replay_cli, research_cli
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
 from desk.research.infrastructure.report import REPORTS_DIR
 from desk.risk.infrastructure.policy_file import (
@@ -74,6 +74,11 @@ def main(argv: list[str] | None = None) -> int:
         registry_factory=lambda: BLOCKS,
         store_factory=lambda: ParquetBarStore(DATA_ROOT),
         reports_dir=REPORTS_DIR,
+    )
+    replay_cli.register(
+        commands,
+        registry_factory=lambda: BLOCKS,
+        store_factory=lambda: ParquetBarStore(DATA_ROOT),
     )
 
     args = parser.parse_args(argv)

@@ -175,6 +175,20 @@ class PaperBroker:
         self._positions[position_id] = moved
         return moved
 
+    def modify_take_profit(self, position_id: str, price: Decimal | None) -> Position:
+        position = self._position(position_id)
+        if price is not None:
+            instrument = self._instrument(position.symbol)
+            if price <= 0 or not instrument.is_on_grid(price):
+                raise OrderRejected(f"take profit {price} is not a positive price on the grid")
+            quote = self.quote(position.symbol)
+            exit_price = quote.bid if position.side is Side.BUY else quote.ask
+            if position.side.sign * (exit_price - price) >= 0:
+                raise OrderRejected(f"take profit {price} is already through the market")
+        moved = position.model_copy(update={"take_profit_price": price})
+        self._positions[position_id] = moved
+        return moved
+
     def close_position(self, position_id: str) -> Fill:
         return self._close(self._position(position_id), "close")
 
