@@ -6,13 +6,13 @@ RiskPolicyError, and callers treat that as "no new trades".
 
 import os
 from pathlib import Path
-from typing import Any
 
 import yaml
 from pydantic import ValidationError
 
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.infrastructure.paths import REPO_ROOT
+from desk.shared.infrastructure.yaml_file import load_yaml
 
 RISK_POLICY_PATH = REPO_ROOT / "config" / "risk.yaml"
 
@@ -21,24 +21,9 @@ class RiskPolicyError(Exception):
     pass
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that refuses duplicate keys instead of silently keeping the last one."""
-
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        seen: set[Any] = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if key in seen:
-                raise yaml.constructor.ConstructorError(
-                    None, None, f"duplicate key {key!r}", key_node.start_mark
-                )
-            seen.add(key)
-        return super().construct_mapping(node, deep=deep)
-
-
 def load_risk_policy(path: Path = RISK_POLICY_PATH) -> RiskPolicy:
     try:
-        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+        raw = load_yaml(path)
         return RiskPolicy.model_validate(raw)
     except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as e:
         raise RiskPolicyError(f"{path}: {e}") from e

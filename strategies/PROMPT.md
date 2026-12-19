@@ -73,6 +73,8 @@ Rules for the config:
 - Use only block and parameter names from the catalogue. Every parameter needs a value (defaults are shown).
 - At most 4 entries under `tunable`. Pick the ones the source says matter most; if unsure, pick the entry lookback and the stop size.
 - Times are UTC in `HH:MM` format. Convert from the source's timezone and say so under Assumptions.
+- Always quote times, e.g. `time: "16:00"`. Unquoted, YAML reads `16:00` as the number 960 and the config is rejected.
+- Time-of-day blocks (`range_breakout`, `session_window`, `session_end`) work on intraday timeframes only (M15, H1), not H4 or D1.
 - A signal is evaluated at a bar's close and entered at the next bar's open. Never write rules that use a bar's high, low or close before the bar has closed.
 
 ## Building-block catalogue

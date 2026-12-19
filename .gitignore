@@ -24,3 +24,6 @@ reports/
 node_modules/
 
 .DS_Store
+
+# Agent worktrees (temporary)
+.claude/worktrees/

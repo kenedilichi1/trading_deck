@@ -1,0 +1,261 @@
+"""Entry triggers: long/short signals evaluated at each bar's close, on bid prices.
+
+A signal on bar i uses bars[0..i] only; the engine enters at the open of bar i+1.
+During indicator warm-up every comparison involves NaN and is False, so no signal.
+"""
+
+from dataclasses import dataclass
+from typing import Literal, Self
+
+import numpy as np
+import pandas as pd
+from pydantic import model_validator
+
+from desk.strategies.domain.blocks.base import (
+    BlockParams,
+    BoolArray,
+    Entries,
+    FloatArray,
+    MarketContext,
+)
+from desk.strategies.domain.blocks.common import (
+    NonNegativeFloat,
+    Period,
+    PositiveFloat,
+    StatPeriod,
+    TimeOfDay,
+    bid,
+    minutes,
+    minutes_of_day,
+    pip,
+    previous,
+)
+from desk.strategies.domain.indicators import (
+    MaType,
+    bollinger_bands,
+    donchian_high,
+    donchian_low,
+    moving_average,
+    rsi,
+)
+
+
+def _crosses_above(a: FloatArray, b: FloatArray) -> BoolArray:
+    return (a > b) & (previous(a) <= previous(b))
+
+
+def _crosses_below(a: FloatArray, b: FloatArray) -> BoolArray:
+    return (a < b) & (previous(a) >= previous(b))
+
+
+# --- ma_cross -----------------------------------------------------------------------
+
+
+class MaCrossParams(BlockParams):
+    fast: Period = 20
+    slow: Period = 50
+    ma_type: MaType = "ema"
+
+    @model_validator(mode="after")
+    def _fast_below_slow(self) -> Self:
+        if self.fast >= self.slow:
+            raise ValueError(f"fast ({self.fast}) must be shorter than slow ({self.slow})")
+        return self
+
+
+@dataclass(frozen=True)
+class MaCross:
+    """Long when the fast MA crosses above the slow MA; short on the cross below."""
+
+    params: MaCrossParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        close = bid(ctx, "close")
+        fast = moving_average(close, self.params.fast, self.params.ma_type)
+        slow = moving_average(close, self.params.slow, self.params.ma_type)
+        return Entries(long=_crosses_above(fast, slow), short=_crosses_below(fast, slow))
+
+
+# --- channel_breakout ---------------------------------------------------------------
+
+
+class ChannelBreakoutParams(BlockParams):
+    lookback: Period = 20
+
+
+@dataclass(frozen=True)
+class ChannelBreakout:
+    """Long when the close is above the highest high of the previous N bars (Donchian,
+    current bar excluded); short below the lowest low. Exposes the channel as the range.
+    """
+
+    params: ChannelBreakoutParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        close = bid(ctx, "close")
+        upper = donchian_high(bid(ctx, "high"), self.params.lookback)
+        lower = donchian_low(bid(ctx, "low"), self.params.lookback)
+        return Entries(long=close > upper, short=close < lower, range_high=upper, range_low=lower)
+
+
+# --- range_breakout -----------------------------------------------------------------
+
+
+class RangeBreakoutParams(BlockParams):
+    range_start: TimeOfDay = "00:00"
+    range_end: TimeOfDay = "07:00"
+    entry_until: TimeOfDay = "12:00"
+    buffer_pips: NonNegativeFloat = 2.0
+
+    @model_validator(mode="after")
+    def _ordered_within_one_utc_day(self) -> Self:
+        times = (self.range_start, self.range_end, self.entry_until)
+        start, end, until = (minutes(t) for t in times)
+        if not start < end < until:
+            raise ValueError(
+                "need range_start < range_end < entry_until within one UTC day "
+                "(windows crossing midnight UTC are not supported)"
+            )
+        return self
+
+
+@dataclass(frozen=True)
+class RangeBreakout:
+    """Each UTC day, the range is the bid high/low of bars opening in
+    [range_start, range_end). Every bar opening in [range_end, entry_until) whose close
+    breaks the range by more than the buffer signals; the strategy then acts on at most
+    one PERMITTED signal per side per day (max_one_per_day, applied after the filters).
+    range_high/range_low are the day's range from range_end on (NaN while it forms).
+    """
+
+    params: RangeBreakoutParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        index = pd.DatetimeIndex(ctx.bars.index)
+        day = index.normalize().to_numpy()
+        tod = minutes_of_day(index)
+        start, end, until = minutes(p.range_start), minutes(p.range_end), minutes(p.entry_until)
+        in_range = (tod >= start) & (tod < end)
+        in_entry = (tod >= end) & (tod < until)
+
+        def day_extreme(values: FloatArray, how: Literal["max", "min"]) -> FloatArray:
+            masked = pd.Series(np.where(in_range, values, np.nan))
+            per_day = masked.groupby(day).transform(how).to_numpy(np.float64)
+            return np.where(tod >= end, per_day, np.nan)
+
+        range_high = day_extreme(bid(ctx, "high"), "max")
+        range_low = day_extreme(bid(ctx, "low"), "min")
+        close, buffer = bid(ctx, "close"), p.buffer_pips * pip(ctx)
+        return Entries(
+            long=in_entry & (close > range_high + buffer),
+            short=in_entry & (close < range_low - buffer),
+            range_high=range_high,
+            range_low=range_low,
+            max_one_per_day=True,
+        )
+
+
+# --- band_reversion -----------------------------------------------------------------
+
+
+class BandReversionParams(BlockParams):
+    period: StatPeriod = 20
+    std: PositiveFloat = 2.0
+
+
+@dataclass(frozen=True)
+class BandReversion:
+    """Long when the previous close was below the lower Bollinger band and this close
+    is back at or above it; short mirrors on the upper band.
+    """
+
+    params: BandReversionParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        close = bid(ctx, "close")
+        bands = bollinger_bands(close, self.params.period, self.params.std)
+        prev_close = previous(close)
+        long = (prev_close < previous(bands.lower)) & (close >= bands.lower)
+        short = (prev_close > previous(bands.upper)) & (close <= bands.upper)
+        return Entries(long=long, short=short)
+
+
+# --- rsi_extreme --------------------------------------------------------------------
+
+
+class RsiExtremeParams(BlockParams):
+    period: StatPeriod = 14
+    oversold: float = 30.0
+    overbought: float = 70.0
+
+    @model_validator(mode="after")
+    def _levels_ordered(self) -> Self:
+        if not 0 < self.oversold < self.overbought < 100:
+            raise ValueError("need 0 < oversold < overbought < 100")
+        return self
+
+
+@dataclass(frozen=True)
+class RsiExtreme:
+    """Long when RSI crosses back up through oversold; short when it crosses back down
+    through overbought.
+    """
+
+    params: RsiExtremeParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        r = rsi(bid(ctx, "close"), p.period)
+        prev = previous(r)
+        return Entries(
+            long=(prev < p.oversold) & (r >= p.oversold),
+            short=(prev > p.overbought) & (r <= p.overbought),
+        )
+
+
+# --- pullback_to_ma -----------------------------------------------------------------
+
+
+class PullbackToMaParams(BlockParams):
+    period: Period = 20
+    ma_type: MaType = "ema"
+
+
+@dataclass(frozen=True)
+class PullbackToMa:
+    """Long when the previous close was above the MA (uptrend), this bar's low touches
+    the MA and it closes back above it. Short mirrors with the high, below the MA.
+    """
+
+    params: PullbackToMaParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        close = bid(ctx, "close")
+        ma = moving_average(close, self.params.period, self.params.ma_type)
+        prev_close, prev_ma = previous(close), previous(ma)
+        long = (prev_close > prev_ma) & (bid(ctx, "low") <= ma) & (close > ma)
+        short = (prev_close < prev_ma) & (bid(ctx, "high") >= ma) & (close < ma)
+        return Entries(long=long, short=short)
+
+
+# --- trend_direction ----------------------------------------------------------------
+
+
+class TrendDirectionParams(BlockParams):
+    period: Period = 200
+    ma_type: MaType = "sma"
+
+
+@dataclass(frozen=True)
+class TrendDirection:
+    """Long on every bar that closes above the MA, short on every bar below it: the
+    signal starts at the cross and holds while price stays on that side.
+    """
+
+    params: TrendDirectionParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        close = bid(ctx, "close")
+        ma = moving_average(close, self.params.period, self.params.ma_type)
+        return Entries(long=close > ma, short=close < ma)

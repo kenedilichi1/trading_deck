@@ -1,8 +1,15 @@
 name: ci
 
+# Pull requests run CI once; pushes run it only on main (e.g. after a merge).
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A newer push to the same PR cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   python:

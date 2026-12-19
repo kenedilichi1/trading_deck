@@ -44,6 +44,31 @@ Small real money comes only after a strategy holds up on demo, with an amount th
 
 Not in M0 by design: no market data, strategies, risk manager or trading loop yet. Those are M1 and M2.
 
+## M1 — Data + building blocks
+
+Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-blocks`. Test-first throughout.
+
+- [x] Contracts: bar frame (`market_data/domain/bars.py`), block interfaces (`strategies/domain/blocks/base.py`), `research` context registered with import-linter (pm)
+- [x] **A. Market data** (backend): resampling with NY-close H4/D1; source and store ports; idempotent ingest; Dukascopy and CSV adapters; Parquet store; `desk data` CLI module
+- [x] **B. Indicators + blocks** (quant): indicators checked against TA-Lib; all 26 blocks with no-lookahead property tests; registry; PROMPT.md ↔ registry test
+- [x] **C. Spec, validator, engine** (quant): `StrategySpec`, YAML loader, inbox validator; bar-by-bar engine with costs; metrics; reports; `desk strategy` / `desk backtest` CLI module
+- [x] Integration: wire CLI, run validator on baselines, end-to-end backtest on fixture data (pm). Sanity check: on a pure random walk every baseline loses slightly after costs, as it should
+- [ ] Owner runs `desk data fetch` (needs network) and `desk backtest --baselines` on real EUR/USD history
+- [x] Reviewer findings and risk-officer blockers fixed test-first; risk-officer APPROVE (final re-audit at a02ca15)
+- [ ] Owner demo + go/no-go for M2
+
+### M1 demo (for the owner, about 30 minutes plus download time)
+
+1. `make check`: everything green (745 tests).
+2. `uv run desk strategy validate`: the five baselines are OK; daily_trend_carry warns that it needs rate data (M4).
+3. `uv run desk data fetch --symbol EURUSD --start 2024-01-02 --end 2024-01-05` (needs network). Check `uv run desk data status --symbol EURUSD`: there should be five D1 bars per full week, and the source should be `dukascopy`.
+4. **Check the decoder against reality (required before any promotion).** Pick two or three minutes on one day and compare their open, high, low and close with Dukascopy's own chart or historical export. If the fetch fails with "open and close look swapped" or "field order", stop and tell the pm.
+5. `uv run desk data fetch --symbol EURUSD --start 2015-01-01 --end 2025-12-31`. This is about 4,000 days at two files a day, roughly an hour. It can be resumed: re-running skips the days already stored.
+6. `uv run desk backtest --baselines`: real results for four baselines, written to `reports/backtests/`. Read one `.md` report. Every number is net of spread, commission and slippage, and any data warnings are at the top.
+7. Optional: `uv run desk backtest strategies/baselines/london_breakout.yaml --start 2023-01-01 --end 2023-12-31` to see a single year.
+
+Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
+
 ## M1 — notes carried from M0
 
 - Market history goes in Parquet files under `data/`, not SQLite. SQLite holds desk state only.
@@ -60,7 +85,23 @@ Not in M0 by design: no market data, strategies, risk manager or trading loop ye
 - Order status on the Broker port: `position_for_client` can't tell "never accepted" from "accepted and closed"; reconcile via `fills_since` by client_id or add an order-status query, so a caller never resends under a new client_id.
 - The replay runner creates a fresh paper `account_id` per run (fill ids restart at F1; reuse raises `JournalConflict`).
 - `DESK_ROOT` must be absolute (reject relative values at startup).
+- From the M1 reviews:
+  - Live sizing reads `RiskPolicy` (risk_pct and max_risk_pct, from equity rather than balance) in `Decimal`, with the same leverage cap and minimum stop distance as backtests.
+  - The live loop uses a fixed, long warm-up history, plus a parity test showing that live signals and stops equal the backtest's on the same bars (EMA and Wilder indicators are seeded from the start of the window).
+  - A stop proposal that is already through the market closes at market instead of being sent to the broker.
+  - Backtests simulate the daily and weekly loss limits and the 10% drawdown kill switch; the report flags breaches and shows intrabar drawdown.
+- From the M1 re-audit:
+  - Every backtest entry point (not only the CLI) applies the risk-policy ceiling.
+  - Partly missing days and known holidays are handled in the data warning.
+  - The broker's own minimum stop distance is checked against the bid (long) or ask (short), not the fill.
+  - `end_of_data` exits take slippage.
 - M5: cTrader market orders take relative stops, so verify the stop after each fill with a slippage tolerance and close at once if it is missing.
+
+## M6 — carried from the M1 reviews
+
+- A permanent "random data must lose" test: every baseline on pure random walks has no significant positive expectancy after costs.
+- Stress tests with wider stop slippage at news and rollover, and a commission model per USD notional where the broker charges that way.
+- The Sharpe ratio annualised on actual trading days per year.
 
 ## Owner checklist (open questions from the plan)
 

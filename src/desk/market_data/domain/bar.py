@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -19,6 +19,10 @@ class Timeframe(StrEnum):
     def duration(self) -> timedelta:
         return _TIMEFRAME_DURATIONS[self]
 
+
+# M1 is a storage timeframe only: history is stored as M1 and resampled to a Timeframe.
+# Strategies run on Timeframe, so M1 is deliberately not a member of it.
+StoredTimeframe = Timeframe | Literal["M1"]
 
 _TIMEFRAME_DURATIONS = {
     Timeframe.M15: timedelta(minutes=15),
