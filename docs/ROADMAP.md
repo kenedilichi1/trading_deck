@@ -108,6 +108,12 @@ Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal
   - `end_of_data` exits take slippage.
 - M5: cTrader market orders take relative stops, so verify the stop after each fill with a slippage tolerance and close at once if it is missing.
 
+## M5 — carried from the M2 review
+
+- Check the realised risk after each fill: with a fixed-level stop and large entry slippage, risk at stop can exceed the budget. Close or reduce the position when it does.
+- `order_status == "never_seen"` must not mark an in-flight cTrader order as rejected straight away. Add a grace period and retries before concluding.
+- A restart after a missed 17:00 New York roll resets the day-start equity at restart, so losses taken while the desk was down get a fresh daily budget. Reconstruct the day-start equity from the broker's history instead.
+
 ## M6 — carried from the M1 reviews
 
 - A permanent "random data must lose" test: every baseline on pure random walks has no significant positive expectancy after costs.
