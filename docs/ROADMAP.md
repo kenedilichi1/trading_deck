@@ -72,7 +72,18 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 - Order status on the Broker port: `position_for_client` can't tell "never accepted" from "accepted and closed"; reconcile via `fills_since` by client_id or add an order-status query, so a caller never resends under a new client_id.
 - The replay runner creates a fresh paper `account_id` per run (fill ids restart at F1; reuse raises `JournalConflict`).
 - `DESK_ROOT` must be absolute (reject relative values at startup).
+- From the M1 reviews:
+  - Live sizing reads `RiskPolicy` (risk_pct and max_risk_pct, from equity rather than balance) in `Decimal`, with the same leverage cap and minimum stop distance as backtests.
+  - The live loop uses a fixed, long warm-up history, plus a parity test showing that live signals and stops equal the backtest's on the same bars (EMA and Wilder indicators are seeded from the start of the window).
+  - A stop proposal that is already through the market closes at market instead of being sent to the broker.
+  - Backtests simulate the daily and weekly loss limits and the 10% drawdown kill switch; the report flags breaches and shows intrabar drawdown.
 - M5: cTrader market orders take relative stops, so verify the stop after each fill with a slippage tolerance and close at once if it is missing.
+
+## M6 — carried from the M1 reviews
+
+- A permanent "random data must lose" test: every baseline on pure random walks has no significant positive expectancy after costs.
+- Stress tests with wider stop slippage at news and rollover, and a commission model per USD notional where the broker charges that way.
+- The Sharpe ratio annualised on actual trading days per year.
 
 ## Owner checklist (open questions from the plan)
 
