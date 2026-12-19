@@ -67,6 +67,8 @@ def test_strategy_validate_checks_the_real_baselines(capsys: pytest.CaptureFixtu
 class _RandomWalkSource:
     """A MinuteBarSource serving a synthetic random walk, one UTC day at a time."""
 
+    name = "random walk"
+
     def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
         return random_walk_bars(
             1440, seed=day.toordinal(), start=f"{day} 00:00", freq="1min", volatility=0.00015

@@ -84,8 +84,16 @@ def _import_csv(args: argparse.Namespace) -> int:
     if days is None:
         print("cannot import: the files hold no bars", file=sys.stderr)
         return 1
-    print(f"spread {spread} added to bid where the files have no ask prices")
-    report = ingest(source, ParquetBarStore(args.root), args.symbol, *days)
+    if source.assumed_spread:
+        print(
+            f"warning: the files have no ask prices, so ask = bid + an assumed spread of "
+            f"{spread}: backtest costs on these days are assumed, not real. The days are "
+            f"recorded as source '{source.name}'.",
+            file=sys.stderr,
+        )
+    # A file in another time zone holds only part of the UTC days at its edges, so the
+    # import merges into stored days instead of skipping them.
+    report = ingest(source, ParquetBarStore(args.root), args.symbol, *days, merge_stored=True)
     return _print_report(report, *days)
 
 
@@ -103,6 +111,7 @@ def _status(args: argparse.Namespace) -> int:
             else f"  {bars.index[0]:%Y-%m-%d %H:%M} to {bars.index[-1]:%Y-%m-%d %H:%M} UTC"
         )
         print(f"{timeframe:<4} {len(bars):>9}{span}")
+    print(f"sources: {', '.join(sorted(store.sources(args.symbol)))}")
     return 0
 
 

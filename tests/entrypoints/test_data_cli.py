@@ -5,12 +5,15 @@ from datetime import date
 from pathlib import Path
 
 import httpx
+import pandas as pd
 import pytest
 
 from desk.entrypoints import data_cli
 from desk.market_data.domain.bar import Timeframe
+from desk.market_data.domain.resample import resample
 from desk.market_data.infrastructure.dukascopy import DukascopySource
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from tests.bar_fixtures import random_walk_bars
 
 TUE = "https://datafeed.dukascopy.com/datafeed/EURUSD/2024/00/09/"
 WED = "https://datafeed.dukascopy.com/datafeed/EURUSD/2024/00/10/"
@@ -84,6 +87,7 @@ def test_fetch_stores_m1_and_every_timeframe(
     assert len(store.read("EURUSD", "M1")) == 60
     assert len(store.read("EURUSD", Timeframe.H1)) == 1
     assert (tmp_path / "raw" / "dukascopy" / "EURUSD").is_dir()
+    assert store.sources("EURUSD") == {"dukascopy"}
 
 
 def test_fetch_reports_failed_days_and_exits_non_zero(
@@ -159,12 +163,36 @@ def test_import_csv_stores_the_files_with_a_default_one_pip_spread(
     )  # fmt: skip
 
     assert code == 0
-    out = capsys.readouterr().out
-    assert "spread 0.0001" in out
-    assert "1 fetched" in out
-    bars = ParquetBarStore(tmp_path).read("EURUSD", "M1")
+    captured = capsys.readouterr()
+    assert "1 fetched" in captured.out
+    warning = captured.err
+    assert "warning" in warning
+    assert "assumed spread of 0.0001" in warning
+    assert "not real" in warning
+    store = ParquetBarStore(tmp_path)
+    bars = store.read("EURUSD", "M1")
     assert str(bars.index[0]) == "2024-01-02 05:00:00+00:00"
     assert bars["ask_open"].iloc[0] == pytest.approx(1.10382)
+    assert store.sources("EURUSD") == {"csv with assumed spread"}
+
+
+def test_import_csv_with_ask_prices_gives_no_warning_and_records_csv(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    csv = tmp_path / "g.csv"
+    csv.write_text(
+        "time,bid_open,bid_high,bid_low,bid_close,ask_open,ask_high,ask_low,ask_close\n"
+        "2024-01-02 10:00,1.1,1.2,1.0,1.15,1.11,1.21,1.01,1.16\n"
+    )
+
+    code = run(
+        "data", "import-csv", str(csv), "--symbol", "EURUSD", "--format", "generic",
+        "--root", str(tmp_path),
+    )  # fmt: skip
+
+    assert code == 0
+    assert "warning" not in capsys.readouterr().err
+    assert ParquetBarStore(tmp_path).sources("EURUSD") == {"csv"}
 
 
 def test_import_csv_takes_an_offset_and_a_spread(
@@ -214,8 +242,52 @@ def test_status_shows_range_and_counts_per_timeframe(
     assert any(line.split()[:2] == ["M1", "2"] for line in lines)
     assert any(line.split()[:2] == ["D1", "1"] for line in lines)
     assert any("2024-01-02 05:00" in line and "2024-01-02 05:01" in line for line in lines)
+    assert "sources: csv with assumed spread" in lines
 
 
 def test_status_with_nothing_stored(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run("data", "status", "--symbol", "EURUSD", "--root", str(tmp_path)) == 0
     assert "no bars stored for EURUSD" in capsys.readouterr().out
+
+
+def write_histdata(path: Path, est_start: str, est_end: str, seed: int) -> None:
+    """A HistData M1 file with bid bars for every EST minute in [est_start, est_end)."""
+    times = pd.date_range(est_start, est_end, freq="1min", inclusive="left")
+    bars = random_walk_bars(len(times), seed=seed, freq="1min")
+    rows = zip(times, bars.bid_open, bars.bid_high, bars.bid_low, bars.bid_close, strict=True)
+    path.write_text(
+        "".join(
+            f"{t:%Y%m%d %H%M%S};{o:.5f};{h:.5f};{lo:.5f};{c:.5f};0\n" for t, o, h, lo, c in rows
+        )
+    )
+
+
+def test_importing_consecutive_monthly_files_keeps_the_whole_shared_utc_day(
+    tmp_path: Path,
+) -> None:
+    # In EST (UTC-5) the January file ends at Feb 1 04:59 UTC and the February file starts
+    # at Feb 1 05:00 UTC, so both hold part of the UTC day 2024-02-01 (a Thursday).
+    jan, feb = (
+        tmp_path / "DAT_ASCII_EURUSD_M1_202401.csv",
+        tmp_path / "DAT_ASCII_EURUSD_M1_202402.csv",
+    )
+    write_histdata(jan, "2024-01-30 00:00", "2024-02-01 00:00", seed=1)
+    write_histdata(feb, "2024-02-01 00:00", "2024-02-03 00:00", seed=2)
+
+    for csv in (jan, feb):
+        code = run(
+            "data", "import-csv", str(csv), "--symbol", "EURUSD", "--format", "histdata",
+            "--root", str(tmp_path),
+        )  # fmt: skip
+        assert code == 0
+
+    store = ParquetBarStore(tmp_path)
+    m1 = store.read("EURUSD", "M1")
+    feb_1 = m1[(m1.index >= "2024-02-01") & (m1.index < "2024-02-02")]
+    assert len(feb_1) == 1440
+    # Thursday's NY session runs Wednesday 22:00 UTC to Thursday 22:00 UTC.
+    session = m1[(m1.index >= "2024-01-31 22:00") & (m1.index < "2024-02-01 22:00")]
+    for timeframe in (Timeframe.D1, Timeframe.H4, Timeframe.H1):
+        stored = store.read("EURUSD", timeframe)
+        expected = resample(session, timeframe)
+        pd.testing.assert_frame_equal(stored.loc[expected.index], expected, check_freq=False)

@@ -52,6 +52,30 @@ def test_histdata_times_are_eastern_standard_time_by_default(tmp_path: Path) -> 
     assert list(source.minute_bars("EURUSD", date(2024, 1, 3)).index) == [utc("2024-01-03 00:00")]
 
 
+GENERIC_WITH_ASK = (
+    "time,bid_open,bid_high,bid_low,bid_close,ask_open,ask_high,ask_low,ask_close\n"
+    "2024-01-02 10:00,1.1,1.2,1.0,1.15,1.11,1.21,1.01,1.16\n"
+)
+
+
+def test_files_with_ask_prices_are_named_csv(tmp_path: Path) -> None:
+    source = CsvMinuteSource(
+        [write(tmp_path, "g.csv", GENERIC_WITH_ASK)], "EURUSD", csv_format="generic"
+    )
+    assert source.name == "csv"
+    assert not source.assumed_spread
+
+
+def test_any_file_without_ask_prices_makes_the_spread_assumed(tmp_path: Path) -> None:
+    with_ask = write(tmp_path, "g.csv", GENERIC_WITH_ASK)
+    without_ask = write(
+        tmp_path, "h.csv", "time,bid_open,bid_high,bid_low,bid_close\n2024-01-03,1,1,1,1\n"
+    )
+    source = CsvMinuteSource([with_ask, without_ask], "EURUSD", csv_format="generic", spread=0.0001)
+    assert source.name == "csv with assumed spread"
+    assert source.assumed_spread
+
+
 def test_the_utc_offset_is_configurable(tmp_path: Path) -> None:
     path = write(tmp_path, "a.csv", HISTDATA)
     source = CsvMinuteSource(
