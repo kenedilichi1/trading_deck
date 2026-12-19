@@ -90,16 +90,22 @@ def test_replay_has_its_own_kill_switch_and_leaves_the_desks_alone(
     desk: Desk, tmp_path: Path
 ) -> None:
     real_flag = REPO_ROOT / "runtime" / "KILL"
-    existed = real_flag.exists()
     real_db = DEFAULT_DB_PATH
-    db_existed = real_db.exists()
+    before = {p: fingerprint(p) for p in (real_flag, real_db)}
     stale = desk.replays / "t3.KILL"
     stale.parent.mkdir(parents=True)
     stale.write_text("an engaged replay switch from an earlier run")
     assert desk("replay", LONDON, *RANGE, "--account-id", "t3") == 0
     assert not stale.exists()  # a replay starts with its own switch off
-    assert real_flag.exists() == existed
-    assert real_db.exists() == db_existed
+    # The desk's own flag and database: same existence, same modification time, same bytes.
+    assert {p: fingerprint(p) for p in before} == before
+
+
+def fingerprint(path: Path) -> tuple[int, bytes] | None:
+    """None if absent; else the modification time (ns) and the contents."""
+    if not path.exists():
+        return None
+    return path.stat().st_mtime_ns, path.read_bytes()
 
 
 def test_a_replay_that_hits_the_drawdown_limit_engages_its_own_switch_file(

@@ -1,14 +1,17 @@
 """The desk loop: one account, one strategy, one pair, bar after bar.
 
-At each strategy-bar close the loop checks the kill switch, refreshes the risk book, asks
+At each strategy-bar close the loop refreshes the risk book (and engages the kill switch if
+the drawdown limit is hit, with or without a signal), asks
 the StrategySession for a decision (the same code the backtest runs), manages the open
 position through the Executor, and sends any entry through the risk manager, the journal
-and the Executor, in that order. It is wired from ports only.
+and the Executor, in that order. The risk manager enforces the kill switch on entries;
+open positions are managed while it is engaged. It is wired from ports only.
 
 Re-running a bar changes nothing: the loop remembers the last bar it finished, and below
 that the journal, the order intents and the broker are idempotent by id (a decision's id is
 its order's client id). A bar that crashed half-way resumes: a journaled decision that was
-approved but never sent is sent on the next run.
+approved but never sent is re-evaluated by the risk manager against the current state and
+sent only if it is still approved (otherwise a `resume_blocked` event says why).
 """
 
 import math
@@ -28,7 +31,7 @@ from desk.operations.domain.pricing import stop_on_grid, target_on_grid
 from desk.risk.application.market_events import read_market_events
 from desk.risk.application.ports import KillSwitch, MarketEvents, RiskBookRepository
 from desk.risk.domain.book import RiskBook
-from desk.risk.domain.manager import RiskSettings, TradeProposal, evaluate
+from desk.risk.domain.manager import Evaluation, RiskSettings, TradeProposal, evaluate
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.domain.primitives import Side
 from desk.strategies.domain.blocks.base import TradeState
@@ -113,8 +116,9 @@ class DeskLoop:
         if state.last_bar_close is not None and bar_close <= state.last_bar_close:
             return BarReport(bar_close=bar_close, processed=False)
 
-        # 1. The kill switch is read when an entry is evaluated, so a switch engaged during
-        #    this bar still blocks it; managing the position never depends on it.
+        # 1. The kill switch is enforced inside `evaluate`, for entries only: one engaged at
+        #    any point before the entry is evaluated blocks it. Managing the open position
+        #    (stops, targets, exits) continues while it is engaged.
         self._executor.reconcile(self._account_id)
         # 2. The risk book.
         book = self._refresh_book(self._broker.account(), close_time)
@@ -179,7 +183,21 @@ class DeskLoop:
         else:
             book = stored.update(account, now)
         self._books.save(book)
+        self._check_drawdown(book, account, now)
         return book
+
+    def _check_drawdown(self, book: RiskBook, account: AccountState, now: datetime) -> None:
+        """At every bar close, signal or not: a drawdown past the limit engages the kill
+        switch, which only the owner clears. Recorded once, when this engages it."""
+        if not book.drawdown_hit(self._policy, account.equity) or self._kill.is_engaged():
+            return
+        limit = self._policy.loss_limits.max_drawdown_pct
+        reason = (
+            f"drawdown limit hit: equity {account.equity} is at or below {limit}%"
+            f" under the peak {book.peak_equity}"
+        )
+        self._kill.engage(reason, now)
+        self._events.record("loss_limit_hit", self._account_id, now, f"drawdown: {reason}")
 
     # --- the open position ---------------------------------------------------------------
 
@@ -268,29 +286,59 @@ class DeskLoop:
         cid = client_id_for(self._account_id, self._strategy, entry.signal_time, side)
         existing = self._journal.get_decision(cid)
         if existing is not None:
-            self._resume(existing, entry, metas)
+            self._resume(existing, entry, window, bar_close, now, book, metas)
             return []
+        assessed = self._assess(entry, window, bar_close, cid, now, book)
+        if isinstance(assessed, str):
+            self._skip(now, entry, assessed)
+            return []
+        signal, evaluation = assessed
+        verdict = evaluation.verdict
+        self._apply(evaluation, now)
+        decision = Decision(
+            id=cid,
+            time=bar_close,
+            signal=signal,
+            assessment=_PASS_THROUGH,
+            risk=verdict,
+            order_client_id=cid if verdict.approved else None,
+        )
+        self._journal.record_decision(decision)
+        if verdict.approved:
+            self._send(cid, signal, verdict.units, entry, metas, now)
+        return [decision]
+
+    def _assess(
+        self,
+        entry: EntryIntent,
+        window: pd.DataFrame,
+        bar_close: datetime,
+        cid: str,
+        now: datetime,
+        book: RiskBook,
+    ) -> tuple[Signal, Evaluation] | str:
+        """The signal and the risk manager's evaluation of it against the current state
+        (kill switch, quote, book, positions, limits, sizing), or why it can't be assessed."""
+        side = entry.side
         if any(
-            i.client_id.startswith(self._prefix) and i.status in ("pending", "unknown")
+            i.client_id.startswith(self._prefix)
+            and i.client_id != cid
+            and i.status in ("pending", "unknown")
             for i in self._intents.open_intents(self._account_id)
         ):
-            self._skip(now, entry, "an earlier order is unresolved")
-            return []
+            return "an earlier order is unresolved"
         try:
             quote = self._broker.quote(self._symbol)
         except OrderRejected:
-            self._skip(now, entry, f"no quote for {self._symbol}")
-            return []
+            return f"no quote for {self._symbol}"
         expected = quote.ask if side is Side.BUY else quote.bid
         raw_stop = entry.stop_for(float(expected))
         if not math.isfinite(raw_stop):
-            self._skip(now, entry, "invalid_stop: the stop rule has no value yet")
-            return []
+            return "invalid_stop: the stop rule has no value yet"
         stop = stop_on_grid(raw_stop, side, self._instrument)
         exit_side_price = quote.bid if side is Side.BUY else quote.ask
         if stop <= 0 or side.sign * (exit_side_price - stop) <= 0:
-            self._skip(now, entry, f"invalid_stop: {stop} is not beyond {exit_side_price}")
-            return []
+            return f"invalid_stop: {stop} is not beyond {exit_side_price}"
 
         signal = self._signal(entry, window, bar_close, cid, expected, stop)
         proposal = TradeProposal(
@@ -314,45 +362,74 @@ class DeskLoop:
             self._settings,
             kill_switch_engaged=self._kill.is_engaged(),
         )
-        verdict = evaluation.verdict
-        if evaluation.engage_kill_switch:
-            self._kill.engage("; ".join(verdict.reasons), now)
-        if evaluation.loss_limit is not None:
+        return signal, evaluation
+
+    def _apply(self, evaluation: Evaluation, now: datetime) -> None:
+        """Engage the kill switch if the evaluation asks, and record the loss limit hit."""
+        already = self._kill.is_engaged()
+        reasons = "; ".join(evaluation.verdict.reasons)
+        if evaluation.engage_kill_switch and not already:
+            self._kill.engage(reasons, now)
+        if evaluation.loss_limit is not None and not (
+            evaluation.loss_limit == "drawdown" and already
+        ):
             self._events.record(
                 "loss_limit_hit",
                 self._account_id,
                 now,
-                f"{evaluation.loss_limit}: {'; '.join(verdict.reasons)}",
+                f"{evaluation.loss_limit}: {reasons}",
             )
-        decision = Decision(
-            id=cid,
-            time=bar_close,
-            signal=signal,
-            assessment=_PASS_THROUGH,
-            risk=verdict,
-            order_client_id=cid if verdict.approved else None,
+
+    def _resume(
+        self,
+        decision: Decision,
+        entry: EntryIntent,
+        window: pd.DataFrame,
+        bar_close: datetime,
+        now: datetime,
+        book: RiskBook,
+        metas: dict[str, EntryMeta],
+    ) -> None:
+        """A decision from an earlier run of this bar: if its order was never sent, send it
+        only if the risk manager still approves it against the current state, sized from the
+        current quote. The journaled decision stays as it was; a block is an event."""
+        if not decision.risk.approved or self._intents.get(decision.id) is not None:
+            return
+        assessed = self._assess(entry, window, bar_close, decision.id, now, book)
+        if isinstance(assessed, str):
+            self._resume_blocked(now, decision, assessed)
+            return
+        signal, evaluation = assessed
+        self._apply(evaluation, now)
+        if not evaluation.verdict.approved:
+            self._resume_blocked(now, decision, "; ".join(evaluation.verdict.reasons))
+            return
+        self._send(decision.id, signal, evaluation.verdict.units, entry, metas, now)
+
+    def _resume_blocked(self, now: datetime, decision: Decision, why: str) -> None:
+        self._events.record(
+            "resume_blocked",
+            self._account_id,
+            now,
+            f"{decision.id}: approved before a crash, not sent now: {why}",
         )
-        self._journal.record_decision(decision)
-        if verdict.approved:
-            self._send(decision, entry, metas)
-        return [decision]
 
-    def _resume(self, decision: Decision, entry: EntryIntent, metas: dict[str, EntryMeta]) -> None:
-        """A decision from an earlier run of this bar: send its order if it never was."""
-        if decision.risk.approved and self._intents.get(decision.id) is None:
-            self._send(decision, entry, metas)
-
-    def _send(self, decision: Decision, entry: EntryIntent, metas: dict[str, EntryMeta]) -> None:
-        signal, verdict = decision.signal, decision.risk
-        assert decision.order_client_id is not None
-        now = decision.time
+    def _send(
+        self,
+        cid: str,
+        signal: Signal,
+        units: int,
+        entry: EntryIntent,
+        metas: dict[str, EntryMeta],
+        now: datetime,
+    ) -> None:
         intent = OrderIntent(
-            client_id=decision.order_client_id,
+            client_id=cid,
             account_id=self._account_id,
-            decision_id=decision.id,
+            decision_id=cid,
             symbol=self._symbol,
             side=signal.side,
-            units=verdict.units,
+            units=units,
             stop_price=signal.stop_price,
             take_profit_price=None,
             status="pending",
