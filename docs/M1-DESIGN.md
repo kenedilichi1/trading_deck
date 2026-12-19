@@ -11,15 +11,16 @@ A pandas DataFrame with a UTC `DatetimeIndex` named `time` holding the bar's **o
 ## Market data (`market_data`)
 
 - **Source port** (`application/ports.py`): `MinuteBarSource.minute_bars(symbol, day: date) -> bar frame`. It returns that UTC day's M1 bars, which may be empty (weekends, holidays).
-- **Store port:** `BarStore.write(symbol, timeframe, bars)`, `BarStore.read(symbol, timeframe, start=None, end=None)`, `BarStore.days(symbol) -> set[date]` (M1 days already stored).
-- **Ingest use case** (`application/ingest.py`): fetch only missing days between `start` and `end` (idempotent and resumable), store M1, then rebuild M15/H1/H4/D1. Returns a report: days fetched, days empty, days failed.
+- **Store port:** `BarStore.write(symbol, timeframe, bars)`, `BarStore.read(symbol, timeframe, start=None, end=None)`, `BarStore.days(symbol) -> set[date]` (M1 days already stored). `timeframe` is a `StoredTimeframe` (`Timeframe | "M1"`): M1 is a storage timeframe only, so strategies cannot be configured on it. `read` returns open times in `[start, end)`; on the same open time a newer write wins.
+- **Ingest use case** (`application/ingest.py`): fetch only missing days between `start` and `end` inclusive (idempotent and resumable), store M1, then rebuild M15/H1/H4/D1 for the New York sessions touching the new days. Returns a report: days fetched, days empty, days failed (with reasons), days already stored. Empty days are not stored, so they are asked for again on the next run (the Dukascopy raw cache makes that free for settled days). `desk data fetch` ends at yesterday (UTC), because today's file is incomplete.
 - **Resampling** (`domain/resample.py`): M15 and H1 align to UTC. **H4 and D1 align to the New York close** (17:00 America/New_York, DST-aware): D1 runs 17:00 NY → 17:00 NY, giving five bars a week, and H4 bars start at 17:00 NY plus multiples of 4h. Aggregation: open = first, high = max, low = min, close = last (for bid and ask separately), volume = sum. Periods with no M1 bars are dropped, never filled.
 - **Dukascopy adapter** (`infrastructure/dukascopy.py`):
   - Files: `https://datafeed.dukascopy.com/datafeed/{SYMBOL}/{YYYY}/{MM-1:02d}/{DD:02d}/{BID|ASK}_candles_min_1.bi5`. The month is zero-based.
   - Format: LZMA-compressed, 24-byte big-endian records `(seconds_from_day_start: int32, open, close, low, high: int32 in points, volume: float32)`. Points are 1e-5 for 5-digit pairs and 1e-3 for JPY pairs.
   - The field order is from public documentation and not yet checked against a live file. The decoder validates OHLC consistency, so a wrong order fails loudly.
   - Behaviour: join BID and ASK on time; httpx with timeout, retries with backoff and a polite rate limit; cache raw `.bi5` files under `data/raw/dukascopy/`. A missing file or a zero-length body means "no bars".
-- **CSV adapter:** reads M1 bid (and optionally ask) CSVs, such as HistData or broker exports. Without ask prices, ask = bid + a configured fixed spread.
+  - Flat filler minutes (zero volume in both files) are dropped; `volume` is the BID file's volume. Raw files, including "no file", are cached only for days at least two days old, since recent days may not be published yet.
+- **CSV adapter:** reads M1 bid (and optionally ask) CSVs, such as HistData or broker exports. Without ask prices, ask = bid + a configured fixed spread (`desk data import-csv` defaults to one pip). HistData times are EST without DST (UTC-5) by default.
 - **Parquet store** (`infrastructure/parquet_store.py`): `data/bars/{SYMBOL}/{TF}/{YYYY}.parquet`.
 - **Tests** use recorded or synthesised fixtures, never the network.
 

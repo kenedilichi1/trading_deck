@@ -1,0 +1,196 @@
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from desk.market_data.application.ingest import IngestReport, ingest
+from desk.market_data.application.ports import BarStore, MinuteBarSource
+from desk.market_data.domain.bar import StoredTimeframe, Timeframe
+from desk.market_data.domain.bars import empty_bars, validate_bars
+from desk.market_data.domain.resample import resample
+from tests.bar_fixtures import random_walk_bars
+
+TUE, WED, THU = date(2024, 1, 9), date(2024, 1, 10), date(2024, 1, 11)
+SAT = date(2024, 1, 13)  # no bars
+
+
+def day_of_minutes(day: date, seed: int = 0) -> pd.DataFrame:
+    return random_walk_bars(1440, seed=seed, start=day.isoformat(), freq="1min")
+
+
+class FakeSource:
+    def __init__(self, days: dict[date, pd.DataFrame | Exception]) -> None:
+        self.days = days
+        self.calls: list[date] = []
+
+    def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
+        self.calls.append(day)
+        result = self.days.get(day, empty_bars())
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+class InMemoryStore:
+    def __init__(self) -> None:
+        self.frames: dict[tuple[str, str], pd.DataFrame] = {}
+        self.writes: list[tuple[str, str]] = []
+
+    def write(self, symbol: str, timeframe: StoredTimeframe, bars: pd.DataFrame) -> None:
+        key = (symbol, str(timeframe))
+        self.writes.append(key)
+        merged = pd.concat([self.frames.get(key, empty_bars()), validate_bars(bars)])
+        merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+        self.frames[key] = validate_bars(merged)
+
+    def read(
+        self,
+        symbol: str,
+        timeframe: StoredTimeframe,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> pd.DataFrame:
+        bars = self.frames.get((symbol, str(timeframe)), empty_bars())
+        if start is not None:
+            bars = bars[bars.index >= start]
+        if end is not None:
+            bars = bars[bars.index < end]
+        return bars
+
+    def days(self, symbol: str) -> set[date]:
+        return {t.date() for t in self.read(symbol, "M1").index}
+
+
+def run(source: MinuteBarSource, store: BarStore, start: date, end: date) -> IngestReport:
+    return ingest(source, store, "EURUSD", start, end)
+
+
+def test_fetches_each_day_inclusive_and_reports_empty_days() -> None:
+    source = FakeSource({TUE: day_of_minutes(TUE), WED: day_of_minutes(WED, seed=1)})
+    store = InMemoryStore()
+
+    report = run(source, store, TUE, THU)
+
+    assert source.calls == [TUE, WED, THU]
+    assert report.fetched == (TUE, WED)
+    assert report.empty == (THU,)
+    assert report.failed == ()
+    assert report.skipped == 0
+    assert store.days("EURUSD") == {TUE, WED}
+    assert len(store.read("EURUSD", "M1")) == 2 * 1440
+
+
+def test_second_run_fetches_nothing_and_changes_nothing() -> None:
+    source = FakeSource({TUE: day_of_minutes(TUE)})
+    store = InMemoryStore()
+    run(source, store, TUE, TUE)
+    before = {key: frame.copy() for key, frame in store.frames.items()}
+    source.calls.clear()
+    store.writes.clear()
+
+    report = run(source, store, TUE, TUE)
+
+    assert source.calls == []
+    assert store.writes == []
+    assert report.skipped == 1
+    assert report.fetched == ()
+    for key, frame in before.items():
+        pd.testing.assert_frame_equal(store.frames[key], frame)
+
+
+def test_resumes_by_fetching_only_missing_days() -> None:
+    source = FakeSource({d: day_of_minutes(d, seed=i) for i, d in enumerate((TUE, WED, THU))})
+    store = InMemoryStore()
+    store.write("EURUSD", "M1", day_of_minutes(TUE))
+
+    report = run(source, store, TUE, THU)
+
+    assert source.calls == [WED, THU]
+    assert report.fetched == (WED, THU)
+    assert report.skipped == 1
+
+
+def test_keeps_going_past_a_failed_day_and_retries_it_next_run() -> None:
+    source = FakeSource(
+        {TUE: day_of_minutes(TUE), WED: OSError("connection reset"), THU: day_of_minutes(THU)}
+    )
+    store = InMemoryStore()
+
+    report = run(source, store, TUE, THU)
+
+    assert report.fetched == (TUE, THU)
+    assert len(report.failed) == 1
+    assert report.failed[0].day == WED
+    assert "connection reset" in report.failed[0].reason
+    assert store.days("EURUSD") == {TUE, THU}
+
+    source.days[WED] = day_of_minutes(WED)
+    source.calls.clear()
+    assert run(source, store, TUE, THU).fetched == (WED,)
+    assert source.calls == [WED]
+
+
+def test_bars_outside_the_requested_day_fail_that_day() -> None:
+    source = FakeSource({TUE: day_of_minutes(WED)})
+    store = InMemoryStore()
+
+    report = run(source, store, TUE, TUE)
+
+    assert report.fetched == ()
+    assert report.failed[0].day == TUE
+    assert "outside" in report.failed[0].reason
+    assert store.days("EURUSD") == set()
+
+
+def test_rebuilds_every_timeframe_from_stored_m1() -> None:
+    source = FakeSource({TUE: day_of_minutes(TUE), WED: day_of_minutes(WED, seed=1)})
+    store = InMemoryStore()
+
+    run(source, store, TUE, WED)
+
+    m1 = store.read("EURUSD", "M1")
+    for timeframe in Timeframe:
+        pd.testing.assert_frame_equal(store.read("EURUSD", timeframe), resample(m1, timeframe))
+
+
+def test_a_later_run_completes_bars_that_span_the_day_boundary() -> None:
+    # The D1 bar opening Tuesday 22:00 UTC needs Tuesday's last two hours and Wednesday.
+    source = FakeSource({d: day_of_minutes(d, seed=i) for i, d in enumerate((TUE, WED, THU))})
+    store = InMemoryStore()
+    run(source, store, TUE, TUE)
+    run(source, store, THU, THU)
+    run(source, store, WED, WED)
+
+    m1 = store.read("EURUSD", "M1")
+    assert len(m1) == 3 * 1440
+    for timeframe in Timeframe:
+        pd.testing.assert_frame_equal(store.read("EURUSD", timeframe), resample(m1, timeframe))
+
+
+def test_rebuild_leaves_bars_far_from_new_days_alone() -> None:
+    # Only the New York sessions touching the new days are rebuilt, not all history.
+    source = FakeSource({TUE: day_of_minutes(TUE)})
+    store = InMemoryStore()
+    planted = random_walk_bars(1, start="2023-06-01 21:00", freq="1D")
+    store.write("EURUSD", Timeframe.D1, planted)
+
+    run(source, store, TUE, TUE)
+
+    d1 = store.read("EURUSD", Timeframe.D1)
+    pd.testing.assert_frame_equal(d1.iloc[:1], planted, check_freq=False)
+    assert list(d1.index[1:]) == [
+        pd.Timestamp(TUE, tz="UTC") - timedelta(hours=2),
+        pd.Timestamp(TUE, tz="UTC") + timedelta(hours=22),
+    ]
+
+
+def test_no_new_days_means_no_rebuild() -> None:
+    store = InMemoryStore()
+    report = run(FakeSource({}), store, SAT, SAT)
+    assert report.empty == (SAT,)
+    assert store.writes == []
+
+
+def test_start_after_end_is_rejected() -> None:
+    with pytest.raises(ValueError, match="start"):
+        run(FakeSource({}), InMemoryStore(), WED, TUE)
