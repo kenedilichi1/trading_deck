@@ -558,6 +558,8 @@ def test_a_resumed_order_is_sized_from_the_current_quote(
     assert position.stop_price == D("1.10310")  # 20 pips under the current ask
     intent = world.intents.get(client_id())
     assert intent is not None and intent.stop_price == D("1.10310")
+    # the journal records what was actually sent, next to the original decision
+    assert "order_resumed" in world.kinds()
 
 
 def test_a_resumed_order_with_nothing_changed_is_sent_exactly_once(

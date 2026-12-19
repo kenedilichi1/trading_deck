@@ -404,7 +404,16 @@ class DeskLoop:
         if not evaluation.verdict.approved:
             self._resume_blocked(now, decision, "; ".join(evaluation.verdict.reasons))
             return
-        self._send(decision.id, signal, evaluation.verdict.units, entry, metas, now)
+        units = evaluation.verdict.units
+        self._events.record(
+            "order_resumed",
+            self._account_id,
+            now,
+            f"{decision.id}: re-approved after a crash; sending {units} units, stop "
+            f"{signal.stop_price} (journaled decision had {decision.risk.units} units, stop "
+            f"{decision.signal.stop_price})",
+        )
+        self._send(decision.id, signal, units, entry, metas, now)
 
     def _resume_blocked(self, now: datetime, decision: Decision, why: str) -> None:
         self._events.record(
