@@ -50,6 +50,7 @@ from desk.trading.domain.fill import Fill
 
 # Seconds into the minute of the quotes: open, then the two extremes, then close.
 QUOTE_OFFSETS: Final = (0, 15, 30, 45)
+PROGRESS_EVERY: Final = 500  # minutes between progress calls
 _PHASES: Final = ("open", "high", "low", "close")
 # A minute that closed up is taken to have dipped first, one that closed down to have risen.
 _PHASES_UP: Final = ("open", "low", "high", "close")
@@ -129,8 +130,12 @@ class Replay:
         *,
         account_id: str,
         balance: Money,
+        progress: Callable[[float], None] | None = None,
     ) -> ReplaySummary:
-        """Replay [start, end). Raises NoBars if the store has nothing in the range."""
+        """Replay [start, end). Raises NoBars if the store has nothing in the range.
+
+        `progress`, if given, is called with the fraction of the minutes processed (rising,
+        ending at 1.0). It may raise to abort the run."""
         session = self._session
         spec, instrument = session.strategy.spec, session.instrument
         symbol = instrument.symbol
@@ -156,7 +161,7 @@ class Replay:
                 loop_states=env.loop_states,
                 equity_marks=env.equity_marks,
             )
-            ran, outcomes = self._feed(env, loop, minutes, bars, instrument)
+            ran, outcomes = self._feed(env, loop, minutes, bars, instrument, progress)
             trades = _trades(env, account_id, balance.currency)
             account = env.broker.account()
             return ReplaySummary(
@@ -179,6 +184,7 @@ class Replay:
         minutes: pd.DataFrame,
         bars: pd.DataFrame,
         instrument: Instrument,
+        progress: Callable[[float], None] | None,
     ) -> tuple[int, Counter[str]]:
         warmup = self._session.warmup_bars
         closes = [t + self._session.timeframe.duration for t in pd.DatetimeIndex(bars.index)]
@@ -188,6 +194,8 @@ class Replay:
         bid = {p: minutes[f"bid_{p}"].to_numpy() for p in _PHASES}
         ask = {p: minutes[f"ask_{p}"].to_numpy() for p in _PHASES}
         for row, opened in enumerate(opens):
+            if progress is not None and row % PROGRESS_EVERY == 0:
+                progress(row / len(opens))
             rising = bid["close"][row] >= bid["open"][row]
             phases = _PHASES_UP if rising else _PHASES_DOWN
             quotes = [
@@ -208,6 +216,8 @@ class Replay:
                 next_bar += 1
             for quote in quotes[1:]:
                 env.broker.on_quote(quote)
+        if progress is not None:
+            progress(1.0)
         return ran, outcomes
 
 

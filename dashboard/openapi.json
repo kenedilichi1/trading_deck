@@ -1,6 +1,234 @@
 {
   "components": {
     "schemas": {
+      "AuditEntry": {
+        "properties": {
+          "backup": {
+            "title": "Backup",
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "confirmation": {
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "increases_risk": {
+            "title": "Increases Risk",
+            "type": "boolean"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "event",
+          "confirmation",
+          "increases_risk",
+          "changes",
+          "backup"
+        ],
+        "title": "AuditEntry",
+        "type": "object"
+      },
+      "BacktestJob": {
+        "properties": {
+          "kind": {
+            "const": "backtest",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/BacktestParams"
+          }
+        },
+        "required": [
+          "kind",
+          "params"
+        ],
+        "title": "BacktestJob",
+        "type": "object"
+      },
+      "BacktestParams": {
+        "properties": {
+          "baselines": {
+            "default": false,
+            "title": "Baselines",
+            "type": "boolean"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "pair": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pair"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "title": "BacktestParams",
+        "type": "object"
+      },
+      "BacktestResult": {
+        "properties": {
+          "kind": {
+            "const": "backtest",
+            "title": "Kind",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestRunView"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "runs",
+          "skipped",
+          "problems"
+        ],
+        "title": "BacktestResult",
+        "type": "object"
+      },
+      "BacktestRunView": {
+        "properties": {
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "first_bar": {
+            "format": "date-time",
+            "title": "First Bar",
+            "type": "string"
+          },
+          "last_bar": {
+            "format": "date-time",
+            "title": "Last Bar",
+            "type": "string"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pair": {
+            "title": "Pair",
+            "type": "string"
+          },
+          "report_json": {
+            "title": "Report Json",
+            "type": "string"
+          },
+          "report_markdown": {
+            "title": "Report Markdown",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategy",
+          "pair",
+          "timeframe",
+          "first_bar",
+          "last_bar",
+          "bars",
+          "metrics",
+          "verdict",
+          "warnings",
+          "report_markdown",
+          "report_json"
+        ],
+        "title": "BacktestRunView",
+        "type": "object"
+      },
       "BarView": {
         "additionalProperties": false,
         "properties": {
@@ -66,6 +294,135 @@
           "bars"
         ],
         "title": "BarsView",
+        "type": "object"
+      },
+      "DataFetchJob": {
+        "properties": {
+          "kind": {
+            "const": "data_fetch",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/DataFetchParams"
+          }
+        },
+        "required": [
+          "kind",
+          "params"
+        ],
+        "title": "DataFetchJob",
+        "type": "object"
+      },
+      "DataFetchParams": {
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "start",
+          "end"
+        ],
+        "title": "DataFetchParams",
+        "type": "object"
+      },
+      "DataFetchResult": {
+        "properties": {
+          "empty": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Empty",
+            "type": "array"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_moved": {
+            "title": "End Moved",
+            "type": "boolean"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/DayFailureView"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "fetched": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Fetched",
+            "type": "array"
+          },
+          "kind": {
+            "const": "data_fetch",
+            "title": "Kind",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "symbol",
+          "start",
+          "end",
+          "end_moved",
+          "fetched",
+          "empty",
+          "failed",
+          "skipped"
+        ],
+        "title": "DataFetchResult",
+        "type": "object"
+      },
+      "DayFailureView": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "reason"
+        ],
+        "title": "DayFailureView",
         "type": "object"
       },
       "DecisionDetail": {
@@ -574,6 +931,148 @@
         "title": "IntentView",
         "type": "object"
       },
+      "Job": {
+        "properties": {
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "data_fetch",
+              "strategy_validate",
+              "backtest",
+              "replay"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "log": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "backtest": "#/components/schemas/BacktestResult",
+                    "data_fetch": "#/components/schemas/DataFetchResult",
+                    "replay": "#/components/schemas/ReplayResult",
+                    "strategy_validate": "#/components/schemas/StrategyValidateResult"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DataFetchResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StrategyValidateResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BacktestResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReplayResult"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "params",
+          "status",
+          "created_at"
+        ],
+        "title": "Job",
+        "type": "object"
+      },
+      "JsonValue": {},
       "KillSwitchRequest": {
         "properties": {
           "reason": {
@@ -610,6 +1109,51 @@
           "reason"
         ],
         "title": "KillSwitchState",
+        "type": "object"
+      },
+      "LatestBacktest": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pair": {
+            "title": "Pair",
+            "type": "string"
+          },
+          "report_json": {
+            "title": "Report Json",
+            "type": "string"
+          },
+          "report_markdown": {
+            "title": "Report Markdown",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "pair",
+          "generated_at",
+          "metrics",
+          "verdict",
+          "report_markdown",
+          "report_json"
+        ],
+        "title": "LatestBacktest",
         "type": "object"
       },
       "LimitGauge": {
@@ -668,6 +1212,72 @@
           "used_pct"
         ],
         "title": "LimitGauge",
+        "type": "object"
+      },
+      "Metrics": {
+        "additionalProperties": false,
+        "properties": {
+          "average_r": {
+            "title": "Average R",
+            "type": "number"
+          },
+          "cagr_pct": {
+            "title": "Cagr Pct",
+            "type": "number"
+          },
+          "exposure_pct": {
+            "title": "Exposure Pct",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "net_pnl": {
+            "title": "Net Pnl",
+            "type": "number"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          },
+          "return_pct": {
+            "title": "Return Pct",
+            "type": "number"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "win_rate_pct": {
+            "title": "Win Rate Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "net_pnl",
+          "return_pct",
+          "cagr_pct",
+          "max_drawdown_pct",
+          "sharpe",
+          "profit_factor",
+          "win_rate_pct",
+          "trades",
+          "average_r",
+          "exposure_pct"
+        ],
+        "title": "Metrics",
         "type": "object"
       },
       "Overview": {
@@ -789,6 +1399,71 @@
           "last_bar_time"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "PolicyChange": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "increases_risk": {
+            "title": "Increases Risk",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old"
+          }
+        },
+        "required": [
+          "field",
+          "label",
+          "old",
+          "new",
+          "increases_risk"
+        ],
+        "title": "PolicyChange",
         "type": "object"
       },
       "PolicySummary": {
@@ -950,6 +1625,352 @@
         "title": "ReasonView",
         "type": "object"
       },
+      "ReplayJob": {
+        "properties": {
+          "kind": {
+            "const": "replay",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/ReplayParams"
+          }
+        },
+        "required": [
+          "kind",
+          "params"
+        ],
+        "title": "ReplayJob",
+        "type": "object"
+      },
+      "ReplayParams": {
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "10000",
+            "title": "Balance"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "pair": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pair"
+          },
+          "spec": {
+            "title": "Spec",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec",
+          "start",
+          "end"
+        ],
+        "title": "ReplayParams",
+        "type": "object"
+      },
+      "ReplayResult": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "decisions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Decisions",
+            "type": "object"
+          },
+          "events": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Events",
+            "type": "object"
+          },
+          "final_balance": {
+            "title": "Final Balance",
+            "type": "string"
+          },
+          "kind": {
+            "const": "replay",
+            "title": "Kind",
+            "type": "string"
+          },
+          "net_pnl": {
+            "title": "Net Pnl",
+            "type": "string"
+          },
+          "open_positions": {
+            "title": "Open Positions",
+            "type": "integer"
+          },
+          "pair": {
+            "title": "Pair",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "winners": {
+            "title": "Winners",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "run_id",
+          "account_id",
+          "strategy",
+          "pair",
+          "bars",
+          "trades",
+          "winners",
+          "currency",
+          "net_pnl",
+          "final_balance",
+          "open_positions",
+          "decisions",
+          "events"
+        ],
+        "title": "ReplayResult",
+        "type": "object"
+      },
+      "RiskChangesRequest": {
+        "properties": {
+          "changes": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "RiskChangesRequest",
+        "type": "object"
+      },
+      "RiskPreview": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SettingField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "increases_risk": {
+            "title": "Increases Risk",
+            "type": "boolean"
+          },
+          "required_confirmation": {
+            "enum": [
+              "INCREASE RISK",
+              "CONFIRM"
+            ],
+            "title": "Required Confirmation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "changes",
+          "increases_risk",
+          "required_confirmation",
+          "fields"
+        ],
+        "title": "RiskPreview",
+        "type": "object"
+      },
+      "RiskSaveRequest": {
+        "properties": {
+          "changes": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "object"
+          },
+          "confirmation": {
+            "maxLength": 50,
+            "title": "Confirmation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "changes",
+          "confirmation"
+        ],
+        "title": "RiskSaveRequest",
+        "type": "object"
+      },
+      "RiskSaved": {
+        "properties": {
+          "backup": {
+            "title": "Backup",
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SettingField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "increases_risk": {
+            "title": "Increases Risk",
+            "type": "boolean"
+          },
+          "saved_at": {
+            "title": "Saved At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "changes",
+          "increases_risk",
+          "backup",
+          "saved_at",
+          "fields"
+        ],
+        "title": "RiskSaved",
+        "type": "object"
+      },
+      "RiskSettingsView": {
+        "properties": {
+          "available_pairs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Pairs",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SettingField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "error",
+          "fields",
+          "available_pairs"
+        ],
+        "title": "RiskSettingsView",
+        "type": "object"
+      },
       "RunInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1021,6 +2042,127 @@
         "title": "RunInfo",
         "type": "object"
       },
+      "SessionRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "SessionRequest",
+        "type": "object"
+      },
+      "SessionStatus": {
+        "description": "`csrf` is the value to send as the X-Desk-CSRF header; None without a session.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "csrf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csrf"
+          }
+        },
+        "required": [
+          "active",
+          "csrf"
+        ],
+        "title": "SessionStatus",
+        "type": "object"
+      },
+      "SettingField": {
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "editable": {
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "percent",
+              "count",
+              "pairs",
+              "choice",
+              "text",
+              "flag",
+              "multiplier",
+              "leverage"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "path",
+          "label",
+          "value",
+          "editable",
+          "kind"
+        ],
+        "title": "SettingField",
+        "type": "object"
+      },
       "SignalView": {
         "additionalProperties": false,
         "properties": {
@@ -1060,6 +2202,328 @@
           "take_profit_price"
         ],
         "title": "SignalView",
+        "type": "object"
+      },
+      "SpecFileView": {
+        "description": "The validation of one spec file.",
+        "properties": {
+          "baselines_to_beat": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Baselines To Beat",
+            "type": "object"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "missing_blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Blocks",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "pairs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          },
+          "unmet_data": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmet Data",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "ok",
+          "name",
+          "version",
+          "pairs",
+          "timeframe",
+          "errors",
+          "warnings",
+          "missing_blocks",
+          "unmet_data",
+          "baselines_to_beat"
+        ],
+        "title": "SpecFileView",
+        "type": "object"
+      },
+      "StrategiesView": {
+        "properties": {
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyEntry"
+            },
+            "title": "Strategies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategies"
+        ],
+        "title": "StrategiesView",
+        "type": "object"
+      },
+      "StrategyEntry": {
+        "properties": {
+          "baselines_to_beat": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Baselines To Beat",
+            "type": "object"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "group": {
+            "enum": [
+              "baseline",
+              "inbox"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "latest_backtest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatestBacktest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Blocks",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "pairs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "invalid"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          },
+          "unmet_data": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmet Data",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "ok",
+          "name",
+          "version",
+          "pairs",
+          "timeframe",
+          "errors",
+          "warnings",
+          "missing_blocks",
+          "unmet_data",
+          "baselines_to_beat",
+          "group",
+          "status",
+          "latest_backtest"
+        ],
+        "title": "StrategyEntry",
+        "type": "object"
+      },
+      "StrategyValidateJob": {
+        "properties": {
+          "kind": {
+            "const": "strategy_validate",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/StrategyValidateParams",
+            "default": {
+              "paths": []
+            }
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "StrategyValidateJob",
+        "type": "object"
+      },
+      "StrategyValidateParams": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Paths",
+            "type": "array"
+          }
+        },
+        "title": "StrategyValidateParams",
+        "type": "object"
+      },
+      "StrategyValidateResult": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SpecFileView"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "invalid": {
+            "title": "Invalid",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "strategy_validate",
+            "title": "Kind",
+            "type": "string"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "files",
+          "valid",
+          "invalid"
+        ],
+        "title": "StrategyValidateResult",
         "type": "object"
       },
       "SystemView": {
@@ -1606,6 +3070,258 @@
         "summary": "Get Equity"
       }
     },
+    "/api/jobs": {
+      "get": {
+        "description": "Newest first.",
+        "operationId": "list_jobs_api_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Job"
+                  },
+                  "title": "Response List Jobs Api Jobs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Jobs"
+      },
+      "post": {
+        "description": "Queue a job; they run one at a time, in order.",
+        "operationId": "start_job_api_jobs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "backtest": "#/components/schemas/BacktestJob",
+                    "data_fetch": "#/components/schemas/DataFetchJob",
+                    "replay": "#/components/schemas/ReplayJob",
+                    "strategy_validate": "#/components/schemas/StrategyValidateJob"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DataFetchJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StrategyValidateJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BacktestJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReplayJob"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Job"
+      }
+    },
+    "/api/jobs/{job_id}": {
+      "get": {
+        "operationId": "get_job_api_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Job"
+      }
+    },
+    "/api/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "A queued job is cancelled at once; a running one stops at its next step.",
+        "operationId": "cancel_job_api_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Job"
+      }
+    },
     "/api/kill-switch": {
       "post": {
         "description": "Engage the switch of this run's environment. Already engaged: nothing changes.",
@@ -1726,6 +3442,289 @@
           }
         },
         "summary": "Runs"
+      }
+    },
+    "/api/session": {
+      "get": {
+        "operationId": "session_status_api_session_get",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Session Status"
+      },
+      "post": {
+        "description": "Trade the startup token for the session cookie and the CSRF value.",
+        "operationId": "open_session_api_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Session"
+      }
+    },
+    "/api/settings/risk": {
+      "get": {
+        "operationId": "get_settings_api_settings_risk_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings"
+      },
+      "post": {
+        "operationId": "save_api_settings_risk_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RiskSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save"
+      }
+    },
+    "/api/settings/risk/audit": {
+      "get": {
+        "operationId": "audit_api_settings_risk_audit_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEntry"
+                  },
+                  "title": "Response Audit Api Settings Risk Audit Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Audit"
+      }
+    },
+    "/api/settings/risk/preview": {
+      "post": {
+        "operationId": "preview_api_settings_risk_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RiskChangesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview"
+      }
+    },
+    "/api/strategies": {
+      "get": {
+        "operationId": "get_strategies_api_strategies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategiesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Strategies"
       }
     },
     "/api/system": {

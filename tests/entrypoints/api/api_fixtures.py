@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -15,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from desk.assessment.domain.assessment import Assessment, Reason
 from desk.entrypoints.api.app import create_app
-from desk.entrypoints.replay_cli import SqliteReplayEnvironments
+from desk.entrypoints.runners.replay import SqliteReplayEnvironments
 from desk.journal.domain.decision import Decision
 from desk.journal.infrastructure.sqlite_journal import SqliteJournal
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
@@ -29,11 +30,12 @@ from desk.strategies.domain.session import BarDecision, SessionState
 from tests.factories import signal
 from tests.operations.replay_fixtures import ingested_store, m1_history
 from tests.operations.session_fixtures import FixedStop, ScriptedSession, entry_on
-from tests.risk.risk_fixtures import policy, usd
+from tests.risk.risk_fixtures import RISK_YAML, policy, usd
 
 ACCOUNT = "replay-test"
 RUN = f"replay:{ACCOUNT}"
 ORIGIN = "http://127.0.0.1:8765"
+TOKEN = "test-token"
 START = datetime(2024, 1, 7, tzinfo=UTC)
 END = datetime(2024, 1, 13, tzinfo=UTC)
 BLOCKED_AT = datetime(2024, 1, 9, 12, tzinfo=UTC)
@@ -129,6 +131,14 @@ def build_runtime(root: Path, store: ParquetBarStore) -> Runtime:
     return Runtime(root=root, store=store, bars=summary.bars)
 
 
+def open_session(client: TestClient) -> dict[str, str]:
+    """Trade the token for a session: the cookie stays in the client, and the CSRF header the
+    writes need is returned."""
+    response = client.post("/api/session", json={"token": TOKEN})
+    assert response.status_code == 200, response.text
+    return {"X-Desk-CSRF": response.json()["csrf"]}
+
+
 def make_desk_db(runtime: Runtime) -> None:
     conn = connect(runtime.desk_db)
     try:
@@ -137,14 +147,24 @@ def make_desk_db(runtime: Runtime) -> None:
         conn.close()
 
 
-def make_client(runtime: Runtime, *, frontend_dir: Path | None = None) -> TestClient:
-    app = create_app(
-        runtime_dir=runtime.root,
-        data_root=runtime.store.root,
-        policy_loader=lambda: policy(),
-        frontend_dir=frontend_dir,
-        port=8765,
-    )
+def make_client(
+    runtime: Runtime, *, frontend_dir: Path | None = None, **options: Any
+) -> TestClient:
+    config = runtime.root.parent / "config"  # a copy: no test ever hands the app the real file
+    if not (config / "risk.yaml").exists():
+        config.mkdir(exist_ok=True)
+        (config / "risk.yaml").write_text(RISK_YAML)
+    settings: dict[str, Any] = {
+        "risk_policy_path": config / "risk.yaml",
+        "risk_backups_dir": config / "backups",
+        "runtime_dir": runtime.root,
+        "data_root": runtime.store.root,
+        "policy_loader": lambda: policy(),
+        "frontend_dir": frontend_dir,
+        "port": 8765,
+        "session_token": TOKEN,
+    }
+    app = create_app(**{**settings, **options})
     return TestClient(app, base_url=ORIGIN)
 
 

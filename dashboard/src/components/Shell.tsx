@@ -1,3 +1,4 @@
+import { useEffect, useRef, type ReactNode } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { AccountMode, Overview, RunInfo } from "../api/types";
@@ -15,7 +16,15 @@ const NAV = [
   { to: "/decisions", label: "Decisions", end: false },
   { to: "/journal", label: "Journal", end: false },
   { to: "/system", label: "System", end: false },
+  { to: "/run", label: "Run", end: false },
+  { to: "/jobs", label: "Jobs", end: false },
+  { to: "/strategies", label: "Strategies", end: false },
+  { to: "/settings", label: "Settings", end: false },
 ];
+
+/** Pages that work without a run (a fresh desk has none yet) */
+const CONTROL_PATHS = ["/run", "/jobs", "/strategies", "/settings"];
+const REFRESH_MS = 5000;
 
 export function ModeBadge({ mode }: { mode: AccountMode | null }) {
   const shown = mode === null ? "…" : mode === "unknown" ? "MODE UNKNOWN" : mode.toUpperCase();
@@ -68,7 +77,7 @@ function Header(props: {
 function RunShell({ run, runs }: { run: string; runs: RunInfo[] }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { state, reload } = useApi(() => api.overview(run), run);
+  const { state, reload } = useApi(() => api.overview(run), run, REFRESH_MS);
   const mode = state.status === "ready" ? state.data.account_mode : null;
 
   const choose = (id: string) => {
@@ -97,33 +106,50 @@ function RunShell({ run, runs }: { run: string; runs: RunInfo[] }) {
   );
 }
 
+/** The page chrome without a run to show: only the pages that need none are open. */
+function RunlessShell({ runs, children }: { runs: RunInfo[]; children: ReactNode }) {
+  const location = useLocation();
+  const control = CONTROL_PATHS.some((p) => location.pathname.startsWith(p));
+  return (
+    <>
+      <Header runs={runs} run={null} mode={null} onRun={() => undefined} />
+      <main>{control ? <Outlet context={undefined} /> : children}</main>
+    </>
+  );
+}
+
 export function Shell() {
   const [params] = useSearchParams();
-  const { state } = useApi(api.runs, "runs");
+  const { state, reload } = useApi(api.runs, "runs");
   const run = params.get("run");
+
+  // A run made after the list was loaded (a replay job just finished) is not in it yet.
+  const known = state.status === "ready" && run !== null && state.data.some((r) => r.id === run);
+  const reloadedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status === "ready" && run !== null && !known && reloadedFor.current !== run) {
+      reloadedFor.current = run;
+      reload();
+    }
+  }, [state.status, run, known, reload]);
 
   if (state.status === "loading") return <Loading />;
   if (state.status === "error") {
     return (
-      <>
-        <Header runs={[]} run={null} mode={null} onRun={() => undefined} />
-        <main>
-          <ErrorNote message={state.message} />
-        </main>
-      </>
+      <RunlessShell runs={[]}>
+        <ErrorNote message={state.message} />
+      </RunlessShell>
     );
   }
   const first = state.data[0];
   if (first === undefined) {
     return (
-      <>
-        <Header runs={[]} run={null} mode={null} onRun={() => undefined} />
-        <main>
-          <Empty>
-            No runs yet. Run a replay (<code>desk replay</code>) or start the desk, then reload.
-          </Empty>
-        </main>
-      </>
+      <RunlessShell runs={[]}>
+        <Empty>
+          No runs yet. Fetch some price data and replay a strategy from the Run page:{" "}
+          <NavLink to="/run">Go to Run</NavLink>.
+        </Empty>
+      </RunlessShell>
     );
   }
   if (run === null) return <Navigate replace to={{ search: `?run=${encodeURIComponent(first.id)}` }} />;
