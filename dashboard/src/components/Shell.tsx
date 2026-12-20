@@ -18,13 +18,14 @@ const NAV = [
   { to: "/journal", label: "Journal", end: false },
   { to: "/system", label: "System", end: false },
   { to: "/run", label: "Run", end: false },
+  { to: "/data", label: "Data", end: false },
   { to: "/jobs", label: "Jobs", end: false },
   { to: "/strategies", label: "Strategies", end: false },
   { to: "/settings", label: "Settings", end: false },
 ];
 
 /** Pages that work without a run (a fresh desk has none yet) */
-const CONTROL_PATHS = ["/run", "/jobs", "/strategies", "/settings"];
+const CONTROL_PATHS = ["/run", "/data", "/jobs", "/strategies", "/settings"];
 const REFRESH_MS = 5000;
 
 export function ModeBadge({ mode }: { mode: AccountMode | null }) {
@@ -41,15 +42,15 @@ export function ModeBadge({ mode }: { mode: AccountMode | null }) {
   );
 }
 
-/** Shown while the browser has no session: every write control is greyed out until then. */
+/** Shown only when sign-in is on and the browser has no session: write controls are greyed
+ * out until then. With sign-in off (the default) there is nothing to show. */
 function SignInBanner() {
   const session = useSession();
-  if (!session.loaded || session.active) return null;
+  if (!session.loaded || session.active || !session.required) return null;
   return (
     <div className="signin-banner" role="status" aria-label="Not signed in">
-      <strong>Not signed in: view only.</strong> To make changes, open the link that{" "}
-      <code>make dashboard</code> printed in the terminal (it opens automatically when the
-      dashboard starts).
+      <strong>Not signed in: view only.</strong> To make changes, open the dashboard from its
+      sign-in link.
     </div>
   );
 }

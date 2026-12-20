@@ -15,7 +15,7 @@ These hold in every milestone. When a change would weaken one, stop and ask the 
 5. **Every order has a stop-loss.** Execution refuses an order without one and verifies the stop after the fill.
 6. **Demo by default.** `account_mode: demo` unless the owner sets `live` by hand. No code path or agent switches it. cTrader demo and live use different API hosts; the broker adapter picks the host from `account_mode` alone and refuses a live account ID while in demo mode.
 7. **`config/risk.yaml` is owner-only.** Agents never edit it (`.claude/settings.json` denies it). The owner edits it by hand or through the dashboard's authenticated Risk settings page (confirmed, validated, backed up and audited; `account_mode` is never editable there). If a limit looks wrong, say so; don't change it.
-8. **The kill switch always wins.** It has three triggers (dashboard button, CLI and the flag file `runtime/KILL`) and every loop checks it before acting. Only the owner clears it; agents never delete the flag or reset the switch.
+8. **The kill switch always wins.** It has three triggers (dashboard button, CLI and the flag file `runtime/KILL`) and every loop checks it before acting. Only the owner clears it, from the dashboard (System → Clear kill switch, by typing CLEAR and a reason); agents never delete the flag, reset the switch or call the clear endpoint.
 9. **Test before trust.** Every building block, counter-case check and risk rule has tests. A strategy is promoted only by the owner, after backtest → walk-forward → stress test → demo.
 10. **Journal everything.** Every decision is written to the journal with its bull case, bear case, risk verdict and the reason, including skipped trades.
 
@@ -80,6 +80,7 @@ The desk runs on macOS and Linux only; nothing may depend on Windows. Broker cre
 - Build in milestones (M0–M8 in the roadmap). Each one ends with a demo for the owner and a go/no-go before the next starts. Don't start the next milestone without the owner's go.
 - The main session acts as `pm`: it splits the milestone into tasks and hands them to the agents in `.claude/agents/`. `qa`, `reviewer` and `risk-officer` check work before it counts as done. `risk-officer` signs off on anything under `risk/`, `execution/` or the desk head.
 - **Tests first, always.** For every behaviour change or bug fix: write the test, run it and watch it fail for the expected reason, write the minimum code to pass, then refactor with the suite green. A bug fix starts with a test that reproduces the bug. Agents report the failing run and the passing run as evidence.
+- **Features ship as dashboard actions first.** The owner does not use the CLI: every user-facing message points to a dashboard page ("Run → Fetch data", "Data → Rebuild bars", "System → Clear kill switch"), never to a command. CLI commands stay for developers.
 - Typed code (mypy strict), small modules, pure functions where possible. Times are timezone-aware UTC everywhere.
 - Money and prices use `Decimal` or integer points (pipettes) at the broker boundary, never float arithmetic for order sizes.
 - Decisions that stay with the owner: risk limits, promotions (backtest → demo → real money), adding pairs, switching to live, and pulling the plug.

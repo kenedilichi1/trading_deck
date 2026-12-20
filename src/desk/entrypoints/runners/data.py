@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from desk.entrypoints.runners.progress import SILENT, Reporter, RunFailed
-from desk.market_data.application.ingest import IngestReport, ingest
+from desk.market_data.application.ingest import IngestReport, ingest, rebuild_bars
 from desk.market_data.application.ports import BarStore, MinuteBarSource
 
 _ONE_DAY = timedelta(days=1)
@@ -57,3 +57,38 @@ def _merge(symbol: str, parts: list[IngestReport]) -> IngestReport:
         failed=tuple(f for p in parts for f in p.failed),
         skipped=sum(p.skipped for p in parts),
     )
+
+
+@dataclass(frozen=True)
+class RebuildOutcome:
+    start: date  # the first and last day rebuilt, inside the stored minutes
+    end: date
+    days: int  # stored days with minutes in that range
+
+
+def rebuild_history(
+    store: BarStore,
+    symbol: str,
+    start: date | None,
+    end: date | None,
+    *,
+    reporter: Reporter = SILENT,
+) -> RebuildOutcome:
+    """Rebuild M15/H1/H4/D1 from the stored M1 bars of [start, end] (default: all of them),
+    reporting progress and checking for a cancel before each chunk."""
+    stored = sorted(
+        d for d in store.days(symbol) if (start is None or d >= start) and (end is None or d <= end)
+    )
+    if not stored:
+        raise RunFailed(f"no stored minutes for {symbol} in that range: use Run, Fetch data first")
+    first, last = stored[0], stored[-1]
+    total = (last - first).days + 1
+
+    def before(chunk_first: date, chunk_last: date) -> None:
+        reporter.checkpoint()
+        reporter.progress((chunk_first - first).days / total)
+        reporter.log(f"{symbol} rebuilding {chunk_first} to {chunk_last}")
+
+    rebuild_bars(store, symbol, first, last, before_chunk=before)
+    reporter.progress(1.0)
+    return RebuildOutcome(first, last, len(stored))

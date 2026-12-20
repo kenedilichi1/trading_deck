@@ -216,13 +216,13 @@ describe("Settings: risk page", () => {
   });
 
   it("disables the form without a session", async () => {
-    mockApi(routes({ "GET /api/session": { body: { active: false, csrf: null } } }));
+    mockApi(routes({ "GET /api/session": { body: { active: false, csrf: null, required: true } } }));
     renderAt(<App />, path);
     const input = await screen.findByLabelText("Max open trades");
     await waitFor(() => {
       expect(input).toBeDisabled();
     });
-    expect(screen.getByText(/open the link printed by/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/sign-in link/i)).not.toHaveLength(0);
   });
 
   it("explains an invalid risk file", async () => {

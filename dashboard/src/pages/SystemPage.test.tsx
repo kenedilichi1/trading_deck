@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../App";
 import * as fx from "../test/fixtures";
-import { mockApi, renderAt, type Call } from "../test/mockApi";
+import { mockApi, renderAt, withoutSignIn, withSession, type Call } from "../test/mockApi";
 
 const path = `/system?run=${encodeURIComponent(fx.RUN_ID)}`;
 const routes = {
@@ -75,17 +75,6 @@ describe("System page", () => {
     renderAt(<App />, path);
     expect(await screen.findByText(/db gone/)).toBeInTheDocument();
   });
-
-  it("has no way to clear the kill switch, and says how", async () => {
-    mockApi({
-      ...routes,
-      "GET /api/system": { body: { ...fx.system, kill_switch: { engaged: true, reason: "manual" } } },
-    });
-    renderAt(<App />, path);
-    await screen.findByText(/desk kill --clear/);
-    expect(screen.queryByRole("button", { name: /clear|reset|disengage|release/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /engage kill switch/i })).toBeDisabled();
-  });
 });
 
 describe("Kill switch", () => {
@@ -130,7 +119,7 @@ describe("Kill switch", () => {
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /confirm engage/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/kill switch engaged/i);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(await screen.findByText(/desk kill --clear/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /clear kill switch/i })).toBeInTheDocument();
   });
 
   it("cancel sends nothing", async () => {
@@ -150,5 +139,133 @@ describe("Kill switch", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: /confirm engage/i }));
     expect(await within(dialog).findByText(/flag not writable/)).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("Clearing the kill switch", () => {
+  const engagedState = { engaged: true, reason: "dashboard: stop now" };
+
+  function clearRoutes(extra: Parameters<typeof mockApi>[0] = {}) {
+    let engaged = true;
+    let posted: Call | null = null;
+    const state = () => ({ engaged, reason: engaged ? engagedState.reason : null });
+    return {
+      routes: {
+        ...routes,
+        ...withoutSignIn,
+        "GET /api/overview": () => ({ body: { ...fx.overview, kill_switch: state() } }),
+        "GET /api/system": () => ({ body: { ...fx.system, kill_switch: state() } }),
+        "POST /api/kill-switch/clear": (call: Call) => {
+          engaged = false;
+          posted = call;
+          return { body: state() };
+        },
+        ...extra,
+      },
+      posted: () => posted,
+    };
+  }
+
+  it("shows no clear button while the switch is not engaged", async () => {
+    mockApi({ ...routes, ...withoutSignIn });
+    renderAt(<App />, path);
+    await screen.findByRole("button", { name: /engage kill switch/i });
+    expect(screen.queryByRole("button", { name: /clear kill switch/i })).not.toBeInTheDocument();
+  });
+
+  it("offers Clear kill switch while engaged, and no command to type in a terminal", async () => {
+    mockApi(clearRoutes().routes);
+    renderAt(<App />, path);
+    expect(await screen.findByRole("button", { name: /clear kill switch/i })).toBeEnabled();
+    expect(screen.queryByText(/desk kill/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/terminal/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /engage kill switch/i })).toBeDisabled();
+  });
+
+  it("needs the typed word CLEAR and a reason before it can be sent", async () => {
+    const calls = mockApi(clearRoutes().routes);
+    renderAt(<App />, path);
+    await userEvent.click(await screen.findByRole("button", { name: /clear kill switch/i }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: /confirm clear/i });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/type clear/i), "clear");
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "feed is back");
+    expect(confirm).toBeDisabled(); // the word is case-sensitive
+    await userEvent.clear(within(dialog).getByLabelText(/type clear/i));
+    await userEvent.type(within(dialog).getByLabelText(/type clear/i), "CLEAR");
+    await userEvent.clear(within(dialog).getByLabelText("Reason"));
+    expect(confirm).toBeDisabled(); // and the reason may not be empty
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "   ");
+    expect(confirm).toBeDisabled();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("sends the confirmation and reason, then the banner goes and the dialog closes", async () => {
+    const k = clearRoutes();
+    mockApi(k.routes);
+    renderAt(<App />, path);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/kill switch engaged/i);
+    await userEvent.click(await screen.findByRole("button", { name: /clear kill switch/i }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText(/type clear/i), "CLEAR");
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "feed is back");
+    await userEvent.click(within(dialog).getByRole("button", { name: /confirm clear/i }));
+    await waitFor(() => {
+      expect(k.posted()?.body).toEqual({ confirmation: "CLEAR", reason: "feed is back" });
+    });
+    expect(k.posted()?.url.searchParams.get("run")).toBe(fx.RUN_ID);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /clear kill switch/i })).not.toBeInTheDocument();
+  });
+
+  it("cancel sends nothing", async () => {
+    const calls = mockApi(clearRoutes().routes);
+    renderAt(<App />, path);
+    await userEvent.click(await screen.findByRole("button", { name: /clear kill switch/i }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /cancel/i }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("shows the error and keeps the dialog if clearing fails", async () => {
+    mockApi(
+      clearRoutes({ "POST /api/kill-switch/clear": { status: 500, body: { detail: "flag not removable" } } }).routes,
+    );
+    renderAt(<App />, path);
+    await userEvent.click(await screen.findByRole("button", { name: /clear kill switch/i }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText(/type clear/i), "CLEAR");
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "ok");
+    await userEvent.click(within(dialog).getByRole("button", { name: /confirm clear/i }));
+    expect(await within(dialog).findByText(/flag not removable/)).toBeInTheDocument();
+  });
+
+  it("with sign-in on and no session, the clear button is disabled", async () => {
+    mockApi({
+      ...clearRoutes().routes,
+      "GET /api/session": { body: { active: false, csrf: null, required: true } },
+    });
+    renderAt(<App />, path);
+    expect(await screen.findByRole("button", { name: /clear kill switch/i })).toBeDisabled();
+  });
+
+  it("with sign-in on and a session, the clear request carries the CSRF header", async () => {
+    const k = clearRoutes({ ...withSession });
+    mockApi(k.routes);
+    renderAt(<App />, path);
+    await userEvent.click(await screen.findByRole("button", { name: /clear kill switch/i }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText(/type clear/i), "CLEAR");
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "ok");
+    await userEvent.click(within(dialog).getByRole("button", { name: /confirm clear/i }));
+    await waitFor(() => {
+      expect(k.posted()?.headers.get("X-Desk-CSRF")).toBe("csrf-1");
+    });
   });
 });

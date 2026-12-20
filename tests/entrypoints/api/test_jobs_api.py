@@ -187,7 +187,8 @@ def test_a_replay_without_stored_data_fails_and_leaves_nothing(wired: Wired) -> 
             "end": "2024-01-09",
         },
     )
-    assert job["status"] == "failed" and "desk data fetch" in job["error"]
+    assert job["status"] == "failed" and "Run → Fetch data" in job["error"]
+    assert "desk " not in job["error"]
     runs = wired.client.get("/api/runs").json()
     assert not any(r["id"].startswith("replay:replay-london") for r in runs)
 

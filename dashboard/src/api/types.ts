@@ -33,11 +33,15 @@ export type SessionStatus = Schemas["SessionStatus"];
 export type Job = Schemas["Job"];
 export type JobRequest =
   | Schemas["DataFetchJob"]
+  | Schemas["RebuildBarsJob"]
   | Schemas["StrategyValidateJob"]
   | Schemas["BacktestJob"]
   | Schemas["ReplayJob"];
 export type JobStatus = Job["status"];
 export type DataFetchResult = Schemas["DataFetchResult"];
+export type RebuildBarsResult = Schemas["RebuildBarsResult"];
+export type DataStatus = Schemas["DataStatus"];
+export type TimeframeStatus = Schemas["TimeframeStatus"];
 export type StrategyValidateResult = Schemas["StrategyValidateResult"];
 export type BacktestResult = Schemas["BacktestResult"];
 export type BacktestRunView = Schemas["BacktestRunView"];

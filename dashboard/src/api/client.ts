@@ -5,6 +5,7 @@ import type {
   DecisionsPage,
   EquityCurve,
   GetResponse,
+  DataStatus,
   Job,
   JobRequest,
   KillSwitchState,
@@ -80,7 +81,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(path, init);
   } catch {
-    throw new ApiError(0, "Cannot reach the API. Is `desk dashboard` running?");
+    throw new ApiError(0, "Cannot reach the dashboard server. Is it still running?");
   }
   if (!response.ok) throw new ApiError(response.status, await detailOf(response));
   return (await response.json()) as T;
@@ -138,6 +139,8 @@ export const api = {
   trades: (run: string) => request<TradesView>(withQuery("/api/trades", { run })),
   bars: (run: string, query: BarsQuery) =>
     request<BarsView>(withQuery("/api/bars", { run, ...query })),
+  dataStatus: (symbol: string) =>
+    request<DataStatus>(withQuery("/api/data/status", { symbol })),
   system: (run: string) => request<SystemView>(withQuery("/api/system", { run })),
   engageKillSwitch: (run: string, reason: string) =>
     request<KillSwitchState>(withQuery("/api/kill-switch", { run }), {
@@ -145,4 +148,6 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ reason }),
     }),
+  clearKillSwitch: (run: string, confirmation: string, reason: string) =>
+    write<KillSwitchState>(withQuery("/api/kill-switch/clear", { run }), { confirmation, reason }),
 };

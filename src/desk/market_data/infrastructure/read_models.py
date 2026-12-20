@@ -1,10 +1,11 @@
 """Read models of market data for the dashboard: bars for the charts, and data freshness."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Final
 
 import pandas as pd
 
+from desk.market_data.application.ingest import days_without_bars
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.shared.domain.record import Record
@@ -33,6 +34,22 @@ class FreshnessView(Record):
     symbol: str
     timeframe: str
     last_bar_time: UtcDatetime  # open time of the newest stored bar
+
+
+class TimeframeStatus(Record):
+    timeframe: str
+    bars: int
+    first_time: UtcDatetime | None  # open time of the oldest stored bar
+    last_time: UtcDatetime | None  # open time of the newest stored bar
+
+
+class DataStatus(Record):
+    """What is stored for one symbol, for the Data page."""
+
+    symbol: str
+    timeframes: list[TimeframeStatus]
+    sources: list[str]
+    days_needing_rebuild: list[date]  # have M1 minutes but no hourly bars (Saturdays left out)
 
 
 def read_bars(
@@ -76,3 +93,22 @@ def data_freshness(store: ParquetBarStore, symbols: list[str]) -> list[Freshness
 
 def _price(value: float) -> str:
     return f"{value:.5f}"
+
+
+def data_status(store: ParquetBarStore, symbol: str) -> DataStatus:
+    """Per stored timeframe: the bar count and span; the sources of the stored days; and the
+    days whose minutes have no bars yet, which a rebuild would fix."""
+    rows = []
+    for timeframe in STORED_TIMEFRAMES:
+        count, first, last = store.bar_stats(symbol, timeframe)
+        rows.append(
+            TimeframeStatus(timeframe=str(timeframe), bars=count, first_time=first, last_time=last)
+        )
+    stored = sorted(store.days(symbol))
+    needing = days_without_bars(store, symbol, stored[0], stored[-1]) if stored else []
+    return DataStatus(
+        symbol=symbol,
+        timeframes=rows,
+        sources=sorted(store.sources(symbol)),
+        days_needing_rebuild=needing,
+    )

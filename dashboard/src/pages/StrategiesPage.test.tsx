@@ -75,10 +75,10 @@ describe("Strategies page", () => {
   });
 
   it("disables Validate all without a session", async () => {
-    mockApi(routes({ "GET /api/session": { body: { active: false, csrf: null } } }));
+    mockApi(routes({ "GET /api/session": { body: { active: false, csrf: null, required: true } } }));
     renderAt(<App />, path);
     expect(await screen.findByRole("button", { name: "Validate all" })).toBeDisabled();
-    expect(await screen.findByText(/open the link printed by/i)).toBeInTheDocument();
+    expect(await screen.findAllByText(/sign-in link/i)).not.toHaveLength(0);
   });
 
   it("prefills the Run page from the Backtest and Replay buttons", async () => {
