@@ -77,24 +77,44 @@ def test_it_is_wired_into_the_desk_command(
     assert json.loads(target.read_text())["openapi"].startswith("3")
 
 
-def test_it_prints_a_link_with_a_fresh_token_and_opens_the_browser_there(
+def test_by_default_it_opens_the_plain_address_and_prints_no_token(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     browser = Browser()
     assert parse(Served(), tmp_path, browser=browser) == 0
+    out = capsys.readouterr().out
+    assert "token" not in out
+    assert browser.opened == ["http://127.0.0.1:8765/"]
+
+
+def test_by_default_the_served_app_needs_no_sign_in(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    served = Served()
+    parse(served, tmp_path, "--no-browser")
+    client = TestClient(served.apps[0], base_url="http://127.0.0.1:8765")
+    assert client.get("/api/session").json() == {"active": True, "csrf": None, "required": False}
+
+
+def test_require_sign_in_prints_a_link_with_a_fresh_token_and_opens_the_browser_there(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    browser = Browser()
+    assert parse(Served(), tmp_path, "--require-sign-in", browser=browser) == 0
     match = re.search(r"http://127\.0\.0\.1:8765/\?token=([\w-]{40,})", capsys.readouterr().out)
     assert match is not None
     assert browser.opened == [match.group(0)]
     again = Browser()
-    parse(Served(), tmp_path, browser=again)
+    parse(Served(), tmp_path, "--require-sign-in", browser=again)
     assert again.opened != browser.opened  # a new token every start
 
 
-def test_no_browser_prints_the_link_and_opens_nothing(
+def test_require_sign_in_no_browser_prints_the_link_and_opens_nothing(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     browser = Browser()
-    assert parse(Served(), tmp_path, "--no-browser", "--port", "9100", browser=browser) == 0
+    args = ("--require-sign-in", "--no-browser", "--port", "9100")
+    assert parse(Served(), tmp_path, *args, browser=browser) == 0
     assert browser.opened == []
     assert "http://127.0.0.1:9100/?token=" in capsys.readouterr().out
 
@@ -105,10 +125,11 @@ def test_the_printed_token_opens_a_session_on_the_served_app(
     from fastapi.testclient import TestClient
 
     served = Served()
-    parse(served, tmp_path, "--no-browser")
+    parse(served, tmp_path, "--require-sign-in", "--no-browser")
     token = re.search(r"token=([\w-]+)", capsys.readouterr().out)
     assert token is not None
     client = TestClient(served.apps[0], base_url="http://127.0.0.1:8765")
+    assert client.get("/api/session").json()["required"] is True
     assert client.post("/api/session", json={"token": "wrong"}).status_code == 401
     assert client.post("/api/session", json={"token": token.group(1)}).status_code == 200
 

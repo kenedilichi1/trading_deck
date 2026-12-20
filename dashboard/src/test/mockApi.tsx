@@ -43,10 +43,14 @@ export function mockApi(routes: Record<string, Route>): Call[] {
   return calls;
 }
 
-/** The reply of `GET /api/session` when the owner opened the link `desk dashboard` printed. */
+/** The reply of `GET /api/session` when sign-in is on and the owner opened the sign-in link. */
 export const SESSION_CSRF = "csrf-1";
 export const withSession = {
-  "GET /api/session": { body: { active: true, csrf: SESSION_CSRF } },
+  "GET /api/session": { body: { active: true, csrf: SESSION_CSRF, required: true } },
+};
+/** The reply of `GET /api/session` with sign-in off (the default): always active, no CSRF. */
+export const withoutSignIn = {
+  "GET /api/session": { body: { active: true, csrf: null, required: false } },
 };
 
 export function renderAt(ui: ReactElement, path = `/?run=${encodeURIComponent(RUN_ID)}`) {

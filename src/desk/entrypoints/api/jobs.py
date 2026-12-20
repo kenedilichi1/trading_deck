@@ -30,7 +30,7 @@ from desk.research.domain.result import Metrics
 LOG_LINES: Final = 200
 INTERRUPTED: Final = "interrupted: the dashboard stopped while this job was queued or running"
 
-JobKind = Literal["data_fetch", "strategy_validate", "backtest", "replay"]
+JobKind = Literal["data_fetch", "rebuild_bars", "strategy_validate", "backtest", "replay"]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 _ACTIVE: Final = ("queued", "running")
 
@@ -48,6 +48,20 @@ class DataFetchParams(BaseModel):
         if self.symbol not in INSTRUMENTS:
             raise ValueError(f"unknown symbol {self.symbol!r}")
         if self.end < self.start:
+            raise ValueError("end is before start")
+        return self
+
+
+class RebuildBarsParams(BaseModel):
+    symbol: str
+    start: date | None = None  # default: the first stored day
+    end: date | None = None  # default: the last stored day
+
+    @model_validator(mode="after")
+    def _valid(self) -> "RebuildBarsParams":
+        if self.symbol not in INSTRUMENTS:
+            raise ValueError(f"unknown symbol {self.symbol!r}")
+        if self.start and self.end and self.end < self.start:
             raise ValueError("end is before start")
         return self
 
@@ -95,6 +109,11 @@ class DataFetchJob(BaseModel):
     params: DataFetchParams
 
 
+class RebuildBarsJob(BaseModel):
+    kind: Literal["rebuild_bars"]
+    params: RebuildBarsParams
+
+
 class StrategyValidateJob(BaseModel):
     kind: Literal["strategy_validate"]
     params: StrategyValidateParams = StrategyValidateParams()
@@ -111,7 +130,8 @@ class ReplayJob(BaseModel):
 
 
 JobRequest = Annotated[
-    DataFetchJob | StrategyValidateJob | BacktestJob | ReplayJob, Field(discriminator="kind")
+    DataFetchJob | RebuildBarsJob | StrategyValidateJob | BacktestJob | ReplayJob,
+    Field(discriminator="kind"),
 ]
 
 
@@ -133,6 +153,14 @@ class DataFetchResult(BaseModel):
     empty: list[date]
     failed: list[DayFailureView]
     skipped: int
+
+
+class RebuildBarsResult(BaseModel):
+    kind: Literal["rebuild_bars"]
+    symbol: str
+    start: date
+    end: date
+    days_rebuilt: int
 
 
 class SpecFileView(BaseModel):
@@ -197,14 +225,16 @@ class ReplayResult(BaseModel):
 
 
 JobResult = Annotated[
-    DataFetchResult | StrategyValidateResult | BacktestResult | ReplayResult,
+    DataFetchResult | RebuildBarsResult | StrategyValidateResult | BacktestResult | ReplayResult,
     Field(discriminator="kind"),
 ]
 
 
 @dataclass(frozen=True)
 class JobOutcome:
-    result: DataFetchResult | StrategyValidateResult | BacktestResult | ReplayResult
+    result: (
+        DataFetchResult | RebuildBarsResult | StrategyValidateResult | BacktestResult | ReplayResult
+    )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 
 

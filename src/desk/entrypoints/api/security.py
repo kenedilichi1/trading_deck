@@ -68,7 +68,7 @@ class Sessions:
         if expected is None:
             raise HTTPException(
                 status_code=401,
-                detail="no session: open the link `desk dashboard` printed",
+                detail="not signed in: open the dashboard from its sign-in link",
             )
         if csrf is None or not secrets.compare_digest(csrf.encode(), expected.encode()):
             raise HTTPException(status_code=403, detail="missing or wrong X-Desk-CSRF header")

@@ -14,6 +14,8 @@ from desk.entrypoints.api.jobs import (
     DayFailureView,
     JobOutcome,
     JobRequest,
+    RebuildBarsJob,
+    RebuildBarsResult,
     ReplayJob,
     ReplayResult,
     StrategyValidateJob,
@@ -21,7 +23,7 @@ from desk.entrypoints.api.jobs import (
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.strategies import spec_file_view
-from desk.entrypoints.runners.data import fetch_history
+from desk.entrypoints.runners.data import fetch_history, rebuild_history
 from desk.entrypoints.runners.progress import Reporter
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
@@ -89,6 +91,8 @@ class DeskJobRunner:
         match request:
             case DataFetchJob():
                 return self._fetch(request, reporter)
+            case RebuildBarsJob():
+                return self._rebuild(request, reporter)
             case StrategyValidateJob():
                 return self._validate(request, reporter)
             case BacktestJob():
@@ -122,6 +126,20 @@ class DeskJobRunner:
         )
         failure = f"{len(report.failed)} days failed to download" if report.failed else None
         return JobOutcome(result, failure)
+
+    def _rebuild(self, request: RebuildBarsJob, reporter: Reporter) -> JobOutcome:
+        p = request.params
+        outcome = rebuild_history(
+            ParquetBarStore(self._data_root), p.symbol, p.start, p.end, reporter=reporter
+        )
+        result = RebuildBarsResult(
+            kind="rebuild_bars",
+            symbol=p.symbol,
+            start=outcome.start,
+            end=outcome.end,
+            days_rebuilt=outcome.days,
+        )
+        return JobOutcome(result, None)
 
     def _validate(self, request: StrategyValidateJob, reporter: Reporter) -> JobOutcome:
         paths = [

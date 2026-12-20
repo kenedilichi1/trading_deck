@@ -76,10 +76,10 @@ The owner runs one command, `make dashboard`, and does everything else by clicki
 - Clearing the kill switch is a dashboard button with a typed confirmation (CLEAR) and a reason, logged.
 - DEMO → LIVE stays off the dashboard until M5.
 
-- [ ] Sign-in off by default (`--require-sign-in` re-enables it); no disabled controls or banner when it is off
-- [ ] Clear kill switch from System: typed CLEAR plus a reason, event and audit entry
-- [ ] Data page: stored range and bar count per timeframe, sources, gaps; Fetch data and Rebuild bars buttons
-- [ ] Every user-facing message points to a dashboard page, never a CLI command; README quick start is dashboard-first
+- [x] Sign-in off by default (`--require-sign-in` re-enables it); no disabled controls or banner when it is off
+- [x] Clear kill switch from System: typed CLEAR plus a reason, event and audit entry
+- [x] Data page: stored range and bar count per timeframe, sources, gaps; Fetch data and Rebuild bars buttons
+- [x] Every user-facing message points to a dashboard page, never a CLI command; README quick start is dashboard-first
 
 ## M3b — Control panel
 

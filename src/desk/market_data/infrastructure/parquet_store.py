@@ -65,6 +65,27 @@ class ParquetBarStore:
         times = pd.DatetimeIndex(pd.read_parquet(paths[-1], engine=_ENGINE, columns=[]).index)
         return None if times.empty else times.max().to_pydatetime()
 
+    def bar_stats(
+        self, symbol: str, timeframe: StoredTimeframe
+    ) -> tuple[int, datetime | None, datetime | None]:
+        """How many bars are stored, and the open times of the first and the last,
+        reading only the time index of each year file."""
+        count = 0
+        first: pd.Timestamp | None = None
+        last: pd.Timestamp | None = None
+        for path in self._year_files(symbol, timeframe, None, None):
+            times = pd.DatetimeIndex(pd.read_parquet(path, engine=_ENGINE, columns=[]).index)
+            if times.empty:
+                continue
+            count += len(times)
+            first = times.min() if first is None else min(first, times.min())
+            last = times.max() if last is None else max(last, times.max())
+        return (
+            count,
+            None if first is None else first.to_pydatetime(),
+            None if last is None else last.to_pydatetime(),
+        )
+
     def record_source(self, symbol: str, days: Iterable[date], source: str) -> None:
         """Add `source` to each day's sources in the manifest; a day keeps every source."""
         manifest = self._read_sources(symbol)

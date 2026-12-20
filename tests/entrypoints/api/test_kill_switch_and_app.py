@@ -1,4 +1,4 @@
-"""POST /api/kill-switch, the missing clear endpoint, the Origin check, and the frontend."""
+"""POST /api/kill-switch, the Origin check, and the frontend."""
 
 from pathlib import Path
 
@@ -59,19 +59,6 @@ def test_engaging_the_desk_writes_runtime_kill(runtime: Runtime) -> None:
     assert (runtime.root / "KILL").exists() and not runtime.replay_flag.exists()
     (event,) = runtime.query(runtime.desk_db, ENGAGED)
     assert event[0] == "kill_switch_engaged"
-
-
-def test_there_is_no_way_to_clear_the_kill_switch(runtime: Runtime) -> None:
-    client = make_client(runtime)
-    client.post("/api/kill-switch", params={"run": RUN}, json={})
-    for method in ("DELETE", "PUT", "PATCH"):
-        assert client.request(method, "/api/kill-switch", params={"run": RUN}).status_code == 405
-    for path in ("clear", "reset", "release", "disengage"):
-        assert client.post(f"/api/kill-switch/{path}", params={"run": RUN}).status_code == 404
-    paths = client.get("/openapi.json").json()["paths"]
-    assert list(paths["/api/kill-switch"]) == ["post"]
-    assert not [p for p in paths if "clear" in p or "reset" in p]
-    assert runtime.replay_flag.exists()
 
 
 def test_every_writing_endpoint_but_two_demands_the_session(shared_client: TestClient) -> None:

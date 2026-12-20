@@ -1,21 +1,23 @@
 """The dashboard API: `create_app(...)` wires the read models to HTTP.
 
 Routes are thin. Every route but /api/runs takes `?run=<id>`, resolved only against the
-databases that exist (see runs.py). The one write is POST /api/kill-switch, which engages the
-switch of the run's environment; nothing here can clear it. The API trusts its own machine:
-no authentication, and the Origin and Host checks of security.py.
+databases that exist (see runs.py). Engaging the kill switch (POST /api/kill-switch) is one
+click; clearing it (POST /api/kill-switch/clear) needs the typed word CLEAR and a reason. The API
+trusts its own machine: sign-in is off unless `require_sign_in`, and the loopback Host and Origin
+checks of security.py always apply.
 """
 
+import json
 import secrets
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from desk.entrypoints.api.job_runner import DeskJobRunner
 from desk.entrypoints.api.jobs import JobManager, JobRunner
@@ -44,7 +46,12 @@ from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.domain.bar import StoredTimeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
-from desk.market_data.infrastructure.read_models import BarsView, read_bars
+from desk.market_data.infrastructure.read_models import (
+    BarsView,
+    DataStatus,
+    data_status,
+    read_bars,
+)
 from desk.operations.infrastructure.read_models import (
     EquityCurve,
     Overview,
@@ -57,7 +64,12 @@ from desk.operations.infrastructure.read_models import (
 )
 from desk.research.infrastructure.report import REPORTS_DIR
 from desk.risk.domain.policy import RiskPolicy
-from desk.risk.infrastructure.kill_switch import FlagFileKillSwitch, flag_engaged, write_flag
+from desk.risk.infrastructure.kill_switch import (
+    FlagFileKillSwitch,
+    clear_kill_switch,
+    flag_engaged,
+    write_flag,
+)
 from desk.risk.infrastructure.policy_editor import PolicyEditor
 from desk.risk.infrastructure.policy_file import RISK_POLICY_PATH, RiskPolicyError, load_risk_policy
 from desk.risk.infrastructure.read_models import KillSwitchState, kill_switch_state
@@ -78,6 +90,20 @@ class KillSwitchRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class ClearKillSwitchRequest(BaseModel):
+    """Clearing is deliberate: the word CLEAR typed exactly, and why."""
+
+    confirmation: Literal["CLEAR"]
+    reason: str = Field(max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_given(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("say why the kill switch is being cleared")
+        return value.strip()
+
+
 class SessionRequest(BaseModel):
     token: str = Field(min_length=1, max_length=200)
 
@@ -87,6 +113,17 @@ class SessionStatus(BaseModel):
 
     active: bool
     csrf: str | None
+    required: bool  # False: sign-in is off, writes need no session
+
+
+def _append_audit(path: Path, entry: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def _no_sign_in() -> None:
+    """The write dependency when sign-in is off: nothing to check."""
 
 
 def create_app(
@@ -109,16 +146,19 @@ def create_app(
     source_factory: Callable[[Path], MinuteBarSource] = dukascopy_source,
     today: Callable[[], date] = lambda: datetime.now(UTC).date(),
     job_runner: JobRunner | None = None,
+    require_sign_in: bool = False,
 ) -> FastAPI:
     app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None)
     install_origin_check(app, own_origins(port, extra_origins))
     sessions = Sessions(session_token or secrets.token_urlsafe(32))
     audit_path = audit_log or runtime_dir / "audit.log"
+    # With sign-in off the loopback bind and the Host/Origin checks above are the only gate.
+    write: Callable[..., None] = sessions.require if require_sign_in else _no_sign_in
     app.include_router(
         settings_router(
             PolicyEditor(risk_policy_path, risk_backups_dir, audit_path, clock=clock),
             audit_path,
-            sessions.require,  # every write but engaging the kill switch needs the session
+            write,  # every write but engaging the kill switch needs the session (when on)
         )
     )
     runner = job_runner or DeskJobRunner(
@@ -134,7 +174,7 @@ def create_app(
     )
     jobs = JobManager(runtime_dir / "jobs", runner, clock=clock)
     app.state.jobs = jobs
-    app.include_router(jobs_router(jobs, sessions.require))
+    app.include_router(jobs_router(jobs, write))
     app.include_router(strategies_router(registry_factory, strategies_root, reports_dir))
     catalog = RunCatalog(runtime_dir, desk_flag=desk_flag)
     store = ParquetBarStore(data_root)
@@ -161,14 +201,16 @@ def create_app(
             raise HTTPException(status_code=401, detail="wrong token")
         session_id, csrf = opened
         response.set_cookie(SESSION_COOKIE, session_id, httponly=True, samesite="strict", path="/")
-        return SessionStatus(active=True, csrf=csrf)
+        return SessionStatus(active=True, csrf=csrf, required=True)
 
     @app.get("/api/session")
     def session_status(
         session: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
     ) -> SessionStatus:
+        if not require_sign_in:
+            return SessionStatus(active=True, csrf=None, required=False)
         csrf = sessions.csrf_of(session)
-        return SessionStatus(active=csrf is not None, csrf=csrf)
+        return SessionStatus(active=csrf is not None, csrf=csrf, required=True)
 
     @app.get("/api/runs")
     def runs() -> list[RunInfo]:
@@ -246,6 +288,12 @@ def create_app(
                 raise HTTPException(status_code=422, detail="start and end need a timezone")
         return read_bars(store, symbol, timeframe, start, end)
 
+    @app.get("/api/data/status")
+    def get_data_status(symbol: str) -> DataStatus:
+        if symbol not in INSTRUMENTS:
+            raise HTTPException(status_code=422, detail=f"unknown symbol {symbol!r}")
+        return data_status(store, symbol)
+
     @app.get("/api/system")
     def get_system(run: Run) -> SystemView:
         policy, error = load_policy()
@@ -279,6 +327,32 @@ def create_app(
             except sqlite3.Error:
                 # The flag is what stops the desk; a failing database must not undo it.
                 write_flag(run.flag, reason, now)
+        return kill_switch_state(run.flag)
+
+    @app.post("/api/kill-switch/clear", dependencies=[Depends(write)])
+    def clear_switch(run: Run, body: ClearKillSwitchRequest) -> KillSwitchState:
+        """Clear the switch of this run's environment (the owner's typed CLEAR and a reason).
+        Not engaged: nothing changes."""
+        now = clock()
+        if flag_engaged(run.flag):
+            reason = f"dashboard: {body.reason}"
+            with reading(run) as r:
+                account = account_id_of(r) or ""
+            conn = connect(run.db)
+            try:
+                cleared = clear_kill_switch(run.flag, conn, reason, now, account_id=account)
+            finally:
+                conn.close()
+            if cleared:
+                _append_audit(
+                    audit_path,
+                    {
+                        "time": now.isoformat(),
+                        "event": "kill_switch_cleared",
+                        "run": run.id,
+                        "reason": body.reason,
+                    },
+                )
         return kill_switch_state(run.flag)
 
     if frontend_dir is not None and (frontend_dir / "index.html").is_file():

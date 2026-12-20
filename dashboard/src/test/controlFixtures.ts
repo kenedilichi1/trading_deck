@@ -1,4 +1,5 @@
 import type {
+  DataStatus,
   Job,
   Metrics,
   RiskPreview,
@@ -242,4 +243,36 @@ export const riskPreviewDown: RiskPreview = {
   increases_risk: false,
   required_confirmation: "CONFIRM",
   fields: riskFields,
+};
+
+const tf = (timeframe: string, bars: number, first: string | null, last: string | null) => ({
+  timeframe,
+  bars,
+  first_time: first,
+  last_time: last,
+});
+
+export const dataStatus: DataStatus = {
+  symbol: "EURUSD",
+  timeframes: [
+    tf("M1", 100000, "2024-01-01T00:00:00Z", "2024-03-29T21:59:00Z"),
+    tf("M15", 6600, "2024-01-01T00:00:00Z", "2024-03-29T21:45:00Z"),
+    tf("H1", 1650, "2024-01-01T00:00:00Z", "2024-03-29T21:00:00Z"),
+    tf("H4", 420, "2024-01-01T00:00:00Z", "2024-03-29T20:00:00Z"),
+    tf("D1", 65, "2024-01-01T00:00:00Z", "2024-03-29T00:00:00Z"),
+  ],
+  sources: ["dukascopy"],
+  days_needing_rebuild: [],
+};
+
+export const dataStatusNeedingRebuild: DataStatus = {
+  ...dataStatus,
+  days_needing_rebuild: ["2024-02-05", "2024-02-06"],
+};
+
+export const emptyDataStatus: DataStatus = {
+  symbol: "EURUSD",
+  timeframes: ["M1", "M15", "H1", "H4", "D1"].map((t) => tf(t, 0, null, null)),
+  sources: [],
+  days_needing_rebuild: [],
 };

@@ -163,6 +163,7 @@ def make_client(
         "frontend_dir": frontend_dir,
         "port": 8765,
         "session_token": TOKEN,
+        "require_sign_in": True,  # the token flow; tests of the default pass False
     }
     app = create_app(**{**settings, **options})
     return TestClient(app, base_url=ORIGIN)

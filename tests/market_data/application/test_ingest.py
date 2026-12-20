@@ -5,7 +5,12 @@ import pandas as pd
 import pytest
 
 import desk.market_data.application.ingest as ingest_module
-from desk.market_data.application.ingest import IngestReport, ingest
+from desk.market_data.application.ingest import (
+    IngestReport,
+    days_without_bars,
+    ingest,
+    rebuild_bars,
+)
 from desk.market_data.application.ports import BarStore, MinuteBarSource
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
 from desk.market_data.domain.bars import empty_bars, validate_bars
@@ -309,3 +314,63 @@ def test_rebuilding_in_chunks_matches_one_pass(monkeypatch: pytest.MonkeyPatch) 
     store = InMemoryStore()
     run(source, store, TUE, THU)
     assert_bars_match_m1(store)
+
+
+def minutes_only_store() -> InMemoryStore:
+    store = InMemoryStore()
+    for i, day in enumerate((TUE, WED, THU)):
+        store.write("EURUSD", "M1", day_of_minutes(day, seed=i))
+    return store
+
+
+def test_days_without_bars_lists_stored_days_with_minutes_but_no_hourly_bars() -> None:
+    store = minutes_only_store()
+    assert days_without_bars(store, "EURUSD", TUE, THU) == [TUE, WED, THU]
+    assert days_without_bars(store, "EURUSD", WED, WED) == [WED]
+    rebuild_bars(store, "EURUSD", TUE, TUE)
+    # a session runs past midnight UTC, so rebuilding Tuesday also builds Wednesday's start
+    assert days_without_bars(store, "EURUSD", TUE, THU) == [THU]
+
+
+def test_days_without_bars_leaves_saturdays_out() -> None:
+    store = InMemoryStore()
+    store.write("EURUSD", "M1", day_of_minutes(SAT))
+    assert days_without_bars(store, "EURUSD", SAT, SAT) == []
+
+
+def test_rebuild_bars_builds_every_timeframe_from_stored_minutes() -> None:
+    store = minutes_only_store()
+    rebuild_bars(store, "EURUSD", TUE, THU)
+    assert_bars_match_m1(store)
+
+
+def test_rebuild_bars_twice_changes_nothing() -> None:
+    store = minutes_only_store()
+    rebuild_bars(store, "EURUSD", TUE, THU)
+    once = {key: frame.copy() for key, frame in store.frames.items()}
+    rebuild_bars(store, "EURUSD", TUE, THU)
+    for key, frame in once.items():
+        pd.testing.assert_frame_equal(store.frames[key], frame)
+
+
+def test_rebuild_bars_reports_each_chunk_before_doing_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ingest_module, "_REBUILD_CHUNK_DAYS", 1)
+    store = minutes_only_store()
+    seen: list[tuple[date, date]] = []
+    rebuild_bars(store, "EURUSD", TUE, THU, before_chunk=lambda a, b: seen.append((a, b)))
+    assert seen == [(TUE, TUE), (WED, WED), (THU, THU)]
+
+
+def test_a_before_chunk_that_raises_stops_the_rebuild(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ingest_module, "_REBUILD_CHUNK_DAYS", 1)
+    store = minutes_only_store()
+
+    def stop(first: date, last: date) -> None:
+        if first == WED:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        rebuild_bars(store, "EURUSD", TUE, THU, before_chunk=stop)
+    assert days_without_bars(store, "EURUSD", TUE, THU) == [THU]  # only Tuesday's chunk ran
