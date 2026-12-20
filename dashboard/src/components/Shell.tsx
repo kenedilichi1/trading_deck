@@ -146,7 +146,8 @@ export function Shell() {
     return (
       <RunlessShell runs={[]}>
         <Empty>
-          No runs yet. Run a replay (<code>desk replay</code>) or start the desk, then reload.
+          No runs yet. Fetch some price data and replay a strategy from the Run page:{" "}
+          <NavLink to="/run">Go to Run</NavLink>.
         </Empty>
       </RunlessShell>
     );

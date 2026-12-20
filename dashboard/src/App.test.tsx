@@ -97,6 +97,9 @@ describe("app shell", () => {
     mockApi({ "GET /api/runs": { body: [] } });
     renderAt(<App />, "/");
     expect(await screen.findByText(/no runs yet/i)).toBeInTheDocument();
+    // it points to the Run page, not the terminal
+    expect(screen.getByRole("link", { name: /go to run/i })).toHaveAttribute("href", expect.stringContaining("/run"));
+    expect(screen.queryByText(/desk replay/)).not.toBeInTheDocument();
   });
 
   it("shows an error when the API fails", async () => {
