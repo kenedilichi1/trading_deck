@@ -1,3 +1,4 @@
+import { Alert } from "@mantine/core";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, setCsrf } from "../api/client";
@@ -79,9 +80,8 @@ export function SessionNotice() {
   const { loaded, active, required } = useSession();
   if (!loaded || active || !required) return null;
   return (
-    <p className="session-notice" role="status">
-      Sign-in is on: open the dashboard from its sign-in link to make changes. Reading still
-      works.
-    </p>
+    <Alert color="yellow" variant="light" role="status">
+      Sign-in is on: open the dashboard from its sign-in link to make changes. Reading still works.
+    </Alert>
   );
 }

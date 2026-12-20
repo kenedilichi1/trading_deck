@@ -1,6 +1,7 @@
 import type {
   AuditEntry,
   BarsView,
+  DashboardPreferences,
   DecisionDetail,
   DecisionsPage,
   EquityCurve,
@@ -11,6 +12,8 @@ import type {
   KillSwitchState,
   Outcome,
   Overview,
+  ReportDetail,
+  ReportSummary,
   RiskChanges,
   RiskPreview,
   RiskSaved,
@@ -128,6 +131,11 @@ export const api = {
   saveRisk: (changes: RiskChanges, confirmation: string) =>
     write<RiskSaved>("/api/settings/risk", { changes, confirmation }),
   riskAudit: () => request<AuditEntry[]>("/api/settings/risk/audit"),
+  preferences: () => request<DashboardPreferences>("/api/preferences"),
+  savePreferences: (prefs: DashboardPreferences) =>
+    write<DashboardPreferences>("/api/preferences", prefs),
+  reports: () => request<ReportSummary[]>("/api/reports"),
+  report: (id: string) => request<ReportDetail>(`/api/reports/${encodeURIComponent(id)}`),
   runs: () => request<GetResponse<"/api/runs">>("/api/runs"),
   overview: (run: string) =>
     request<Overview>(withQuery("/api/overview", { run })),

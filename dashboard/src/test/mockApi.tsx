@@ -1,7 +1,9 @@
+import { MantineProvider } from "@mantine/core";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { deskTheme } from "../theme";
 import { RUN_ID } from "./fixtures";
 
 export interface Call {
@@ -54,5 +56,9 @@ export const withoutSignIn = {
 };
 
 export function renderAt(ui: ReactElement, path = `/?run=${encodeURIComponent(RUN_ID)}`) {
-  return render(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>);
+  return render(
+    <MantineProvider theme={deskTheme}>
+      <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
+    </MantineProvider>,
+  );
 }

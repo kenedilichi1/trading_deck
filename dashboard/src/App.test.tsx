@@ -1,119 +1,202 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
 import { App } from "./App";
+import type { ReportDetail, ReportSummary } from "./api/types";
+import * as ctl from "./test/controlFixtures";
 import * as fx from "./test/fixtures";
-import { mockApi, renderAt } from "./test/mockApi";
+import { mockApi, renderAt, withoutSignIn } from "./test/mockApi";
 
-const shellRoutes = {
-  "GET /api/runs": { body: [fx.run] },
-  "GET /api/overview": { body: fx.overview },
-  "GET /api/equity": { body: fx.equity },
+const reportSummary: ReportSummary = {
+  id: "london_breakout-EURUSD-20240401T000000Z",
+  strategy: "london_breakout",
+  version: 1,
+  source: "Morning breakout",
+  pair: "EURUSD",
+  timeframe: "M15",
+  generated_at: "2024-04-01T00:00:00Z",
+  first_bar: "2024-01-01T00:00:00Z",
+  last_bar: "2024-03-31T00:00:00Z",
+  bars: 500,
+  metrics: {
+    net_pnl: 4.1,
+    return_pct: 4.1,
+    cagr_pct: 16,
+    max_drawdown_pct: 2,
+    sharpe: 1.2,
+    profit_factor: 1.5,
+    win_rate_pct: 55,
+    trades: 36,
+    average_r: 0.4,
+    exposure_pct: 12,
+  },
+  verdict: "beats ema_crossover",
+  beats_baseline: true,
 };
 
-describe("app shell", () => {
-  it("shows a calm DEMO badge in demo mode", async () => {
-    mockApi(shellRoutes);
-    renderAt(<App />);
-    await screen.findByText("DEMO");
-    expect(screen.getByTestId("mode-badge")).toHaveAttribute("data-mode", "demo");
-    expect(screen.queryByText("LIVE")).not.toBeInTheDocument();
-  });
+const reportDetail: ReportDetail = {
+  ...reportSummary,
+  baseline_comparison: { beats: true, verdict: "beats ema_crossover" },
+  trades: [
+    {
+      side: "buy",
+      entry_time: "2024-01-03T09:15:00Z",
+      exit_time: "2024-01-03T12:00:00Z",
+      pnl: 2.0,
+      exit_reason: "take_profit",
+    },
+  ],
+  skipped: {},
+  limit_warning: null,
+  limit_breaches: [],
+  missing_trade_days_count: 0,
+  data_source: "dukascopy",
+  equity_daily: [
+    { trade_date: null, time: "2024-01-01T00:00:00Z", equity: 100 },
+    { trade_date: "2024-02-01", time: "2024-02-01T00:00:00Z", equity: 105 },
+    { trade_date: "2024-03-31", time: "2024-03-31T00:00:00Z", equity: 104.1 },
+  ],
+};
 
-  it("shows an unmissable LIVE badge in live mode", async () => {
-    mockApi({ ...shellRoutes, "GET /api/overview": { body: { ...fx.overview, account_mode: "live" } } });
-    renderAt(<App />);
-    await screen.findByText(/^LIVE/);
-    expect(screen.getByTestId("mode-badge")).toHaveAttribute("data-mode", "live");
-  });
-
-  it("shows the badge on every page", async () => {
-    mockApi({
-      ...shellRoutes,
-      "GET /api/decisions": { body: fx.emptyDecisions },
-      "GET /api/trades": { body: fx.noTrades },
-      "GET /api/system": { body: fx.system },
-    });
-    for (const path of ["/decisions", "/journal", "/system"]) {
-      const { unmount } = renderAt(<App />, `${path}?run=${encodeURIComponent(fx.RUN_ID)}`);
-      expect(await screen.findByText("DEMO")).toBeInTheDocument();
-      unmount();
-    }
-  });
-
-  it("shows a red banner when the kill switch is engaged", async () => {
-    mockApi({
-      ...shellRoutes,
-      "GET /api/overview": {
-        body: { ...fx.overview, kill_switch: { engaged: true, reason: "owner pulled the plug" } },
+function baseRoutes(overrides: Record<string, unknown> = {}) {
+  return {
+    ...withoutSignIn,
+    "GET /api/preferences": {
+      body: { account_balance: "100", wizard_completed: false, account_path: "demo" },
+    },
+    "GET /api/runs": { body: [fx.run] },
+    "GET /api/overview": { body: fx.overview },
+    "GET /api/equity": { body: fx.equity },
+    "GET /api/trades": { body: fx.trades },
+    "GET /api/decisions": { body: fx.decisionsPage },
+    "GET /api/settings/risk": { body: ctl.riskSettings },
+    "GET /api/settings/risk/audit": { body: [] },
+    "GET /api/strategies": { body: ctl.strategies },
+    "GET /api/jobs": { body: [] },
+    "GET /api/reports": { body: [reportSummary] },
+    "GET /api/reports/london_breakout-EURUSD-20240401T000000Z": { body: reportDetail },
+    "GET /api/data/status": {
+      body: {
+        symbol: "EURUSD",
+        sources: ["dukascopy"],
+        timeframes: [{ timeframe: "M1", bars: 1000, first_time: "2024-01-01T00:00:00Z", last_time: "2024-03-31T00:00:00Z" }],
+        days_needing_rebuild: [],
       },
-    });
-    renderAt(<App />);
-    const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent(/kill switch engaged/i);
-    expect(banner).toHaveTextContent("owner pulled the plug");
-  });
+    },
+    "GET /api/system": { body: fx.system },
+    ...overrides,
+  } as Parameters<typeof mockApi>[0];
+}
 
-  it("has no banner while the kill switch is off", async () => {
-    mockApi(shellRoutes);
-    renderAt(<App />);
-    await screen.findByTestId("mode-badge");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
+describe("Redesigned dashboard", () => {
+  it("shows the 7 plain-English navigation links, status light, and Home cards", async () => {
+    mockApi(baseRoutes());
+    renderAt(<App />, "/");
 
-  it("links to the four pages and keeps the run in the URL", async () => {
-    mockApi(shellRoutes);
-    renderAt(<App />);
-    const nav = await screen.findByRole("navigation");
-    for (const name of ["Overview", "Decisions", "Journal", "System"]) {
-      const link = within(nav).getByRole("link", { name });
-      expect(link.getAttribute("href")).toContain(`run=${encodeURIComponent(fx.RUN_ID)}`);
+    expect(await screen.findByText("All good")).toBeInTheDocument();
+    expect(screen.getByTestId("mode-badge")).toHaveTextContent("Demo");
+    expect(screen.getByTestId("status-light")).toHaveTextContent("Ready");
+    expect(screen.getByTestId("header-balance")).toBeInTheDocument();
+
+    for (const label of [
+      "Home",
+      "Get started",
+      "My money & risk",
+      "Strategies",
+      "Results",
+      "Market data",
+      "Safety",
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
     }
+    expect(screen.getByText("Losses allowed today")).toBeInTheDocument();
+    expect(screen.getByText("Down from your best")).toBeInTheDocument();
+    expect(screen.getByText(/Quick actions|What to do next/)).toBeInTheDocument();
   });
 
-  it("lists runs in a selector and loads the chosen one", async () => {
-    const other = { ...fx.run, id: "desk", label: "desk", kind: "desk" as const };
-    const calls = mockApi({ ...shellRoutes, "GET /api/runs": { body: [fx.run, other] } });
-    renderAt(<App />);
-    const select = await screen.findByLabelText("Run");
-    expect(within(select).getAllByRole("option")).toHaveLength(2);
-    await userEvent.selectOptions(select, "desk");
+  it("works cleanly without any runs yet", async () => {
+    mockApi(baseRoutes({ "GET /api/runs": { body: [] }, "GET /api/reports": { body: [] } }));
+    renderAt(<App />, "/");
+
+    expect(await screen.findByText("All good")).toBeInTheDocument();
+    expect(screen.getByTestId("header-balance")).toHaveTextContent("$100");
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+  });
+
+  it("walks through the Get started wizard steps", async () => {
+    const user = userEvent.setup();
+    mockApi(
+      baseRoutes({
+        "POST /api/preferences": {
+          body: { account_balance: "100", wizard_completed: false, account_path: "demo" },
+        },
+      }),
+    );
+    renderAt(<App />, "/get-started");
+
+    expect(await screen.findByText("How much money is this account?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("How careful do you want to be?")).toBeInTheDocument();
+    expect(screen.getByText("Very careful")).toBeInTheDocument();
+    expect(screen.getByText("Careful")).toBeInTheDocument();
+    expect(screen.getByText("Standard")).toBeInTheDocument();
+  });
+
+  it("shows dollar presets and the reality check on My money & risk", async () => {
+    mockApi(baseRoutes());
+    renderAt(<App />, "/risk");
+
+    expect(await screen.findByText("Your current limits on $100")).toBeInTheDocument();
+    expect(screen.getByText(/Reality check for \$100/)).toBeInTheDocument();
+    expect(screen.getByText("Very careful")).toBeInTheDocument();
+    expect(screen.getByText("Careful")).toBeInTheDocument();
+    expect(screen.getByText("Standard")).toBeInTheDocument();
+  });
+
+  it("shows strategy cards with tradeability badge and two clear buttons", async () => {
+    mockApi(baseRoutes());
+    renderAt(<App />, "/strategies");
+
+    expect((await screen.findAllByRole("button", { name: "Test on history" })).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Practice run" }).length).toBeGreaterThan(0);
+  });
+
+  it("shows plain-English headline on Results page", async () => {
+    mockApi(baseRoutes());
+    renderAt(<App />, "/results");
+
     await waitFor(() => {
-      const asked = calls.some(
-        (c) => c.url.pathname === "/api/overview" && c.url.searchParams.get("run") === "desk",
-      );
-      expect(asked).toBe(true);
+      expect(screen.getByText(/Over 3 months:/)).toBeInTheDocument();
     });
+    expect(screen.getByText(/36 trades/)).toBeInTheDocument();
+    expect(screen.getByText(/Better than doing nothing: Yes/)).toBeInTheDocument();
   });
 
-  it("picks the first run when the URL names none", async () => {
-    const calls = mockApi(shellRoutes);
-    renderAt(<App />, "/");
-    await screen.findByTestId("mode-badge");
-    const overviewCall = calls.find((c) => c.url.pathname === "/api/overview");
-    expect(overviewCall?.url.searchParams.get("run")).toBe(fx.RUN_ID);
-  });
+  it("shows Stop all trading on Safety and Resume only while stopped", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(
+      baseRoutes({
+        "GET /api/system": {
+          body: { ...fx.system, kill_switch: { engaged: true, reason: "owner check" } },
+        },
+        "POST /api/kill-switch/clear": { body: { engaged: false, reason: null } },
+      }),
+    );
+    renderAt(<App />, "/safety");
 
-  it("explains an empty desk when there are no runs", async () => {
-    mockApi({ "GET /api/runs": { body: [] } });
-    renderAt(<App />, "/");
-    expect(await screen.findByText(/no runs yet/i)).toBeInTheDocument();
-    // it points to the Run page, not the terminal
-    expect(screen.getByRole("link", { name: /go to run/i })).toHaveAttribute("href", expect.stringContaining("/run"));
-    expect(screen.queryByText(/desk replay/)).not.toBeInTheDocument();
-  });
+    expect(await screen.findByText("Trading is stopped")).toBeInTheDocument();
+    const resumeBtn = screen.getByRole("button", { name: "Resume trading" });
+    await user.click(resumeBtn);
 
-  it("shows an error when the API fails", async () => {
-    mockApi({ "GET /api/runs": { status: 500, body: { detail: "boom" } } });
-    renderAt(<App />, "/");
-    expect(await screen.findByRole("alert")).toHaveTextContent("boom");
-  });
+    const confirmBtn = await screen.findByRole("button", { name: "Confirm resume" });
+    expect(confirmBtn).toBeDisabled();
+    await user.type(screen.getByLabelText("Type CLEAR to confirm"), "CLEAR");
+    await user.type(screen.getByLabelText(/Reason/), "all checked");
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
 
-  it("shows an error for a run that does not exist", async () => {
-    mockApi({
-      "GET /api/runs": { body: [fx.run] },
-      "GET /api/overview": { status: 404, body: { detail: "no such run" } },
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST" && c.url.pathname === "/api/kill-switch/clear")).toBe(true);
     });
-    renderAt(<App />, "/?run=replay%3Aghost");
-    expect(await screen.findByRole("alert")).toHaveTextContent("no such run");
   });
 });

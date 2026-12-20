@@ -30,3 +30,6 @@ dashboard/node_modules/
 # Agent worktrees (temporary)
 .claude/worktrees/
 config/backups/
+
+# pnpm local store
+.pnpm-store/

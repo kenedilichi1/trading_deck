@@ -317,6 +317,32 @@
         "title": "ClearKillSwitchRequest",
         "type": "object"
       },
+      "DashboardPreferences": {
+        "properties": {
+          "account_balance": {
+            "default": "100",
+            "title": "Account Balance",
+            "type": "string"
+          },
+          "account_path": {
+            "default": "demo",
+            "enum": [
+              "demo",
+              "percent",
+              "cent"
+            ],
+            "title": "Account Path",
+            "type": "string"
+          },
+          "wizard_completed": {
+            "default": false,
+            "title": "Wizard Completed",
+            "type": "boolean"
+          }
+        },
+        "title": "DashboardPreferences",
+        "type": "object"
+      },
       "DataFetchJob": {
         "properties": {
           "kind": {
@@ -752,7 +778,7 @@
           },
           "points": {
             "items": {
-              "$ref": "#/components/schemas/EquityPoint"
+              "$ref": "#/components/schemas/desk__operations__infrastructure__read_models__EquityPoint"
             },
             "title": "Points",
             "type": "array"
@@ -763,31 +789,6 @@
           "points"
         ],
         "title": "EquityCurve",
-        "type": "object"
-      },
-      "EquityPoint": {
-        "additionalProperties": false,
-        "properties": {
-          "balance": {
-            "title": "Balance",
-            "type": "string"
-          },
-          "equity": {
-            "title": "Equity",
-            "type": "string"
-          },
-          "time": {
-            "format": "date-time",
-            "title": "Time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "time",
-          "equity",
-          "balance"
-        ],
-        "title": "EquityPoint",
         "type": "object"
       },
       "EventView": {
@@ -1934,6 +1935,312 @@
         "title": "ReplayResult",
         "type": "object"
       },
+      "ReportDetail": {
+        "properties": {
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "baseline_comparison": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Comparison"
+          },
+          "beats_baseline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beats Baseline"
+          },
+          "data_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source"
+          },
+          "equity_daily": {
+            "items": {
+              "$ref": "#/components/schemas/desk__entrypoints__api__reports__EquityPoint"
+            },
+            "title": "Equity Daily",
+            "type": "array"
+          },
+          "first_bar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Bar"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_bar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Bar"
+          },
+          "limit_breaches": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Limit Breaches",
+            "type": "array"
+          },
+          "limit_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Warning"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "missing_trade_days_count": {
+            "title": "Missing Trade Days Count",
+            "type": "integer"
+          },
+          "pair": {
+            "title": "Pair",
+            "type": "string"
+          },
+          "skipped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped",
+            "type": "object"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trades": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "strategy",
+          "version",
+          "source",
+          "pair",
+          "timeframe",
+          "generated_at",
+          "first_bar",
+          "last_bar",
+          "bars",
+          "metrics",
+          "verdict",
+          "beats_baseline",
+          "baseline_comparison",
+          "trades",
+          "skipped",
+          "limit_warning",
+          "limit_breaches",
+          "missing_trade_days_count",
+          "data_source",
+          "equity_daily"
+        ],
+        "title": "ReportDetail",
+        "type": "object"
+      },
+      "ReportSummary": {
+        "properties": {
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "beats_baseline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beats Baseline"
+          },
+          "first_bar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Bar"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_bar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Bar"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pair": {
+            "title": "Pair",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "strategy",
+          "version",
+          "source",
+          "pair",
+          "timeframe",
+          "generated_at",
+          "first_bar",
+          "last_bar",
+          "bars",
+          "metrics",
+          "verdict",
+          "beats_baseline"
+        ],
+        "title": "ReportSummary",
+        "type": "object"
+      },
       "RiskChangesRequest": {
         "properties": {
           "changes": {
@@ -2948,6 +3255,61 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "desk__entrypoints__api__reports__EquityPoint": {
+        "properties": {
+          "equity": {
+            "title": "Equity",
+            "type": "number"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "trade_date",
+          "time",
+          "equity"
+        ],
+        "title": "EquityPoint",
+        "type": "object"
+      },
+      "desk__operations__infrastructure__read_models__EquityPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "string"
+          },
+          "equity": {
+            "title": "Equity",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "equity",
+          "balance"
+        ],
+        "title": "EquityPoint",
+        "type": "object"
       }
     }
   },
@@ -3754,6 +4116,155 @@
           }
         },
         "summary": "Get Overview"
+      }
+    },
+    "/api/preferences": {
+      "get": {
+        "operationId": "get_preferences_api_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardPreferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Preferences"
+      },
+      "post": {
+        "operationId": "save_preferences_api_preferences_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardPreferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Preferences"
+      }
+    },
+    "/api/reports": {
+      "get": {
+        "operationId": "list_reports_api_reports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReportSummary"
+                  },
+                  "title": "Response List Reports Api Reports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Reports"
+      }
+    },
+    "/api/reports/{report_id}": {
+      "get": {
+        "operationId": "get_report_api_reports__report_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Report"
       }
     },
     "/api/runs": {

@@ -22,6 +22,8 @@ from pydantic import BaseModel, Field, field_validator
 from desk.entrypoints.api.job_runner import DeskJobRunner
 from desk.entrypoints.api.jobs import JobManager, JobRunner
 from desk.entrypoints.api.jobs_routes import jobs_router
+from desk.entrypoints.api.preferences import preferences_router
+from desk.entrypoints.api.reports import reports_router
 from desk.entrypoints.api.runs import ResolvedRun, RunCatalog, reading
 from desk.entrypoints.api.security import (
     SESSION_COOKIE,
@@ -176,6 +178,8 @@ def create_app(
     app.state.jobs = jobs
     app.include_router(jobs_router(jobs, write))
     app.include_router(strategies_router(registry_factory, strategies_root, reports_dir))
+    app.include_router(preferences_router(runtime_dir / "preferences.json", write))
+    app.include_router(reports_router(reports_dir))
     catalog = RunCatalog(runtime_dir, desk_flag=desk_flag)
     store = ParquetBarStore(data_root)
 
