@@ -69,6 +69,15 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
+## M3 — Dashboard v1
+
+Design contract: [M3-DESIGN.md](M3-DESIGN.md). Branch `m3-dashboard`, stacked on M2 until PR #2 merges. One build agent at a time, on Sonnet. Test-first.
+
+- [x] Contracts: design doc, migration 0004 (equity marks) (pm)
+- [ ] **A. API** (backend): equity marks written by the desk loop; read models; FastAPI app with every endpoint; run selection; the kill-switch engage endpoint; `desk dashboard`; OpenAPI export
+- [ ] **B. Frontend** (frontend): React, TypeScript and Vite app with the four pages, types generated from the OpenAPI schema, Vitest tests, build served by the API; CI job for the dashboard
+- [ ] One review; owner demo + go/no-go for M4
+
 ## M2 — Risk + execution + journal
 
 Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal`. Test-first throughout.
