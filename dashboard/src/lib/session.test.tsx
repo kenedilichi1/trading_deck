@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { HashRouter, MemoryRouter, useLocation } from "react-router-dom";
 import { App } from "../App";
 import * as ctl from "../test/controlFixtures";
 import * as fx from "../test/fixtures";
@@ -29,6 +29,29 @@ function open(path: string) {
 }
 
 describe("session", () => {
+  it("signs in from the link the server prints, with the real hash router", async () => {
+    // `desk dashboard` prints http://127.0.0.1:8765/?token=... : the token is in the real
+    // query string, before the #, where the hash router does not look.
+    window.history.replaceState(null, "", "/?token=printed-token#/run");
+    const calls = mockApi({
+      ...shellRoutes,
+      "POST /api/session": { body: { active: true, csrf: SESSION_CSRF } },
+    });
+    render(
+      <HashRouter>
+        <App />
+      </HashRouter>,
+    );
+    await waitFor(() => {
+      const post = calls.find((c) => c.method === "POST" && c.url.pathname === "/api/session");
+      expect(post?.body).toEqual({ token: "printed-token" });
+    });
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("token");
+    });
+    window.history.replaceState(null, "", "/");
+  });
+
   it("trades the ?token= for a session and strips it from the URL", async () => {
     const calls = mockApi({
       ...shellRoutes,
@@ -61,6 +84,15 @@ describe("session", () => {
     open(`/run?run=${encodeURIComponent(fx.RUN_ID)}`);
     expect(await screen.findAllByText(/open the link printed by/i)).not.toHaveLength(0);
     expect(screen.getByRole("button", { name: "Start backtest" })).toBeDisabled();
+    // one clear banner at the top explains the greyed-out controls
+    expect(screen.getByRole("status", { name: /not signed in/i })).toHaveTextContent(/make dashboard/);
+  });
+
+  it("shows no sign-in banner when signed in", async () => {
+    mockApi({ ...shellRoutes, ...withSession });
+    open(`/run?run=${encodeURIComponent(fx.RUN_ID)}`);
+    await screen.findByRole("button", { name: "Start backtest" });
+    expect(screen.queryByRole("status", { name: /not signed in/i })).not.toBeInTheDocument();
   });
 
   it("keeps read-only pages working when the token is wrong", async () => {

@@ -22,7 +22,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const token = params.get("token");
+    // `desk dashboard` prints http://127.0.0.1:8765/?token=..., which puts the token in the
+    // real query string, before the `#`, where the hash router's params don't look.
+    const pageQuery = new URLSearchParams(window.location.search);
+    const token = params.get("token") ?? pageQuery.get("token");
+    if (pageQuery.has("token")) {
+      pageQuery.delete("token");
+      const query = pageQuery.toString();
+      const clean = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+      window.history.replaceState(window.history.state, "", clean);
+    }
     const settle = (active: boolean, csrf: string | null) => {
       setCsrf(active ? csrf : null);
       setState({ loaded: true, active });
