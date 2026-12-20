@@ -11,22 +11,34 @@ interface Settled<T> {
   state: { status: "error"; message: string } | { status: "ready"; data: T };
 }
 
+/** Milliseconds until the next refresh of `data`, or null to stop refreshing. */
+export type Refresh<T> = number | ((data: T) => number | null);
+
 /** Load `fetcher()` whenever `key` changes (put every input of the request in the key).
- * `reload()` fetches again. */
+ * `reload()` fetches again, showing "loading" meanwhile. `refresh` fetches again in the
+ * background after that delay, keeping the data on screen; a failed refresh keeps the old
+ * data and tries again. */
 export function useApi<T>(
   fetcher: () => Promise<T>,
   key: string,
+  refresh?: Refresh<T>,
 ): { state: ApiState<T>; reload: () => void } {
   const [tick, setTick] = useState(0);
+  const [poll, setPoll] = useState(0);
   const [settled, setSettled] = useState<Settled<T> | null>(null);
   const latest = useRef(fetcher);
+  const latestRefresh = useRef(refresh);
+  const lastPoll = useRef(0);
   useEffect(() => {
     latest.current = fetcher;
+    latestRefresh.current = refresh;
   });
   const requestKey = `${key}#${tick}`;
 
   useEffect(() => {
     let current = true;
+    const polling = poll !== lastPoll.current;
+    lastPoll.current = poll;
     latest
       .current()
       .then((data) => {
@@ -34,12 +46,30 @@ export function useApi<T>(
       })
       .catch((error: unknown) => {
         const message = error instanceof ApiError ? error.message : String(error);
-        if (current) setSettled({ key: requestKey, state: { status: "error", message } });
+        if (!current) return;
+        setSettled((previous) =>
+          polling && previous?.key === requestKey && previous.state.status === "ready"
+            ? { ...previous } // keep what is on screen, and keep refreshing
+            : { key: requestKey, state: { status: "error", message } },
+        );
       });
     return () => {
       current = false;
     };
-  }, [requestKey]);
+  }, [requestKey, poll]);
+
+  useEffect(() => {
+    if (settled?.state.status !== "ready") return;
+    const rule = latestRefresh.current;
+    const delay = typeof rule === "function" ? rule(settled.state.data) : (rule ?? null);
+    if (delay === null) return;
+    const timer = setTimeout(() => {
+      setPoll((n) => n + 1);
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [settled]);
 
   const reload = useCallback(() => {
     setTick((n) => n + 1);

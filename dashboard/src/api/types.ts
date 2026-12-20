@@ -28,3 +28,30 @@ export type GetResponse<P extends keyof paths> = paths[P] extends {
 }
   ? R
   : never;
+
+export type SessionStatus = Schemas["SessionStatus"];
+export type Job = Schemas["Job"];
+export type JobRequest =
+  | Schemas["DataFetchJob"]
+  | Schemas["StrategyValidateJob"]
+  | Schemas["BacktestJob"]
+  | Schemas["ReplayJob"];
+export type JobStatus = Job["status"];
+export type DataFetchResult = Schemas["DataFetchResult"];
+export type StrategyValidateResult = Schemas["StrategyValidateResult"];
+export type BacktestResult = Schemas["BacktestResult"];
+export type BacktestRunView = Schemas["BacktestRunView"];
+export type ReplayResult = Schemas["ReplayResult"];
+export type Metrics = Schemas["Metrics"];
+export type SpecFileView = Schemas["SpecFileView"];
+export type StrategyEntry = Schemas["StrategyEntry"];
+export type StrategiesView = Schemas["StrategiesView"];
+export type SettingField = Schemas["SettingField"];
+export type RiskSettingsView = Schemas["RiskSettingsView"];
+export type RiskPreview = Schemas["RiskPreview"];
+export type RiskSaved = Schemas["RiskSaved"];
+export type PolicyChange = Schemas["PolicyChange"];
+export type AuditEntry = Schemas["AuditEntry"];
+export type RiskChanges = Schemas["RiskChangesRequest"]["changes"];
+
+export const ACTIVE_STATUSES: readonly JobStatus[] = ["queued", "running"];
