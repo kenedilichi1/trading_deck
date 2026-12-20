@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 import pytest
 
+import desk.market_data.application.ingest as ingest_module
 from desk.market_data.application.ingest import IngestReport, ingest
 from desk.market_data.application.ports import BarStore, MinuteBarSource
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
@@ -20,7 +21,7 @@ def day_of_minutes(day: date, seed: int = 0) -> pd.DataFrame:
 
 
 class FakeSource:
-    def __init__(self, days: dict[date, pd.DataFrame | Exception], name: str = "fake") -> None:
+    def __init__(self, days: dict[date, pd.DataFrame | BaseException], name: str = "fake") -> None:
         self.days = days
         self.name = name
         self.calls: list[date] = []
@@ -28,7 +29,7 @@ class FakeSource:
     def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
         self.calls.append(day)
         result = self.days.get(day, empty_bars())
-        if isinstance(result, Exception):
+        if isinstance(result, BaseException):
             raise result
         return result
 
@@ -265,3 +266,46 @@ def test_merging_another_source_into_a_stored_day_records_both() -> None:
     )
 
     assert store.recorded == {THU: {"dukascopy", "csv"}}
+
+
+def assert_bars_match_m1(store: InMemoryStore) -> None:
+    m1 = store.read("EURUSD", "M1")
+    for timeframe in Timeframe:
+        pd.testing.assert_frame_equal(store.read("EURUSD", timeframe), resample(m1, timeframe))
+
+
+def test_minutes_stored_without_bars_are_rebuilt_on_the_next_run() -> None:
+    # A fetch stopped before its rebuild leaves minutes with no M15/H1/H4/D1 bars; fetching
+    # the same range again must heal that, even though no day needs downloading.
+    store = InMemoryStore()
+    store.write("EURUSD", "M1", day_of_minutes(TUE))
+    store.write("EURUSD", "M1", day_of_minutes(WED, seed=1))
+
+    report = run(FakeSource({}), store, TUE, WED)
+
+    assert report.fetched == ()
+    assert_bars_match_m1(store)
+
+
+def test_a_long_fetch_builds_bars_as_it_goes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ingest_module, "_CHECKPOINT_DAYS", 2)
+    days = [TUE, WED, THU]
+    source = FakeSource(
+        {TUE: day_of_minutes(TUE), WED: day_of_minutes(WED, seed=1), THU: KeyboardInterrupt()}
+    )
+    store = InMemoryStore()
+
+    with pytest.raises(KeyboardInterrupt):
+        run(source, store, days[0], days[-1])
+
+    # the owner stopped it on the third day; the first two already have their bars
+    assert not store.read("EURUSD", Timeframe.H1).empty
+    assert_bars_match_m1(store)
+
+
+def test_rebuilding_in_chunks_matches_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ingest_module, "_REBUILD_CHUNK_DAYS", 1)
+    source = FakeSource({d: day_of_minutes(d, seed=i) for i, d in enumerate((TUE, WED, THU))})
+    store = InMemoryStore()
+    run(source, store, TUE, THU)
+    assert_bars_match_m1(store)

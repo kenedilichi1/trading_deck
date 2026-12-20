@@ -209,7 +209,8 @@ def read_bars(
     if bars.empty:
         raise NoBars(
             f"no {pair} {spec.timeframe} bars in the range asked for;"
-            f" fetch them first with `desk data fetch --symbol {pair}`"
+            " fetch them first: Run → Fetch data in the dashboard"
+            f" (or `desk data fetch --symbol {pair}`)"
         )
     return bars
 
