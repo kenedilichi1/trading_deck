@@ -8,6 +8,9 @@ from desk.market_data.application.ingest import IngestReport, ingest, rebuild_ba
 from desk.market_data.application.ports import BarStore, MinuteBarSource
 
 _ONE_DAY = timedelta(days=1)
+# Stop a fetch after this many failed days in a row: the source is unreachable, so going on
+# only burns retries (hours over a multi-year range) and stores nothing.
+GIVE_UP_AFTER_FAILED_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -38,15 +41,41 @@ def fetch_history(
     size = (last - start).days + 1 if chunk_days is None else chunk_days
     total = (last - start).days + 1
     parts: list[IngestReport] = []
+    failed_in_a_row = 0
     first = start
     while first <= last:
         reporter.checkpoint()
         stop = min(first + timedelta(days=size - 1), last)
-        parts.append(ingest(source, store, symbol, first, stop))
+        part = ingest(source, store, symbol, first, stop)
+        parts.append(part)
         reporter.progress(((stop - start).days + 1) / total)
-        reporter.log(f"{symbol} {first} to {stop}: {len(parts[-1].fetched)} fetched")
+        reporter.log(f"{symbol} {first} to {stop}: {_tally(part)}")
+        failed_in_a_row = _failed_in_a_row(part, failed_in_a_row)
+        if failed_in_a_row >= GIVE_UP_AFTER_FAILED_DAYS:
+            raise RunFailed(
+                f"stopped: {failed_in_a_row} days in a row failed to download, so the data"
+                f" source can't be reached ({part.failed[-1].reason}). Check the internet"
+                " connection, then Market data → Update to continue where it stopped"
+            )
         first = stop + _ONE_DAY
     return FetchOutcome(_merge(symbol, parts), start, last, last != end)
+
+
+def _tally(part: IngestReport) -> str:
+    text = f"{len(part.fetched)} fetched"
+    if part.failed:
+        text += f", {len(part.failed)} failed ({part.failed[0].reason})"
+    return text
+
+
+def _failed_in_a_row(part: IngestReport, before: int) -> int:
+    """Failed days in a row up to the end of `part`, carrying `before` across chunks.
+    Fetched and empty days end a run; skipped (stored) days don't count either way."""
+    worked = set(part.fetched) | set(part.empty)
+    streak = before
+    for day in sorted(worked | {f.day for f in part.failed}):
+        streak = 0 if day in worked else streak + 1
+    return streak
 
 
 def _merge(symbol: str, parts: list[IngestReport]) -> IngestReport:
