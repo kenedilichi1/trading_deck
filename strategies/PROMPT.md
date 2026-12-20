@@ -90,6 +90,7 @@ Rules for the config:
 | `rsi_extreme` | RSI crosses back up through oversold (long) or down through overbought (short) | `period` (14), `oversold` (30), `overbought` (70) |
 | `pullback_to_ma` | in an uptrend (close > MA), price touches the MA and closes back above it; mirror for shorts | `period` (20), `ma_type` (ema) |
 | `trend_direction` | close crosses above/below a long MA; holds the direction while it stays there | `period` (200), `ma_type` (sma) |
+| `turtle_soup` | price breaks the N-bar low/high (made at least min_gap bars ago), then closes back inside: same bar, or the next bar for plus_one | `lookback` (20), `min_gap` (4), `variant` (same_bar \| plus_one, same_bar) |
 
 ### Filters (zero or more; all must pass)
 

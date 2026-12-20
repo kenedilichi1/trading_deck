@@ -19,6 +19,8 @@ from desk.strategies.domain.blocks.entries import (
     RsiExtremeParams,
     TrendDirection,
     TrendDirectionParams,
+    TurtleSoup,
+    TurtleSoupParams,
 )
 from tests.bar_fixtures import bars_from_closes, bars_from_ohlc
 from tests.strategies.domain.blocks.block_fixtures import (
@@ -249,3 +251,42 @@ def test_trend_direction_short_side_mirrors_the_long_side() -> None:
     out = block.entries(context(bars_from_closes(mirror_closes(TREND_CLOSES))))
     assert where(out.short) == [3, 4]
     assert where(out.long) == [5, 6]
+
+
+# --- turtle_soup --------------------------------------------------------------------
+
+QUIET: Row = (1.01, 1.02, 1.00, 1.01)
+SOUP_ROWS: list[Row] = [
+    (1.00, 1.01, 0.99, 1.00),  # the 5-bar low (0.99), 4+ bars before the signal
+    QUIET,
+    QUIET,
+    QUIET,
+    QUIET,
+    (1.01, 1.02, 0.98, 1.00),  # trades below 0.99, closes back above it
+]
+PLUS_ONE_ROWS: list[Row] = [
+    *SOUP_ROWS[:5],
+    (1.01, 1.02, 0.98, 0.985),  # closes below 0.99
+    (0.985, 1.00, 0.98, 0.995),  # next bar closes back above 0.99
+]
+
+
+def soup(variant: str, rows: list[Row]) -> tuple[list[int], list[int]]:
+    params = TurtleSoupParams.model_validate({"lookback": 5, "min_gap": 3, "variant": variant})
+    out = TurtleSoup(params).entries(context(bars_from_ohlc(rows)))
+    return where(out.long), where(out.short)
+
+
+def test_turtle_soup_buys_a_failed_break_of_the_old_low() -> None:
+    assert soup("same_bar", SOUP_ROWS) == ([5], [])
+    assert soup("same_bar", mirror_rows(SOUP_ROWS)) == ([], [5])
+
+
+def test_turtle_soup_ignores_a_low_made_too_recently() -> None:
+    rows = [*SOUP_ROWS[:4], (1.01, 1.02, 0.985, 1.01), SOUP_ROWS[5]]
+    assert soup("same_bar", rows) == ([], [])
+
+
+def test_turtle_soup_plus_one_buys_the_bar_after_a_close_below() -> None:
+    assert soup("plus_one", PLUS_ONE_ROWS) == ([6], [])
+    assert soup("same_bar", PLUS_ONE_ROWS) == ([], [])

@@ -259,3 +259,47 @@ class TrendDirection:
         close = bid(ctx, "close")
         ma = moving_average(close, self.params.period, self.params.ma_type)
         return Entries(long=close > ma, short=close < ma)
+
+
+# --- turtle_soup --------------------------------------------------------------------
+
+
+class TurtleSoupParams(BlockParams):
+    lookback: Period = 20
+    min_gap: StatPeriod = 4
+    variant: Literal["same_bar", "plus_one"] = "same_bar"
+
+    @model_validator(mode="after")
+    def _gap_within_lookback(self) -> Self:
+        if self.min_gap > self.lookback:
+            raise ValueError(f"min_gap ({self.min_gap}) must not exceed lookback ({self.lookback})")
+        return self
+
+
+@dataclass(frozen=True)
+class TurtleSoup:
+    """Fades a failed breakout (Raschke & Connors). Long when price trades below the
+    lowest low of the previous N bars, that low being at least `min_gap` bars old, and
+    a close comes back above it: on the same bar (same_bar), or on the bar after one
+    that closed below it (plus_one). Shorts mirror on the highs.
+    """
+
+    params: TurtleSoupParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        low, high, close = bid(ctx, "low"), bid(ctx, "high"), bid(ctx, "close")
+        old_low = donchian_low(low, p.lookback)
+        old_high = donchian_high(high, p.lookback)
+        broke_low = (low < old_low) & (donchian_low(low, p.min_gap - 1) > old_low)
+        broke_high = (high > old_high) & (donchian_high(high, p.min_gap - 1) < old_high)
+        if p.variant == "same_bar":
+            return Entries(
+                long=broke_low & (close > old_low), short=broke_high & (close < old_high)
+            )
+        closed_below = previous((broke_low & (close < old_low)).astype(np.float64)) == 1.0
+        closed_above = previous((broke_high & (close > old_high)).astype(np.float64)) == 1.0
+        return Entries(
+            long=closed_below & (close > previous(old_low)),
+            short=closed_above & (close < previous(old_high)),
+        )

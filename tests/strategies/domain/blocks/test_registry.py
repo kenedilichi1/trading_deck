@@ -106,10 +106,10 @@ def normalise(value: Any) -> Any:
     return list(value) if isinstance(value, tuple) else value
 
 
-def test_the_catalogue_parser_finds_all_26_blocks() -> None:
+def test_the_catalogue_parser_finds_all_27_blocks() -> None:
     kinds = [b.kind for b in CATALOGUE]
     counts = {k: kinds.count(k) for k in KINDS.values()}
-    assert counts == {"entry": 7, "filter": 7, "stop": 4, "exit": 8}
+    assert counts == {"entry": 8, "filter": 7, "stop": 4, "exit": 8}
 
 
 def test_the_registry_has_exactly_the_catalogues_block_names_and_kinds() -> None:
