@@ -25,6 +25,7 @@ from desk.operations.application.replay import (
     ReplayEnvironment,
     ReplaySummary,
 )
+from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
 from desk.research.application.backtest import NoBars
 from desk.risk.domain.policy import RiskPolicy
@@ -126,6 +127,7 @@ class SqliteReplayEnvironments:
                 market_events=NoMarketEvents(),
                 events=events,
                 loop_states=SqliteLoopStates(conn),
+                equity_marks=SqliteEquityMarks(conn),
             )
         finally:
             conn.close()

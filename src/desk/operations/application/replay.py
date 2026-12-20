@@ -28,7 +28,12 @@ from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.instrument import Instrument
 from desk.market_data.domain.quote import Quote
 from desk.operations.application.desk_loop import DeskLoop
-from desk.operations.application.ports import EventLog, LoopStateRepository, SimulatedBroker
+from desk.operations.application.ports import (
+    EquityMarks,
+    EventLog,
+    LoopStateRepository,
+    SimulatedBroker,
+)
 from desk.research.application.backtest import NoBars
 from desk.research.domain.config import CostModel
 from desk.risk.application.ports import KillSwitch, MarketEvents, RiskBookRepository
@@ -64,6 +69,7 @@ class ReplayEnvironment:
     market_events: MarketEvents
     events: EventLog
     loop_states: LoopStateRepository
+    equity_marks: EquityMarks
 
 
 # (account_id, starting balance, slippage pips, commission per lot per side) -> environment
@@ -148,6 +154,7 @@ class Replay:
                 market_events=env.market_events,
                 events=env.events,
                 loop_states=env.loop_states,
+                equity_marks=env.equity_marks,
             )
             ran, outcomes = self._feed(env, loop, minutes, bars, instrument)
             trades = _trades(env, account_id, balance.currency)
