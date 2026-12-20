@@ -185,7 +185,8 @@ class ReplayRunner:
             raise
         except NoBars as e:
             raise RunFailed(
-                f"{spec.name} {chosen}: {e}; fetch them first with `desk data fetch`"
+                f"{spec.name} {chosen}: {e}; fetch them first: Run → Fetch data in the dashboard"
+                f" (or `desk data fetch`)"
             ) from e
         return ReplayOutcome(
             summary, name, self.environments.db_path(name), self.environments.flag_path(name)

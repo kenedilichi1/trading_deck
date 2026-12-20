@@ -21,6 +21,10 @@ from desk.shared.domain.record import Record
 _ONE_DAY = timedelta(days=1)
 
 
+_CHECKPOINT_DAYS = 30  # build bars after this many fetched days
+_REBUILD_CHUNK_DAYS = 90  # rebuild this many days at a time
+
+
 class DayFailure(Record):
     day: date
     reason: str
@@ -43,7 +47,11 @@ def ingest(
     *,
     merge_stored: bool = False,
 ) -> IngestReport:
-    """Fetch and store the UTC days in [start, end], then rebuild M15/H1/H4/D1.
+    """Fetch and store the UTC days in [start, end], and build their M15/H1/H4/D1 bars.
+
+    Bars are built every `_CHECKPOINT_DAYS` fetched days, so a long fetch that is stopped
+    keeps most of its work. At the end, every stored day in the range that still has minutes
+    but no bars (e.g. from an earlier fetch that was stopped) is rebuilt too.
 
     Days already stored are skipped, unless `merge_stored` is set: then every day is
     fetched and its bars merged into the stored day (on the same minute the new bar wins).
@@ -56,6 +64,7 @@ def ingest(
     failed: list[DayFailure] = []
     skipped = 0
 
+    pending: list[date] = []  # fetched since the last bar build
     day = start
     while day <= end:
         if day in stored:
@@ -72,10 +81,17 @@ def ingest(
                     store.write(symbol, "M1", bars)
                     store.record_source(symbol, [day], source.name)
                     fetched.append(day)
+                    pending.append(day)
+                    if len(pending) >= _CHECKPOINT_DAYS:
+                        _rebuild(store, symbol, pending[0], pending[-1])
+                        pending.clear()
         day += _ONE_DAY
 
-    if fetched:
-        _rebuild(store, symbol, fetched[0], fetched[-1])
+    if pending:
+        _rebuild(store, symbol, pending[0], pending[-1])
+    unbuilt = _days_without_bars(store, symbol, start, end)
+    if unbuilt:
+        _rebuild(store, symbol, unbuilt[0], unbuilt[-1])
     return IngestReport(
         symbol=symbol,
         fetched=tuple(fetched),
@@ -97,7 +113,33 @@ def _fetch_day(source: MinuteBarSource, symbol: str, day: date) -> pd.DataFrame:
     return bars
 
 
+def _days_without_bars(store: BarStore, symbol: str, start: date, end: date) -> list[date]:
+    """Stored days in [start, end] that have minutes but no hourly bars. Saturdays are left
+    out: their few minutes fall after the Friday close and never make bars."""
+    days = sorted(d for d in store.days(symbol) if start <= d <= end and d.weekday() != 5)
+    if not days:
+        return []
+    h1 = store.read(
+        symbol,
+        Timeframe.H1,
+        _utc_midnight(days[0]).to_pydatetime(),
+        _utc_midnight(days[-1] + _ONE_DAY).to_pydatetime(),
+    )
+    with_bars = {t.date() for t in pd.DatetimeIndex(h1.index)}
+    return [d for d in days if d not in with_bars]
+
+
 def _rebuild(store: BarStore, symbol: str, first: date, last: date) -> None:
+    """Rebuild bars for [first, last] in chunks, so years of minutes never sit in memory
+    at once."""
+    chunk_start = first
+    while chunk_start <= last:
+        chunk_end = min(chunk_start + (_REBUILD_CHUNK_DAYS - 1) * _ONE_DAY, last)
+        _rebuild_chunk(store, symbol, chunk_start, chunk_end)
+        chunk_start = chunk_end + _ONE_DAY
+
+
+def _rebuild_chunk(store: BarStore, symbol: str, first: date, last: date) -> None:
     # Session opens are period boundaries for every timeframe, so reading whole sessions
     # yields only complete periods: from the session holding `first` 00:00 UTC up to the
     # end of the session holding `last` 23:59 UTC.
