@@ -76,7 +76,8 @@ Design contract: [M3-DESIGN.md](M3-DESIGN.md). Branch `m3-dashboard`, stacked on
 - [x] Contracts: design doc, migration 0004 (equity marks) (pm)
 - [x] **A. API** (backend): equity marks written by the desk loop; read models; FastAPI app with every endpoint; run selection; the kill-switch engage endpoint; `desk dashboard`; OpenAPI export
 - [x] **B. Frontend** (frontend): React, TypeScript and Vite app with the four pages, types generated from the OpenAPI schema, Vitest tests, build served by the API; CI job for the dashboard
-- [ ] One review; owner demo + go/no-go for M4
+- [x] One review: one blocker fixed test-first (the dashboard used a hard-coded kill flag instead of the policy's); risk-officer APPROVE
+- [ ] Owner demo + go/no-go for M4
 
 ### M3 demo (for the owner, about 10 minutes)
 
