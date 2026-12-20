@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Protocol
 
 from desk.market_data.domain.quote import Quote
+from desk.operations.domain.equity_mark import EquityMark
 from desk.operations.domain.loop_state import LoopState
 from desk.trading.application.ports import Broker, EventRecorder
 from desk.trading.domain.fill import Fill
@@ -16,6 +17,16 @@ class LoopStateRepository(Protocol):
 
     def save(self, state: LoopState) -> None:
         """Store the state, replacing the loop's previous one."""
+        ...
+
+
+class EquityMarks(Protocol):
+    def record(self, mark: EquityMark) -> bool:
+        """Store a mark. False if the account already has a mark at that time (a replay)."""
+        ...
+
+    def for_account(self, account_id: str) -> list[EquityMark]:
+        """The account's marks, oldest first."""
         ...
 
 

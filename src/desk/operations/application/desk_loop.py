@@ -25,7 +25,8 @@ from desk.assessment.domain.assessment import Assessment
 from desk.journal.application.ports import Journal
 from desk.journal.domain.decision import Decision
 from desk.market_data.domain.instrument import Instrument
-from desk.operations.application.ports import LoopStateRepository
+from desk.operations.application.ports import EquityMarks, LoopStateRepository
+from desk.operations.domain.equity_mark import EquityMark
 from desk.operations.domain.loop_state import EntryMeta, LoopState
 from desk.operations.domain.pricing import stop_on_grid, target_on_grid
 from desk.risk.application.market_events import read_market_events
@@ -82,6 +83,7 @@ class DeskLoop:
         market_events: MarketEvents,
         events: EventRecorder,
         loop_states: LoopStateRepository,
+        equity_marks: EquityMarks,
     ) -> None:
         self._account_id = account_id
         self._session = session
@@ -96,6 +98,7 @@ class DeskLoop:
         self._market_events = market_events
         self._events = events
         self._states = loop_states
+        self._marks = equity_marks
         self._strategy = session.strategy.spec.name
         self._instrument: Instrument = session.instrument
         self._symbol = session.instrument.symbol
@@ -120,8 +123,17 @@ class DeskLoop:
         #    any point before the entry is evaluated blocks it. Managing the open position
         #    (stops, targets, exits) continues while it is engaged.
         self._executor.reconcile(self._account_id)
-        # 2. The risk book.
-        book = self._refresh_book(self._broker.account(), close_time)
+        # 2. The equity mark of this close, then the risk book.
+        account = self._broker.account()
+        self._marks.record(
+            EquityMark(
+                account_id=self._account_id,
+                time=bar_close,
+                balance=account.balance,
+                equity=account.equity,
+            )
+        )
+        book = self._refresh_book(account, close_time)
         # 3. This strategy's open position, as the session sees it.
         position = self._open_position()
         metas = {m.client_id: m for m in state.entries}
