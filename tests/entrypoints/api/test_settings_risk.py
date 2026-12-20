@@ -179,3 +179,9 @@ def test_the_audit_view_survives_a_damaged_line(desk: Desk) -> None:
     with desk.audit.open("a") as f:
         f.write("not json\n")
     assert len(desk.client.get("/api/settings/risk/audit").json()) == 1
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_booleans_are_not_accepted_as_numbers(desk: Desk, value: bool) -> None:
+    response = desk.post("/api/settings/risk/preview", {"changes": {"per_trade.risk_pct": value}})
+    assert response.status_code == 422

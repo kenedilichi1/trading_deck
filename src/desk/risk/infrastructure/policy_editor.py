@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,6 +37,9 @@ from desk.shared.infrastructure.yaml_file import UniqueKeyLoader, load_yaml
 
 INCREASE_CONFIRMATION: Final = "INCREASE RISK"
 PLAIN_CONFIRMATION: Final = "CONFIRM"
+
+
+_SAVE_LOCK = threading.Lock()
 
 
 class InvalidChange(ValueError):
@@ -100,6 +104,11 @@ class PolicyEditor:
         return PolicyPreview(after, diff, any(c.increases_risk for c in diff))
 
     def save(self, changes: Mapping[str, Any], confirmation: str) -> SavedPolicy:
+        # One save at a time: overlapping saves must not silently undo each other.
+        with _SAVE_LOCK:
+            return self._save(changes, confirmation)
+
+    def _save(self, changes: Mapping[str, Any], confirmation: str) -> SavedPolicy:
         preview = self.preview(changes)
         if not preview.changes:
             raise NoChanges("these values are the ones already set")

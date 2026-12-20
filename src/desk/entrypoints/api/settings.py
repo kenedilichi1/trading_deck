@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
 
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.risk.domain.policy import RiskPolicy
@@ -30,7 +30,8 @@ from desk.risk.infrastructure.policy_editor import (
 from desk.risk.infrastructure.policy_file import RiskPolicyError
 
 SettingValue = str | int | bool | list[str] | None
-SettingInput = str | int | float | list[str] | None
+# Strict types: JSON true/false must not pass as the numbers 1/0.
+SettingInput = StrictStr | StrictInt | StrictFloat | list[StrictStr] | None
 IMPACTS = ["low", "medium", "high"]
 _FROZEN_LABELS = {
     "account_mode": "Account mode",

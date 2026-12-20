@@ -29,7 +29,10 @@ def install_origin_check(app: FastAPI, origins: frozenset[str]) -> None:
         origin = request.headers.get("origin")
         if origin is not None and origin not in origins:
             return JSONResponse({"detail": "request from another origin"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        # Never send the URL (which may carry the session token) as a Referer.
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
 
 SESSION_COOKIE = "desk_session"

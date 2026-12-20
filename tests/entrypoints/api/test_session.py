@@ -1,6 +1,7 @@
 """The session: the printed token becomes an HttpOnly cookie plus a CSRF value, and every
 write but engaging the kill switch needs both."""
 
+import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -84,3 +85,19 @@ def test_engaging_the_kill_switch_needs_no_session(runtime: Runtime) -> None:
     client = make_client(runtime)
     response = client.post("/api/kill-switch", params={"run": RUN}, json={"reason": "stop"})
     assert response.status_code == 200 and response.json()["engaged"] is True
+
+
+def test_pages_tell_the_browser_not_to_send_the_token_as_a_referrer(runtime: Runtime) -> None:
+    client = make_client(runtime)
+    assert client.get("/api/runs").headers.get("referrer-policy") == "no-referrer"
+
+
+def test_the_server_does_not_log_request_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    from desk.entrypoints import dashboard_cli
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs))
+    dashboard_cli._uvicorn(object(), "127.0.0.1", 8765)
+    assert seen.get("access_log") is False  # the URL carries the session token

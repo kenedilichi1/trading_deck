@@ -41,7 +41,8 @@ def _open_browser(url: str) -> None:
 def _uvicorn(app: Any, host: str, port: int) -> None:
     import uvicorn
 
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    # No access log: the first page load carries the session token in its URL.
+    uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
 
 
 def desk_flag_from_policy(policy_path: Path, runtime_dir: Path) -> Callable[[], Path]:
