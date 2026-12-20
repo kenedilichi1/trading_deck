@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { AccountMode, Overview, RunInfo } from "../api/types";
+import { useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
 import { Empty, ErrorNote, Loading } from "./States";
 
@@ -40,6 +41,19 @@ export function ModeBadge({ mode }: { mode: AccountMode | null }) {
   );
 }
 
+/** Shown while the browser has no session: every write control is greyed out until then. */
+function SignInBanner() {
+  const session = useSession();
+  if (!session.loaded || session.active) return null;
+  return (
+    <div className="signin-banner" role="status" aria-label="Not signed in">
+      <strong>Not signed in: view only.</strong> To make changes, open the link that{" "}
+      <code>make dashboard</code> printed in the terminal (it opens automatically when the
+      dashboard starts).
+    </div>
+  );
+}
+
 function Header(props: {
   runs: RunInfo[];
   run: string | null;
@@ -48,6 +62,7 @@ function Header(props: {
 }) {
   const search = props.run === null ? "" : `?run=${encodeURIComponent(props.run)}`;
   return (
+    <>
     <header className="app-header">
       <h1>Desk</h1>
       <ModeBadge mode={props.mode} />
@@ -71,6 +86,8 @@ function Header(props: {
         ))}
       </nav>
     </header>
+      <SignInBanner />
+    </>
   );
 }
 
