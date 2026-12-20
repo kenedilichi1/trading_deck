@@ -69,6 +69,15 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
+## M3b — Control panel
+
+Design contract: [M3B-DESIGN.md](M3B-DESIGN.md). The owner works mainly through the dashboard. Decisions: risk limits editable with safeguards; clearing the kill switch stays in the terminal; DEMO to LIVE is never a dashboard action. Branch `m3b-control-panel`, stacked on M3. One build agent at a time, on Sonnet. Test-first.
+
+- [x] Contract (pm)
+- [ ] **A. API** (backend): session token and CSRF; job runner (data fetch, validate, backtest, replay) sharing its runners with the CLI; strategies listing; risk settings preview and save (ruamel round-trip, backup, audit log, typed confirmations, never-editable fields)
+- [ ] **B. Frontend** (frontend): Run, Jobs, Strategies and Settings → Risk pages; session handling; auto-refresh
+- [ ] One review (risk-officer: it writes config/risk.yaml); owner demo
+
 ## M3 — Dashboard v1
 
 Design contract: [M3-DESIGN.md](M3-DESIGN.md). Branch `m3-dashboard`, stacked on M2 until PR #2 merges. One build agent at a time, on Sonnet. Test-first.
