@@ -1,5 +1,7 @@
 """Replay: M1 history to quotes, strategy-bar closes to the loop, and the summary."""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -7,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from desk.entrypoints.replay_cli import SqliteReplayEnvironments
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.replay import QUOTE_OFFSETS, Replay, ReplayEnvironment
@@ -157,3 +160,22 @@ def test_replay_costs_are_the_research_defaults(history: ParquetBarStore, tmp_pa
     broker = made[0].broker
     assert isinstance(broker, RecordingBroker)
     assert (broker._slippage_pips, broker._commission_per_lot) == (Decimal("0.2"), Decimal("3.5"))
+
+
+def test_a_replay_database_has_one_equity_mark_per_processed_close(
+    history: ParquetBarStore, tmp_path: Path
+) -> None:
+    environments = SqliteReplayEnvironments(tmp_path / "replays")
+    replay = Replay(
+        session=ScriptedSession(),
+        policy=policy(),
+        store=history,
+        open_environment=environments,
+        settings=RiskSettings(),
+    )
+    summary = run(replay, "marked")
+    with closing(sqlite3.connect(environments.db_path("marked"))) as db:
+        times = [r[0] for r in db.execute("SELECT time FROM equity_marks ORDER BY time")]
+        accounts = {r[0] for r in db.execute("SELECT account_id FROM equity_marks")}
+    assert len(times) == len(set(times)) == summary.bars > 0  # type: ignore[attr-defined]
+    assert accounts == {"marked"}

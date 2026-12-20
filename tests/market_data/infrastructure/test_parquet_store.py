@@ -170,3 +170,13 @@ def test_sources_are_a_json_manifest_beside_the_symbol_bars(tmp_path: Path) -> N
     assert not list(folder.glob("*.tmp"))
     reopened = ParquetBarStore(tmp_path)
     assert reopened.sources("EURUSD", utc("2024-01-09"), utc("2024-01-11")) == {"dukascopy"}
+
+
+def test_last_bar_time_is_the_newest_open_time_or_none(tmp_path: Path) -> None:
+    store = ParquetBarStore(tmp_path)
+    assert store.last_bar_time("EURUSD", "M1") is None
+    early = random_walk_bars(50, freq="1min", start="2023-12-30")
+    late = random_walk_bars(50, freq="1min", start="2024-03-01")
+    store.write("EURUSD", "M1", pd.concat([early, late]))
+    assert store.last_bar_time("EURUSD", "M1") == datetime(2024, 3, 1, 0, 49, tzinfo=UTC)
+    assert store.last_bar_time("EURUSD", Timeframe.H1) is None

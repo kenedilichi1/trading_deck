@@ -16,6 +16,7 @@ from desk.journal.infrastructure.sqlite_journal import SqliteJournal
 from desk.market_data.domain.quote import Quote
 from desk.operations.application.desk_loop import DeskLoop
 from desk.operations.domain.loop_state import LoopState
+from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
 from desk.risk.domain.book import RiskBook
 from desk.risk.domain.manager import RiskSettings
@@ -78,6 +79,7 @@ class World:
     intents: SqliteIntentRepository
     books: SqliteRiskBooks
     states: SqliteLoopStates
+    marks: SqliteEquityMarks
     executor: Executor
     make_loop: Callable[..., DeskLoop] = field(repr=False)
 
@@ -121,6 +123,7 @@ def world(tmp_path: Path) -> Iterator[World]:
     journal = SqliteJournal(conn)
     books = SqliteRiskBooks(conn)
     states = SqliteLoopStates(conn)
+    marks = SqliteEquityMarks(conn)
     executor = Executor(
         broker=broker,
         intents=intents,
@@ -148,6 +151,7 @@ def world(tmp_path: Path) -> Iterator[World]:
             market_events=NoMarketEvents(),
             events=events,
             loop_states=states,
+            equity_marks=marks,
         )
 
     w = World(
@@ -160,6 +164,7 @@ def world(tmp_path: Path) -> Iterator[World]:
         intents=intents,
         books=books,
         states=states,
+        marks=marks,
         executor=executor,
         make_loop=make_loop,
     )
@@ -616,3 +621,16 @@ def test_a_warming_up_session_records_the_bar_and_does_nothing_else(world: World
 def test_loop_state_is_saved_as_a_loop_state(world: World) -> None:
     world.run()
     assert isinstance(world.states.load(ACCOUNT, "scripted", "EURUSD"), LoopState)
+
+
+# --- equity marks --------------------------------------------------------------------------
+
+
+def test_each_processed_bar_close_records_one_equity_mark(world: World) -> None:
+    close, frame = world.run()
+    (mark,) = world.marks.for_account(ACCOUNT)
+    assert (mark.time, mark.balance, mark.equity) == (close, usd(10_000), usd(10_000))
+    world.loop.on_bar_close(close, frame)  # the same bar again: nothing changes
+    assert len(world.marks.for_account(ACCOUNT)) == 1
+    world.run(n=9)
+    assert len(world.marks.for_account(ACCOUNT)) == 2

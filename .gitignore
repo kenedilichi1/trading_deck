@@ -22,6 +22,8 @@ reports/
 
 # Frontend
 node_modules/
+dashboard/dist/
+dashboard/node_modules/
 
 .DS_Store
 

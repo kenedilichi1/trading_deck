@@ -57,6 +57,14 @@ class ParquetBarStore:
     def days(self, symbol: str) -> set[date]:
         return self._m1_days(symbol)
 
+    def last_bar_time(self, symbol: str, timeframe: StoredTimeframe) -> datetime | None:
+        """Open time of the newest stored bar, reading only the index of the newest year."""
+        paths = self._year_files(symbol, timeframe, None, None)
+        if not paths:
+            return None
+        times = pd.DatetimeIndex(pd.read_parquet(paths[-1], engine=_ENGINE, columns=[]).index)
+        return None if times.empty else times.max().to_pydatetime()
+
     def record_source(self, symbol: str, days: Iterable[date], source: str) -> None:
         """Add `source` to each day's sources in the manifest; a day keeps every source."""
         manifest = self._read_sources(symbol)

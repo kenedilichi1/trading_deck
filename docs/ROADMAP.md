@@ -69,6 +69,27 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
+## M3 — Dashboard v1
+
+Design contract: [M3-DESIGN.md](M3-DESIGN.md). Branch `m3-dashboard`, stacked on M2 until PR #2 merges. One build agent at a time, on Sonnet. Test-first.
+
+- [x] Contracts: design doc, migration 0004 (equity marks) (pm)
+- [x] **A. API** (backend): equity marks written by the desk loop; read models; FastAPI app with every endpoint; run selection; the kill-switch engage endpoint; `desk dashboard`; OpenAPI export
+- [x] **B. Frontend** (frontend): React, TypeScript and Vite app with the four pages, types generated from the OpenAPI schema, Vitest tests, build served by the API; CI job for the dashboard
+- [x] One review: one blocker fixed test-first (the dashboard used a hard-coded kill flag instead of the policy's); risk-officer APPROVE
+- [ ] Owner demo + go/no-go for M4
+
+### M3 demo (for the owner, about 10 minutes)
+
+1. Create a run to look at: `uv run desk replay strategies/baselines/london_breakout.yaml --start 2024-01-01 --end 2024-03-31`. This needs M1 data and the leverage cap in `config/risk.yaml`; without the cap you will only see blocked decisions.
+2. `make dashboard` and open http://127.0.0.1:8765. Pick the replay in the run selector.
+3. **Overview:** equity curve with drawdown, the three limit gauges, the DEMO badge.
+4. **Decisions:** filter by outcome; open one to see its verdict, reasons, order and chart.
+5. **Journal:** pick a trade and check the entry and exit markers and the stop line.
+6. **System:** the limits and the leverage cap. Press **Engage kill switch** (on the replay run): the red banner appears. Clear it from a terminal; the dashboard can't.
+
+Known limits (M3): P&L is shown per account, not per position (no stored prices yet); positions show the stop as sent, and later tightenings appear in Events. URLs use `/#/` routes.
+
 ## M2 — Risk + execution + journal
 
 Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal`. Test-first throughout.
@@ -128,6 +149,14 @@ Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal
 - Check the realised risk after each fill: with a fixed-level stop and large entry slippage, risk at stop can exceed the budget. Close or reduce the position when it does.
 - `order_status == "never_seen"` must not mark an in-flight cTrader order as rejected straight away. Add a grace period and retries before concluding.
 - A restart after a missed 17:00 New York roll resets the day-start equity at restart, so losses taken while the desk was down get a fresh daily budget. Reconstruct the day-start equity from the broker's history instead.
+
+- From the M3 review:
+  - The dashboard refreshes the overview, kill-switch banner and gauges every few seconds; today it loads them once.
+  - Decide where the dashboard runs next to the dockerised desk, so only one side opens `desk.db`. Engaging writes to it.
+  - Open positions should show the current tightened stop, drop positions already closed by a fill, and add per-position unrealised P&L (this needs stored quotes).
+  - When the risk policy can't be read, the gauges should say so instead of "No limit data yet".
+  - Allow engaging the desk's kill switch from the dashboard even before `desk.db` exists.
+  - Format bar prices with the instrument's digits; JPY pairs need 3.
 
 ## M6 — carried from the M1 reviews
 

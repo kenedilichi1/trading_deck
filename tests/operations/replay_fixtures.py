@@ -17,6 +17,7 @@ from desk.market_data.domain.calendar import session_open
 from desk.market_data.domain.quote import Quote
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.replay import EnvironmentFactory, ReplayEnvironment
+from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
 from desk.risk.infrastructure.kill_switch import FlagFileKillSwitch
 from desk.risk.infrastructure.no_market_events import NoMarketEvents
@@ -155,6 +156,7 @@ def memory_environments(
             market_events=NoMarketEvents(),
             events=events,
             loop_states=SqliteLoopStates(conn),
+            equity_marks=SqliteEquityMarks(conn),
         )
         if made is not None:
             made.append(env)
