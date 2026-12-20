@@ -8,6 +8,7 @@ sessions touching the written days are rebuilt, so bars elsewhere are left alone
 written day is recorded with the source's name (`BarStore.sources`).
 """
 
+from collections.abc import Callable
 from datetime import date, timedelta
 
 import pandas as pd
@@ -83,15 +84,15 @@ def ingest(
                     fetched.append(day)
                     pending.append(day)
                     if len(pending) >= _CHECKPOINT_DAYS:
-                        _rebuild(store, symbol, pending[0], pending[-1])
+                        rebuild_bars(store, symbol, pending[0], pending[-1])
                         pending.clear()
         day += _ONE_DAY
 
     if pending:
-        _rebuild(store, symbol, pending[0], pending[-1])
-    unbuilt = _days_without_bars(store, symbol, start, end)
+        rebuild_bars(store, symbol, pending[0], pending[-1])
+    unbuilt = days_without_bars(store, symbol, start, end)
     if unbuilt:
-        _rebuild(store, symbol, unbuilt[0], unbuilt[-1])
+        rebuild_bars(store, symbol, unbuilt[0], unbuilt[-1])
     return IngestReport(
         symbol=symbol,
         fetched=tuple(fetched),
@@ -113,7 +114,7 @@ def _fetch_day(source: MinuteBarSource, symbol: str, day: date) -> pd.DataFrame:
     return bars
 
 
-def _days_without_bars(store: BarStore, symbol: str, start: date, end: date) -> list[date]:
+def days_without_bars(store: BarStore, symbol: str, start: date, end: date) -> list[date]:
     """Stored days in [start, end] that have minutes but no hourly bars. Saturdays are left
     out: their few minutes fall after the Friday close and never make bars."""
     days = sorted(d for d in store.days(symbol) if start <= d <= end and d.weekday() != 5)
@@ -129,12 +130,22 @@ def _days_without_bars(store: BarStore, symbol: str, start: date, end: date) -> 
     return [d for d in days if d not in with_bars]
 
 
-def _rebuild(store: BarStore, symbol: str, first: date, last: date) -> None:
-    """Rebuild bars for [first, last] in chunks, so years of minutes never sit in memory
-    at once."""
+def rebuild_bars(
+    store: BarStore,
+    symbol: str,
+    first: date,
+    last: date,
+    *,
+    before_chunk: Callable[[date, date], None] | None = None,
+) -> None:
+    """Rebuild M15/H1/H4/D1 for [first, last] from the stored M1 bars, in chunks, so years of
+    minutes never sit in memory at once. Idempotent. `before_chunk(start, end)` is called
+    before each chunk, so a caller can report progress or stop the rebuild by raising."""
     chunk_start = first
     while chunk_start <= last:
         chunk_end = min(chunk_start + (_REBUILD_CHUNK_DAYS - 1) * _ONE_DAY, last)
+        if before_chunk is not None:
+            before_chunk(chunk_start, chunk_end)
         _rebuild_chunk(store, symbol, chunk_start, chunk_end)
         chunk_start = chunk_end + _ONE_DAY
 

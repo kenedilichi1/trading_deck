@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Data Status */
+        get: operations["get_data_status_api_data_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions": {
         parameters: {
             query?: never;
@@ -147,6 +164,27 @@ export interface paths {
          * @description Engage the switch of this run's environment. Already engaged: nothing changes.
          */
         post: operations["engage_kill_switch_api_kill_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kill-switch/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Switch
+         * @description Clear the switch of this run's environment (the owner's typed CLEAR and a reason).
+         *     Not engaged: nothing changes.
+         */
+        post: operations["clear_switch_api_kill_switch_clear_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -426,6 +464,19 @@ export interface components {
             /** Timeframe */
             timeframe: string;
         };
+        /**
+         * ClearKillSwitchRequest
+         * @description Clearing is deliberate: the word CLEAR typed exactly, and why.
+         */
+        ClearKillSwitchRequest: {
+            /**
+             * Confirmation
+             * @constant
+             */
+            confirmation: "CLEAR";
+            /** Reason */
+            reason: string;
+        };
         /** DataFetchJob */
         DataFetchJob: {
             /**
@@ -479,6 +530,20 @@ export interface components {
             start: string;
             /** Symbol */
             symbol: string;
+        };
+        /**
+         * DataStatus
+         * @description What is stored for one symbol, for the Data page.
+         */
+        DataStatus: {
+            /** Days Needing Rebuild */
+            days_needing_rebuild: string[];
+            /** Sources */
+            sources: string[];
+            /** Symbol */
+            symbol: string;
+            /** Timeframes */
+            timeframes: components["schemas"]["TimeframeStatus"][];
         };
         /** DayFailureView */
         DayFailureView: {
@@ -703,7 +768,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "data_fetch" | "strategy_validate" | "backtest" | "replay";
+            kind: "data_fetch" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay";
             /** Log */
             log?: string[];
             /** Params */
@@ -713,7 +778,7 @@ export interface components {
             /** Progress */
             progress?: number | null;
             /** Result */
-            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"]) | null;
+            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"]) | null;
             /** Started At */
             started_at?: string | null;
             /**
@@ -892,6 +957,46 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** RebuildBarsJob */
+        RebuildBarsJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rebuild_bars";
+            params: components["schemas"]["RebuildBarsParams"];
+        };
+        /** RebuildBarsParams */
+        RebuildBarsParams: {
+            /** End */
+            end?: string | null;
+            /** Start */
+            start?: string | null;
+            /** Symbol */
+            symbol: string;
+        };
+        /** RebuildBarsResult */
+        RebuildBarsResult: {
+            /** Days Rebuilt */
+            days_rebuilt: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rebuild_bars";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Symbol */
+            symbol: string;
+        };
         /** ReplayJob */
         ReplayJob: {
             /**
@@ -1049,6 +1154,8 @@ export interface components {
             active: boolean;
             /** Csrf */
             csrf: string | null;
+            /** Required */
+            required: boolean;
         };
         /** SettingField */
         SettingField: {
@@ -1207,6 +1314,17 @@ export interface components {
          * @enum {string}
          */
         Timeframe: "M15" | "H1" | "H4" | "D1";
+        /** TimeframeStatus */
+        TimeframeStatus: {
+            /** Bars */
+            bars: number;
+            /** First Time */
+            first_time: string | null;
+            /** Last Time */
+            last_time: string | null;
+            /** Timeframe */
+            timeframe: string;
+        };
         /** TradeView */
         TradeView: {
             /** Commission */
@@ -1296,6 +1414,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BarsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_status_api_data_status_get: {
+        parameters: {
+            query: {
+                symbol: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataStatus"];
                 };
             };
             /** @description Validation Error */
@@ -1456,7 +1605,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"];
+                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"];
             };
         };
         responses: {
@@ -1559,6 +1708,46 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["KillSwitchRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_switch_api_kill_switch_clear_post: {
+        parameters: {
+            query: {
+                /** @description a run id from /api/runs */
+                run: string;
+            };
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearKillSwitchRequest"];
             };
         };
         responses: {

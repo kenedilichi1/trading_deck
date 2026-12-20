@@ -4,7 +4,7 @@ import { ACTIVE_STATUSES, type Job } from "../api/types";
 import { when } from "../lib/format";
 import { useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
-import { BacktestView, DataFetchView, ReplayView, ValidateView } from "./JobResults";
+import { BacktestView, DataFetchView, RebuildView, ReplayView, ValidateView } from "./JobResults";
 import { Empty, Loaded } from "./States";
 
 const POLL_MS = 2000;
@@ -12,6 +12,7 @@ const LOG_TAIL = 8;
 
 const KIND_LABEL: Record<Job["kind"], string> = {
   data_fetch: "Fetch data",
+  rebuild_bars: "Rebuild bars",
   strategy_validate: "Validate strategies",
   backtest: "Backtest",
   replay: "Replay",
@@ -29,6 +30,8 @@ function Result({ job }: { job: Job }) {
       return <ReplayView result={result} />;
     case "data_fetch":
       return <DataFetchView result={result} />;
+    case "rebuild_bars":
+      return <RebuildView result={result} />;
     case "strategy_validate":
       return <ValidateView result={result} />;
   }

@@ -180,3 +180,16 @@ def test_last_bar_time_is_the_newest_open_time_or_none(tmp_path: Path) -> None:
     store.write("EURUSD", "M1", pd.concat([early, late]))
     assert store.last_bar_time("EURUSD", "M1") == datetime(2024, 3, 1, 0, 49, tzinfo=UTC)
     assert store.last_bar_time("EURUSD", Timeframe.H1) is None
+
+
+def test_bar_stats_count_and_span_across_year_files(tmp_path: Path) -> None:
+    store = ParquetBarStore(tmp_path)
+    assert store.bar_stats("EURUSD", "M1") == (0, None, None)
+    december = random_walk_bars(10, freq="1min", start="2023-12-29 12:00")
+    january = random_walk_bars(5, freq="1min", start="2024-01-02 08:00", seed=3)
+    store.write("EURUSD", "M1", december)
+    store.write("EURUSD", "M1", january)
+    count, first, last = store.bar_stats("EURUSD", "M1")
+    assert count == 15
+    assert first == december.index[0].to_pydatetime()
+    assert last == january.index[-1].to_pydatetime()

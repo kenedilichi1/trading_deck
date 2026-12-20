@@ -1,7 +1,9 @@
-"""`desk dashboard [--port 8765] [--no-browser]`: serve the dashboard API (and the built
-frontend) on 127.0.0.1 only. There is no option for another host.
+"""`desk dashboard [--port 8765] [--no-browser] [--require-sign-in]`: serve the dashboard API
+(and the built frontend) on 127.0.0.1 only. There is no option for another host.
 
-Each start makes a new random session token, kept only in memory, and prints the link that
+By default there is no sign-in: the browser opens `http://127.0.0.1:8765/` and every control
+works. The loopback bind and the Host and Origin checks stay on. With `--require-sign-in`
+each start makes a new random session token, kept only in memory, and prints the link that
 carries it (`http://127.0.0.1:8765/?token=...`), which opens in the browser unless
 `--no-browser` is given. The page trades the token for the session cookie (see api/security.py).
 
@@ -81,6 +83,11 @@ def register(
         "--no-browser", action="store_true", help="print the link but do not open the browser"
     )
     dashboard.add_argument(
+        "--require-sign-in",
+        action="store_true",
+        help="ask for the session token printed at start before any change is allowed",
+    )
+    dashboard.add_argument(
         "--openapi", type=Path, metavar="PATH", help="write the OpenAPI schema there and exit"
     )
     dashboard.set_defaults(handler=lambda args: _run(args, runtime_dir, serve, open_browser))
@@ -92,6 +99,8 @@ def _run(
     token = secrets.token_urlsafe(32)
     app = create_app(
         session_token=token,
+        # the schema is exported with the sign-in headers so it does not depend on the flag
+        require_sign_in=args.require_sign_in or args.openapi is not None,
         runtime_dir=runtime_dir,
         port=args.port,
         extra_origins=args.dev_origin,
@@ -102,9 +111,11 @@ def _run(
         args.openapi.write_text(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")
         print(f"OpenAPI schema written to {args.openapi}")
         return 0
-    link = f"http://{LOOPBACK}:{args.port}/?token={token}"
-    print(f"dashboard on http://{LOOPBACK}:{args.port}  (Ctrl-C to stop)")
-    print(f"open this link to start a session: {link}")
+    address = f"http://{LOOPBACK}:{args.port}/"
+    link = f"{address}?token={token}" if args.require_sign_in else address
+    print(f"dashboard on {address}  (Ctrl-C to stop)")
+    if args.require_sign_in:
+        print(f"open this link to start a session: {link}")
     if not args.no_browser:
         open_browser(link)
     serve(app, LOOPBACK, args.port)

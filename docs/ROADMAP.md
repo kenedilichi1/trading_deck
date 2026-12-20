@@ -69,6 +69,18 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
+## M3c — Dashboard only
+
+The owner runs one command, `make dashboard`, and does everything else by clicking. No CLI. Decisions (2026-12-20):
+- Sign-in is disabled for now, behind a switch so it can be re-enabled later. Loopback binding and the Host/Origin checks stay.
+- Clearing the kill switch is a dashboard button with a typed confirmation (CLEAR) and a reason, logged.
+- DEMO → LIVE stays off the dashboard until M5.
+
+- [x] Sign-in off by default (`--require-sign-in` re-enables it); no disabled controls or banner when it is off
+- [x] Clear kill switch from System: typed CLEAR plus a reason, event and audit entry
+- [x] Data page: stored range and bar count per timeframe, sources, gaps; Fetch data and Rebuild bars buttons
+- [x] Every user-facing message points to a dashboard page, never a CLI command; README quick start is dashboard-first
+
 ## M3b — Control panel
 
 Design contract: [M3B-DESIGN.md](M3B-DESIGN.md). The owner works mainly through the dashboard. Decisions: risk limits editable with safeguards; clearing the kill switch stays in the terminal; DEMO to LIVE is never a dashboard action. Branch `m3b-control-panel`, stacked on M3. One build agent at a time, on Sonnet. Test-first.

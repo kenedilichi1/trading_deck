@@ -44,17 +44,19 @@ def test_a_wrong_or_missing_token_opens_nothing(runtime: Runtime) -> None:
     wrong = client.post("/api/session", json={"token": "nope"})
     assert wrong.status_code == 401 and "set-cookie" not in wrong.headers
     assert client.post("/api/session", json={}).status_code == 422
-    assert client.get("/api/session").json() == {"active": False, "csrf": None}
+    assert client.get("/api/session").json() == {"active": False, "csrf": None, "required": True}
 
 
 def test_the_session_status_shows_the_csrf_value_again(runtime: Runtime) -> None:
     client = make_client(runtime)
     csrf = open_session(client)["X-Desk-CSRF"]
-    assert client.get("/api/session").json() == {"active": True, "csrf": csrf}
+    assert client.get("/api/session").json() == {"active": True, "csrf": csrf, "required": True}
 
 
-def test_a_write_without_a_session_is_401() -> None:
-    assert guarded(Sessions(TOKEN)).post("/write").status_code == 401
+def test_a_write_without_a_session_is_401_and_names_no_command() -> None:
+    response = guarded(Sessions(TOKEN)).post("/write")
+    assert response.status_code == 401
+    assert "desk " not in response.json()["detail"] and "`" not in response.json()["detail"]
 
 
 def test_an_unknown_cookie_is_401() -> None:

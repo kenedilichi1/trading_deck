@@ -60,7 +60,7 @@ export function SystemPage() {
             <KillSwitchControl
               run={run}
               state={view.kill_switch}
-              onEngaged={() => {
+              onChanged={() => {
                 system.reload();
                 reloadOverview();
               }}

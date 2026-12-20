@@ -7,7 +7,8 @@
       "Write(**/runtime/KILL)",
       "Bash(*desk kill --clear*)",
       "Bash(*kill*--clear*)",
-      "Bash(*rm *runtime/KILL*)"
+      "Bash(*rm *runtime/KILL*)",
+      "Bash(*kill-switch/clear*)"
     ]
   }
 }

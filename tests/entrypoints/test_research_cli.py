@@ -218,7 +218,8 @@ def test_backtest_without_bars_says_what_to_fetch(
     desk = Desk(tmp_path, FakeStore({}))
     spec = write_spec(tmp_path / "mine.yaml", name="mine")
     assert desk("backtest", str(spec)) == 1
-    assert "desk data fetch --symbol EURUSD" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Run → Fetch data" in err and "desk data fetch" not in err
 
 
 def test_backtest_refuses_an_invalid_spec(desk: Desk, capsys: pytest.CaptureFixture[str]) -> None:

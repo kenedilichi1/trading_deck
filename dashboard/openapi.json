@@ -296,6 +296,27 @@
         "title": "BarsView",
         "type": "object"
       },
+      "ClearKillSwitchRequest": {
+        "description": "Clearing is deliberate: the word CLEAR typed exactly, and why.",
+        "properties": {
+          "confirmation": {
+            "const": "CLEAR",
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmation",
+          "reason"
+        ],
+        "title": "ClearKillSwitchRequest",
+        "type": "object"
+      },
       "DataFetchJob": {
         "properties": {
           "kind": {
@@ -404,6 +425,46 @@
           "skipped"
         ],
         "title": "DataFetchResult",
+        "type": "object"
+      },
+      "DataStatus": {
+        "additionalProperties": false,
+        "description": "What is stored for one symbol, for the Data page.",
+        "properties": {
+          "days_needing_rebuild": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days Needing Rebuild",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframes": {
+            "items": {
+              "$ref": "#/components/schemas/TimeframeStatus"
+            },
+            "title": "Timeframes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframes",
+          "sources",
+          "days_needing_rebuild"
+        ],
+        "title": "DataStatus",
         "type": "object"
       },
       "DayFailureView": {
@@ -973,6 +1034,7 @@
           "kind": {
             "enum": [
               "data_fetch",
+              "rebuild_bars",
               "strategy_validate",
               "backtest",
               "replay"
@@ -1012,6 +1074,7 @@
                   "mapping": {
                     "backtest": "#/components/schemas/BacktestResult",
                     "data_fetch": "#/components/schemas/DataFetchResult",
+                    "rebuild_bars": "#/components/schemas/RebuildBarsResult",
                     "replay": "#/components/schemas/ReplayResult",
                     "strategy_validate": "#/components/schemas/StrategyValidateResult"
                   },
@@ -1020,6 +1083,9 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/DataFetchResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RebuildBarsResult"
                   },
                   {
                     "$ref": "#/components/schemas/StrategyValidateResult"
@@ -1625,6 +1691,97 @@
         "title": "ReasonView",
         "type": "object"
       },
+      "RebuildBarsJob": {
+        "properties": {
+          "kind": {
+            "const": "rebuild_bars",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/RebuildBarsParams"
+          }
+        },
+        "required": [
+          "kind",
+          "params"
+        ],
+        "title": "RebuildBarsJob",
+        "type": "object"
+      },
+      "RebuildBarsParams": {
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "RebuildBarsParams",
+        "type": "object"
+      },
+      "RebuildBarsResult": {
+        "properties": {
+          "days_rebuilt": {
+            "title": "Days Rebuilt",
+            "type": "integer"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "kind": {
+            "const": "rebuild_bars",
+            "title": "Kind",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "symbol",
+          "start",
+          "end",
+          "days_rebuilt"
+        ],
+        "title": "RebuildBarsResult",
+        "type": "object"
+      },
       "ReplayJob": {
         "properties": {
           "kind": {
@@ -2074,11 +2231,16 @@
               }
             ],
             "title": "Csrf"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
           }
         },
         "required": [
           "active",
-          "csrf"
+          "csrf",
+          "required"
         ],
         "title": "SessionStatus",
         "type": "object"
@@ -2593,6 +2755,51 @@
         "title": "Timeframe",
         "type": "string"
       },
+      "TimeframeStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "first_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Time"
+          },
+          "last_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Time"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeframe",
+          "bars",
+          "first_time",
+          "last_time"
+        ],
+        "title": "TimeframeStatus",
+        "type": "object"
+      },
       "TradeView": {
         "additionalProperties": false,
         "properties": {
@@ -2854,6 +3061,45 @@
           }
         },
         "summary": "Get Bars"
+      }
+    },
+    "/api/data/status": {
+      "get": {
+        "operationId": "get_data_status_api_data_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Status"
       }
     },
     "/api/decisions": {
@@ -3161,6 +3407,7 @@
                   "mapping": {
                     "backtest": "#/components/schemas/BacktestJob",
                     "data_fetch": "#/components/schemas/DataFetchJob",
+                    "rebuild_bars": "#/components/schemas/RebuildBarsJob",
                     "replay": "#/components/schemas/ReplayJob",
                     "strategy_validate": "#/components/schemas/StrategyValidateJob"
                   },
@@ -3169,6 +3416,9 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/DataFetchJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RebuildBarsJob"
                   },
                   {
                     "$ref": "#/components/schemas/StrategyValidateJob"
@@ -3379,6 +3629,90 @@
           }
         },
         "summary": "Engage Kill Switch"
+      }
+    },
+    "/api/kill-switch/clear": {
+      "post": {
+        "description": "Clear the switch of this run's environment (the owner's typed CLEAR and a reason).\nNot engaged: nothing changes.",
+        "operationId": "clear_switch_api_kill_switch_clear_post",
+        "parameters": [
+          {
+            "description": "a run id from /api/runs",
+            "in": "query",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "description": "a run id from /api/runs",
+              "title": "Run",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearKillSwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSwitchState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Switch"
       }
     },
     "/api/overview": {

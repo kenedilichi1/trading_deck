@@ -3,6 +3,7 @@ import type {
   BacktestResult,
   DataFetchResult,
   Metrics,
+  RebuildBarsResult,
   ReplayResult,
   StrategyValidateResult,
 } from "../api/types";
@@ -132,6 +133,17 @@ export function DataFetchView({ result }: { result: DataFetchResult }) {
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+export function RebuildView({ result }: { result: RebuildBarsResult }) {
+  return (
+    <div className="result" data-testid="rebuild-result">
+      <p>
+        {result.symbol} {result.start} to {result.end}: bars rebuilt from{" "}
+        <strong>{result.days_rebuilt}</strong> stored days.
+      </p>
     </div>
   );
 }

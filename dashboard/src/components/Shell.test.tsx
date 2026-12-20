@@ -19,12 +19,13 @@ const base = {
   "GET /api/journal": { body: [] },
   "GET /api/strategies": { body: ctl.strategies },
   "GET /api/jobs": { body: [] },
+  "GET /api/data/status": { body: ctl.dataStatus },
   "GET /api/settings/risk": { body: ctl.riskSettings },
   "GET /api/settings/risk/audit": { body: [] },
   ...withSession,
 };
 
-const PAGES = ["/", "/decisions", "/journal", "/system", "/run", "/jobs", "/strategies", "/settings"];
+const PAGES = ["/", "/decisions", "/journal", "/system", "/run", "/data", "/jobs", "/strategies", "/settings"];
 const at = (page: string) => `${page}?run=${encodeURIComponent(fx.RUN_ID)}`;
 
 describe("auto-refresh", () => {
@@ -89,6 +90,15 @@ describe("run selector", () => {
   });
 });
 
+describe("Data page in the navigation", () => {
+  it("has a Data link, and the page opens on a fresh desk with no run", async () => {
+    mockApi({ ...base, "GET /api/runs": { body: [] } });
+    renderAt(<App />, "/data");
+    expect(await screen.findByRole("heading", { name: "Data" })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation")).getByRole("link", { name: "Data" })).toBeInTheDocument();
+  });
+});
+
 describe("control pages without any run", () => {
   it("still opens Run, Jobs, Strategies and Settings on a fresh desk", async () => {
     mockApi({ ...base, "GET /api/runs": { body: [] } });
@@ -105,7 +115,7 @@ describe("control pages without any run", () => {
 });
 
 describe("what the dashboard must never offer", () => {
-  it("has no control that clears or resets the kill switch on any page", async () => {
+  it("has no control that clears or resets the kill switch while it is not engaged", async () => {
     mockApi(base);
     for (const page of PAGES) {
       const { unmount } = renderAt(<App />, at(page));
