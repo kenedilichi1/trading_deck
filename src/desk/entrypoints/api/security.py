@@ -1,9 +1,11 @@
 """Request checks for a loopback-only API: the Host must be this machine and an Origin, when
 the browser sends one, must be this API's own (or one the owner added for development)."""
 
+import secrets
 from collections.abc import Awaitable, Callable, Iterable
+from typing import Annotated
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
@@ -28,3 +30,42 @@ def install_origin_check(app: FastAPI, origins: frozenset[str]) -> None:
         if origin is not None and origin not in origins:
             return JSONResponse({"detail": "request from another origin"}, status_code=403)
         return await call_next(request)
+
+
+SESSION_COOKIE = "desk_session"
+CSRF_HEADER = "X-Desk-CSRF"
+
+
+class Sessions:
+    """In-memory sessions. The startup token is traded once for a session id (the HttpOnly
+    cookie) and a CSRF value (sent back in the X-Desk-CSRF header). They end with the process."""
+
+    def __init__(self, token: str) -> None:
+        self._token = token
+        self._csrf: dict[str, str] = {}
+
+    def open(self, token: str) -> tuple[str, str] | None:
+        if not secrets.compare_digest(token.encode(), self._token.encode()):
+            return None
+        session_id, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self._csrf[session_id] = csrf
+        return session_id, csrf
+
+    def csrf_of(self, session_id: str | None) -> str | None:
+        return None if session_id is None else self._csrf.get(session_id)
+
+    def require(
+        self,
+        session: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+        csrf: Annotated[str | None, Header(alias=CSRF_HEADER)] = None,
+    ) -> None:
+        """Dependency of every write but engaging the kill switch: 401 without a session,
+        403 when the CSRF header is missing or is not this session's."""
+        expected = self.csrf_of(session)
+        if expected is None:
+            raise HTTPException(
+                status_code=401,
+                detail="no session: open the link `desk dashboard` printed",
+            )
+        if csrf is None or not secrets.compare_digest(csrf.encode(), expected.encode()):
+            raise HTTPException(status_code=403, detail="missing or wrong X-Desk-CSRF header")

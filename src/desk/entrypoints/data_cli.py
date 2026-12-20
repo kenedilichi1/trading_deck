@@ -2,9 +2,11 @@
 
 import argparse
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 
+from desk.entrypoints.runners.data import fetch_history
+from desk.entrypoints.runners.progress import RunFailed
 from desk.market_data.application.ingest import IngestReport, ingest
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS, get_instrument
@@ -52,17 +54,22 @@ def register(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") 
 
 
 def _fetch(args: argparse.Namespace) -> int:
-    # Today's file is incomplete, so history ends yesterday (UTC).
-    end: date = min(args.end, utc_today() - timedelta(days=1))
-    if end < args.start:
-        print(f"nothing to fetch: {args.start} is not before today (UTC)", file=sys.stderr)
+    try:
+        outcome = fetch_history(
+            dukascopy_source(args.root),
+            ParquetBarStore(args.root),
+            args.symbol,
+            args.start,
+            args.end,
+            today=utc_today(),
+        )
+    except RunFailed as e:
+        for line in e.lines:
+            print(line, file=sys.stderr)
         return 1
-    if end != args.end:
-        print(f"end moved to {end}: today (UTC) is not complete yet")
-    report = ingest(
-        dukascopy_source(args.root), ParquetBarStore(args.root), args.symbol, args.start, end
-    )
-    return _print_report(report, args.start, end)
+    if outcome.end_moved:
+        print(f"end moved to {outcome.end}: today (UTC) is not complete yet")
+    return _print_report(outcome.report, outcome.start, outcome.end)
 
 
 def _import_csv(args: argparse.Namespace) -> int:

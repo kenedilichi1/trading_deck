@@ -6,18 +6,30 @@ switch of the run's environment; nothing here can clear it. The API trusts its o
 no authentication, and the Origin and Host checks of security.py.
 """
 
+import secrets
 import sqlite3
-from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Final
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from desk.entrypoints.api.job_runner import DeskJobRunner
+from desk.entrypoints.api.jobs import JobManager, JobRunner
+from desk.entrypoints.api.jobs_routes import jobs_router
 from desk.entrypoints.api.runs import ResolvedRun, RunCatalog, reading
-from desk.entrypoints.api.security import install_origin_check, own_origins
+from desk.entrypoints.api.security import (
+    SESSION_COOKIE,
+    Sessions,
+    install_origin_check,
+    own_origins,
+)
+from desk.entrypoints.api.settings import settings_router
+from desk.entrypoints.api.strategies import strategies_router
+from desk.entrypoints.data_cli import dukascopy_source
 from desk.journal.domain.decision import Outcome
 from desk.journal.infrastructure.read_models import (
     BadCursor,
@@ -28,6 +40,7 @@ from desk.journal.infrastructure.read_models import (
     list_decisions,
     round_trips,
 )
+from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.domain.bar import StoredTimeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
@@ -42,21 +55,38 @@ from desk.operations.infrastructure.read_models import (
     overview,
     system_view,
 )
+from desk.research.infrastructure.report import REPORTS_DIR
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.kill_switch import FlagFileKillSwitch, flag_engaged, write_flag
-from desk.risk.infrastructure.policy_file import RiskPolicyError, load_risk_policy
+from desk.risk.infrastructure.policy_editor import PolicyEditor
+from desk.risk.infrastructure.policy_file import RISK_POLICY_PATH, RiskPolicyError, load_risk_policy
 from desk.risk.infrastructure.read_models import KillSwitchState, kill_switch_state
 from desk.shared.infrastructure.database import connect
 from desk.shared.infrastructure.paths import REPO_ROOT
+from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.blocks.registry import BLOCKS
 
 DEFAULT_PORT: Final = 8765
 DEFAULT_RUNTIME: Final = REPO_ROOT / "runtime"
 DEFAULT_FRONTEND: Final = REPO_ROOT / "dashboard" / "dist"
+DEFAULT_STRATEGIES: Final = REPO_ROOT / "strategies"
+DEFAULT_RISK_BACKUPS: Final = REPO_ROOT / "config" / "backups"
 DEFAULT_REASON: Final = "engaged from the dashboard"
 
 
 class KillSwitchRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
+
+
+class SessionRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+
+
+class SessionStatus(BaseModel):
+    """`csrf` is the value to send as the X-Desk-CSRF header; None without a session."""
+
+    active: bool
+    csrf: str | None
 
 
 def create_app(
@@ -69,9 +99,43 @@ def create_app(
     extra_origins: Iterable[str] = (),
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     desk_flag: Callable[[], Path] | None = None,
+    session_token: str | None = None,
+    risk_policy_path: Path = RISK_POLICY_PATH,
+    risk_backups_dir: Path = DEFAULT_RISK_BACKUPS,
+    audit_log: Path | None = None,
+    strategies_root: Path = DEFAULT_STRATEGIES,
+    reports_dir: Path = REPORTS_DIR,
+    registry_factory: Callable[[], Mapping[str, BlockDefinition]] = lambda: BLOCKS,
+    source_factory: Callable[[Path], MinuteBarSource] = dukascopy_source,
+    today: Callable[[], date] = lambda: datetime.now(UTC).date(),
+    job_runner: JobRunner | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None)
     install_origin_check(app, own_origins(port, extra_origins))
+    sessions = Sessions(session_token or secrets.token_urlsafe(32))
+    audit_path = audit_log or runtime_dir / "audit.log"
+    app.include_router(
+        settings_router(
+            PolicyEditor(risk_policy_path, risk_backups_dir, audit_path, clock=clock),
+            audit_path,
+            sessions.require,  # every write but engaging the kill switch needs the session
+        )
+    )
+    runner = job_runner or DeskJobRunner(
+        strategies_root=strategies_root,
+        data_root=data_root,
+        reports_dir=reports_dir,
+        replays_dir=runtime_dir / "replays",
+        registry_factory=registry_factory,
+        policy_loader=policy_loader,
+        source_factory=source_factory,
+        today=today,
+        clock=clock,
+    )
+    jobs = JobManager(runtime_dir / "jobs", runner, clock=clock)
+    app.state.jobs = jobs
+    app.include_router(jobs_router(jobs, sessions.require))
+    app.include_router(strategies_router(registry_factory, strategies_root, reports_dir))
     catalog = RunCatalog(runtime_dir, desk_flag=desk_flag)
     store = ParquetBarStore(data_root)
 
@@ -88,6 +152,23 @@ def create_app(
         return found
 
     Run = Annotated[ResolvedRun, Depends(the_run)]
+
+    @app.post("/api/session")
+    def open_session(body: SessionRequest, response: Response) -> SessionStatus:
+        """Trade the startup token for the session cookie and the CSRF value."""
+        opened = sessions.open(body.token)
+        if opened is None:
+            raise HTTPException(status_code=401, detail="wrong token")
+        session_id, csrf = opened
+        response.set_cookie(SESSION_COOKIE, session_id, httponly=True, samesite="strict", path="/")
+        return SessionStatus(active=True, csrf=csrf)
+
+    @app.get("/api/session")
+    def session_status(
+        session: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+    ) -> SessionStatus:
+        csrf = sessions.csrf_of(session)
+        return SessionStatus(active=csrf is not None, csrf=csrf)
 
     @app.get("/api/runs")
     def runs() -> list[RunInfo]:

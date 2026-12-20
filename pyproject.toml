@@ -11,6 +11,7 @@ dependencies = [
     "pyarrow>=17",
     "pydantic>=2.9",
     "pyyaml>=6.0",
+    "ruamel-yaml>=0.19.1",
     "uvicorn>=0.58.0",
 ]
 
@@ -91,12 +92,12 @@ layers = ["(infrastructure)", "(application)", "(domain)"]
 name = "Domain layers do no I/O and know no adapters"
 type = "forbidden"
 source_modules = ["desk.*.domain"]
-forbidden_modules = ["desk.*.application", "desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow", "fastapi", "starlette", "uvicorn"]
+forbidden_modules = ["desk.*.application", "desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow", "fastapi", "starlette", "uvicorn", "ruamel"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Application layers know no adapters"
 type = "forbidden"
 source_modules = ["desk.*.application"]
-forbidden_modules = ["desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow", "fastapi", "starlette", "uvicorn"]
+forbidden_modules = ["desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow", "fastapi", "starlette", "uvicorn", "ruamel"]
 allow_indirect_imports = true

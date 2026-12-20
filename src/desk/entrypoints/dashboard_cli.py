@@ -1,5 +1,9 @@
-"""`desk dashboard [--port 8765]`: serve the dashboard API (and the built frontend) on
-127.0.0.1 only. There is no option for another host.
+"""`desk dashboard [--port 8765] [--no-browser]`: serve the dashboard API (and the built
+frontend) on 127.0.0.1 only. There is no option for another host.
+
+Each start makes a new random session token, kept only in memory, and prints the link that
+carries it (`http://127.0.0.1:8765/?token=...`), which opens in the browser unless
+`--no-browser` is given. The page trades the token for the session cookie (see api/security.py).
 
 `desk dashboard --openapi PATH` writes the API's OpenAPI schema (for the frontend's generated
 types) and exits without serving.
@@ -7,6 +11,9 @@ types) and exits without serving.
 
 import argparse
 import json
+import secrets
+import threading
+import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,6 +29,13 @@ from desk.risk.infrastructure.policy_file import (
 LOOPBACK = "127.0.0.1"
 
 Serve = Callable[[Any, str, int], None]
+OpenBrowser = Callable[[str], None]
+BROWSER_DELAY_SECONDS = 1.0
+
+
+def _open_browser(url: str) -> None:
+    """Open the link once the server has had a moment to start."""
+    threading.Timer(BROWSER_DELAY_SECONDS, webbrowser.open, args=[url]).start()
 
 
 def _uvicorn(app: Any, host: str, port: int) -> None:
@@ -48,8 +62,9 @@ def register(
     *,
     runtime_dir: Path = DEFAULT_RUNTIME,
     serve: Serve = _uvicorn,
+    open_browser: OpenBrowser = _open_browser,
 ) -> None:
-    """Add `dashboard` to the desk's subcommands. `serve` is a test hook."""
+    """Add `dashboard` to the desk's subcommands. `serve` and `open_browser` are test hooks."""
     dashboard = subparsers.add_parser(
         "dashboard", help=f"serve the dashboard on http://{LOOPBACK}:{DEFAULT_PORT}"
     )
@@ -62,13 +77,20 @@ def register(
         help="also accept this Origin (the Vite dev server, e.g. http://localhost:5173)",
     )
     dashboard.add_argument(
+        "--no-browser", action="store_true", help="print the link but do not open the browser"
+    )
+    dashboard.add_argument(
         "--openapi", type=Path, metavar="PATH", help="write the OpenAPI schema there and exit"
     )
-    dashboard.set_defaults(handler=lambda args: _run(args, runtime_dir, serve))
+    dashboard.set_defaults(handler=lambda args: _run(args, runtime_dir, serve, open_browser))
 
 
-def _run(args: argparse.Namespace, runtime_dir: Path, serve: Serve) -> int:
+def _run(
+    args: argparse.Namespace, runtime_dir: Path, serve: Serve, open_browser: OpenBrowser
+) -> int:
+    token = secrets.token_urlsafe(32)
     app = create_app(
+        session_token=token,
         runtime_dir=runtime_dir,
         port=args.port,
         extra_origins=args.dev_origin,
@@ -79,6 +101,10 @@ def _run(args: argparse.Namespace, runtime_dir: Path, serve: Serve) -> int:
         args.openapi.write_text(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")
         print(f"OpenAPI schema written to {args.openapi}")
         return 0
+    link = f"http://{LOOPBACK}:{args.port}/?token={token}"
     print(f"dashboard on http://{LOOPBACK}:{args.port}  (Ctrl-C to stop)")
+    print(f"open this link to start a session: {link}")
+    if not args.no_browser:
+        open_browser(link)
     serve(app, LOOPBACK, args.port)
     return 0
