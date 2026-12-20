@@ -16,8 +16,9 @@ def raw_policy() -> dict[str, Any]:
 
 
 def test_percentages_are_exact_decimals() -> None:
-    policy = RiskPolicy.model_validate(raw_policy())
-    assert policy.per_trade.risk_pct == Decimal("0.5")
+    raw = raw_policy()
+    policy = RiskPolicy.model_validate(raw)
+    assert policy.per_trade.risk_pct == Decimal(str(raw["per_trade"]["risk_pct"]))
     assert isinstance(policy.per_trade.risk_pct, Decimal)
     assert isinstance(policy.shock.elevated_size_multiplier, Decimal)
 
