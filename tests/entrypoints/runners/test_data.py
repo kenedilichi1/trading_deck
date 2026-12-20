@@ -1,6 +1,7 @@
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from desk.entrypoints.runners.data import fetch_history
@@ -78,3 +79,37 @@ def test_cancelling_stops_between_chunks_and_a_rerun_stores_nothing_twice(tmp_pa
         SOURCE, store, "EURUSD", date(2024, 1, 1), date(2024, 1, 14), today=TODAY, chunk_days=3
     )
     assert not (set(again.report.fetched) & stored)
+
+
+class UnreachableSource:
+    """A source whose every day fails, like Dukascopy when its host can't be resolved."""
+
+    name = "unreachable"
+
+    def __init__(self) -> None:
+        self.days: list[date] = []
+
+    def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
+        self.days.append(day)
+        raise ConnectionError("nodename nor servname provided, or not known")
+
+
+def test_failed_days_show_in_the_log_and_a_week_of_them_stops_the_fetch(tmp_path: Path) -> None:
+    source, reporter = UnreachableSource(), RecordingReporter()
+    with pytest.raises(RunFailed, match="7 days in a row failed") as stopped:
+        fetch_history(
+            source,
+            ParquetBarStore(tmp_path),
+            "EURUSD",
+            date(2024, 1, 1),
+            date(2024, 3, 31),
+            today=TODAY,
+            reporter=reporter,
+            chunk_days=7,
+        )
+    assert "not known" in str(stopped.value) and "Market data → Update" in str(stopped.value)
+    assert len(source.days) == 7
+    assert reporter.lines == [
+        "EURUSD 2024-01-01 to 2024-01-07: 0 fetched, 7 failed"
+        " (ConnectionError: nodename nor servname provided, or not known)"
+    ]
