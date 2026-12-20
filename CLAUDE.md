@@ -14,7 +14,7 @@ These hold in every milestone. When a change would weaken one, stop and ask the 
 4. **The desk can only reduce.** The desk head and scorers can shrink or skip a strategy's trade, never enlarge it. Size multipliers are always in `[0, 1]`.
 5. **Every order has a stop-loss.** Execution refuses an order without one and verifies the stop after the fill.
 6. **Demo by default.** `account_mode: demo` unless the owner sets `live` by hand. No code path or agent switches it. cTrader demo and live use different API hosts; the broker adapter picks the host from `account_mode` alone and refuses a live account ID while in demo mode.
-7. **`config/risk.yaml` is owner-only.** Agents never edit it (`.claude/settings.json` denies it). If a limit looks wrong, say so; don't change it.
+7. **`config/risk.yaml` is owner-only.** Agents never edit it (`.claude/settings.json` denies it). The owner edits it by hand or through the dashboard's authenticated Risk settings page (confirmed, validated, backed up and audited; `account_mode` is never editable there). If a limit looks wrong, say so; don't change it.
 8. **The kill switch always wins.** It has three triggers (dashboard button, CLI and the flag file `runtime/KILL`) and every loop checks it before acting. Only the owner clears it; agents never delete the flag or reset the switch.
 9. **Test before trust.** Every building block, counter-case check and risk rule has tests. A strategy is promoted only by the owner, after backtest → walk-forward → stress test → demo.
 10. **Journal everything.** Every decision is written to the journal with its bull case, bear case, risk verdict and the reason, including skipped trades.

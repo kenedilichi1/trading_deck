@@ -74,10 +74,17 @@ def test_there_is_no_way_to_clear_the_kill_switch(runtime: Runtime) -> None:
     assert runtime.replay_flag.exists()
 
 
-def test_the_only_writing_endpoint_is_the_kill_switch(shared_client: TestClient) -> None:
+def test_every_writing_endpoint_but_two_demands_the_session(shared_client: TestClient) -> None:
+    """The kill switch (the safe direction) and the session itself are open; the rest of the
+    writes carry the session dependency, which shows in the schema as the CSRF header."""
     paths = shared_client.get("/openapi.json").json()["paths"]
-    writers = {p: sorted(set(m) - {"get"}) for p, m in paths.items() if set(m) - {"get"}}
-    assert writers == {"/api/kill-switch": ["post"]}
+    open_writes = {"/api/kill-switch", "/api/session"}
+    for path, methods in paths.items():
+        for method, operation in methods.items():
+            if method == "get" or path in open_writes:
+                continue
+            names = {p["name"] for p in operation.get("parameters", [])}
+            assert "X-Desk-CSRF" in names, f"{method} {path} is not behind the session"
 
 
 # --- origin --------------------------------------------------------------------------------

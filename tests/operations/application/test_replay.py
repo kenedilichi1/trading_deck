@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from desk.entrypoints.replay_cli import SqliteReplayEnvironments
+from desk.entrypoints.runners.replay import SqliteReplayEnvironments
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.replay import QUOTE_OFFSETS, Replay, ReplayEnvironment
@@ -179,3 +179,22 @@ def test_a_replay_database_has_one_equity_mark_per_processed_close(
         accounts = {r[0] for r in db.execute("SELECT account_id FROM equity_marks")}
     assert len(times) == len(set(times)) == summary.bars > 0  # type: ignore[attr-defined]
     assert accounts == {"marked"}
+
+
+def test_progress_is_reported_as_a_rising_fraction_and_can_abort_the_run(
+    history: ParquetBarStore, tmp_path: Path
+) -> None:
+    replay, _ = replay_of(history, ScriptedSession(), tmp_path)
+    seen: list[float] = []
+    replay.run(START, END, account_id="p1", balance=usd(10_000), progress=seen.append)
+    assert len(seen) > 2 and seen == sorted(seen)
+    assert 0 <= seen[0] < 1 and seen[-1] == 1.0
+
+    class Stop(Exception):
+        pass
+
+    def stop(fraction: float) -> None:
+        raise Stop
+
+    with pytest.raises(Stop):
+        replay.run(START, END, account_id="p2", balance=usd(10_000), progress=stop)
