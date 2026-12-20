@@ -57,5 +57,8 @@ export type RiskSaved = Schemas["RiskSaved"];
 export type PolicyChange = Schemas["PolicyChange"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type RiskChanges = Schemas["RiskChangesRequest"]["changes"];
+export type DashboardPreferences = Schemas["DashboardPreferences"];
+export type ReportSummary = Schemas["ReportSummary"];
+export type ReportDetail = Schemas["ReportDetail"];
 
 export const ACTIVE_STATUSES: readonly JobStatus[] = ["queued", "running"];

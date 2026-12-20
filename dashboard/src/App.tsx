@@ -1,34 +1,40 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
+import { PreferencesProvider } from "./lib/preferences";
 import { SessionProvider } from "./lib/session";
 import { DataPage } from "./pages/DataPage";
-import { DecisionDetailPage } from "./pages/DecisionDetailPage";
-import { DecisionsPage } from "./pages/DecisionsPage";
-import { JournalPage } from "./pages/JournalPage";
-import { JobsPage } from "./pages/JobsPage";
-import { OverviewPage } from "./pages/OverviewPage";
-import { RunPage } from "./pages/RunPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import { GetStartedPage } from "./pages/GetStartedPage";
+import { HomePage } from "./pages/HomePage";
+import { MoneyRiskPage } from "./pages/MoneyRiskPage";
+import { ResultsPage } from "./pages/ResultsPage";
+import { SafetyPage } from "./pages/SafetyPage";
 import { StrategiesPage } from "./pages/StrategiesPage";
-import { SystemPage } from "./pages/SystemPage";
 
 export function App() {
   return (
     <SessionProvider>
-      <Routes>
-        <Route element={<Shell />}>
-          <Route index element={<OverviewPage />} />
-          <Route path="decisions" element={<DecisionsPage />} />
-          <Route path="decisions/:id" element={<DecisionDetailPage />} />
-          <Route path="journal" element={<JournalPage />} />
-          <Route path="system" element={<SystemPage />} />
-          <Route path="run" element={<RunPage />} />
-          <Route path="data" element={<DataPage />} />
-          <Route path="jobs" element={<JobsPage />} />
-          <Route path="strategies" element={<StrategiesPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-        </Route>
-      </Routes>
+      <PreferencesProvider>
+        <Routes>
+          <Route element={<Shell />}>
+            <Route index element={<HomePage />} />
+            <Route path="get-started" element={<GetStartedPage />} />
+            <Route path="risk" element={<MoneyRiskPage />} />
+            <Route path="strategies" element={<StrategiesPage />} />
+            <Route path="results" element={<ResultsPage />} />
+            <Route path="data" element={<DataPage />} />
+            <Route path="safety" element={<SafetyPage />} />
+
+            {/* Friendly aliases for previous routes */}
+            <Route path="settings" element={<Navigate replace to="/risk" />} />
+            <Route path="decisions" element={<Navigate replace to="/results?source=run" />} />
+            <Route path="decisions/:id" element={<Navigate replace to="/results?source=run" />} />
+            <Route path="journal" element={<Navigate replace to="/results?source=run" />} />
+            <Route path="jobs" element={<Navigate replace to="/results?tab=activity" />} />
+            <Route path="run" element={<Navigate replace to="/strategies" />} />
+            <Route path="system" element={<Navigate replace to="/safety" />} />
+          </Route>
+        </Routes>
+      </PreferencesProvider>
     </SessionProvider>
   );
 }

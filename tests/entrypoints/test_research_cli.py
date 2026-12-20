@@ -219,7 +219,7 @@ def test_backtest_without_bars_says_what_to_fetch(
     spec = write_spec(tmp_path / "mine.yaml", name="mine")
     assert desk("backtest", str(spec)) == 1
     err = capsys.readouterr().err
-    assert "Run → Fetch data" in err and "desk data fetch" not in err
+    assert "Market data → Update" in err and "desk data fetch" not in err
 
 
 def test_backtest_refuses_an_invalid_spec(desk: Desk, capsys: pytest.CaptureFixture[str]) -> None:

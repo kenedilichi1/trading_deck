@@ -114,7 +114,7 @@ def test_same_inputs_same_results() -> None:
 
 def test_no_bars_says_what_to_fetch() -> None:
     store = FakeStore({})
-    with pytest.raises(NoBars, match=r"no EURUSD H4 bars.*Run → Fetch data"):
+    with pytest.raises(NoBars, match=r"no EURUSD H4 bars.*Market data → Update"):
         backtest_spec(
             make_spec(), store, FAKE_REGISTRY, BacktestConfig(), pair="EURUSD", policy=POLICY
         )

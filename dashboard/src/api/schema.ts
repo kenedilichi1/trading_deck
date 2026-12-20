@@ -208,6 +208,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Preferences */
+        get: operations["get_preferences_api_preferences_get"];
+        put?: never;
+        /** Save Preferences */
+        post: operations["save_preferences_api_preferences_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Reports */
+        get: operations["list_reports_api_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Report */
+        get: operations["get_report_api_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -477,6 +529,25 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** DashboardPreferences */
+        DashboardPreferences: {
+            /**
+             * Account Balance
+             * @default 100
+             */
+            account_balance: string;
+            /**
+             * Account Path
+             * @default demo
+             * @enum {string}
+             */
+            account_path: "demo" | "percent" | "cent";
+            /**
+             * Wizard Completed
+             * @default false
+             */
+            wizard_completed: boolean;
+        };
         /** DataFetchJob */
         DataFetchJob: {
             /**
@@ -645,19 +716,7 @@ export interface components {
             /** Currency */
             currency: string | null;
             /** Points */
-            points: components["schemas"]["EquityPoint"][];
-        };
-        /** EquityPoint */
-        EquityPoint: {
-            /** Balance */
-            balance: string;
-            /** Equity */
-            equity: string;
-            /**
-             * Time
-             * Format: date-time
-             */
-            time: string;
+            points: components["schemas"]["desk__operations__infrastructure__read_models__EquityPoint"][];
         };
         /** EventView */
         EventView: {
@@ -1066,6 +1125,92 @@ export interface components {
             /** Winners */
             winners: number;
         };
+        /** ReportDetail */
+        ReportDetail: {
+            /** Bars */
+            bars: number;
+            /** Baseline Comparison */
+            baseline_comparison: {
+                [key: string]: unknown;
+            } | null;
+            /** Beats Baseline */
+            beats_baseline: boolean | null;
+            /** Data Source */
+            data_source: string | null;
+            /** Equity Daily */
+            equity_daily: components["schemas"]["desk__entrypoints__api__reports__EquityPoint"][];
+            /** First Bar */
+            first_bar: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Id */
+            id: string;
+            /** Last Bar */
+            last_bar: string | null;
+            /** Limit Breaches */
+            limit_breaches: {
+                [key: string]: unknown;
+            }[];
+            /** Limit Warning */
+            limit_warning: string | null;
+            metrics: components["schemas"]["Metrics"];
+            /** Missing Trade Days Count */
+            missing_trade_days_count: number;
+            /** Pair */
+            pair: string;
+            /** Skipped */
+            skipped: {
+                [key: string]: number;
+            };
+            /** Source */
+            source: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Timeframe */
+            timeframe: string;
+            /** Trades */
+            trades: {
+                [key: string]: unknown;
+            }[];
+            /** Verdict */
+            verdict: string | null;
+            /** Version */
+            version: number | null;
+        };
+        /** ReportSummary */
+        ReportSummary: {
+            /** Bars */
+            bars: number;
+            /** Beats Baseline */
+            beats_baseline: boolean | null;
+            /** First Bar */
+            first_bar: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Id */
+            id: string;
+            /** Last Bar */
+            last_bar: string | null;
+            metrics: components["schemas"]["Metrics"];
+            /** Pair */
+            pair: string;
+            /** Source */
+            source: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Timeframe */
+            timeframe: string;
+            /** Verdict */
+            verdict: string | null;
+            /** Version */
+            version: number | null;
+        };
         /** RiskChangesRequest */
         RiskChangesRequest: {
             /** Changes */
@@ -1382,6 +1527,27 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** EquityPoint */
+        desk__entrypoints__api__reports__EquityPoint: {
+            /** Equity */
+            equity: number;
+            /** Time */
+            time: string;
+            /** Trade Date */
+            trade_date: string | null;
+        };
+        /** EquityPoint */
+        desk__operations__infrastructure__read_models__EquityPoint: {
+            /** Balance */
+            balance: string;
+            /** Equity */
+            equity: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
         };
     };
     responses: never;
@@ -1790,6 +1956,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preferences_api_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardPreferences"];
+                };
+            };
+        };
+    };
+    save_preferences_api_preferences_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardPreferences"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardPreferences"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_reports_api_reports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportSummary"][];
+                };
+            };
+        };
+    };
+    get_report_api_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportDetail"];
                 };
             };
             /** @description Validation Error */

@@ -1,16 +1,26 @@
+import "@mantine/core/styles.css";
+import "@mantine/charts/styles.css";
+import "@mantine/notifications/styles.css";
+import "./styles.css";
+
+import { MantineProvider } from "@mantine/core";
+import { Notifications } from "@mantine/notifications";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import { App } from "./App";
-import "./styles.css";
+import { deskTheme } from "./theme";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("index.html has no #root element");
 
 createRoot(root).render(
   <StrictMode>
-    <HashRouter>
-      <App />
-    </HashRouter>
+    <MantineProvider theme={deskTheme} defaultColorScheme="auto">
+      <Notifications position="bottom-right" autoClose={5000} />
+      <HashRouter>
+        <App />
+      </HashRouter>
+    </MantineProvider>
   </StrictMode>,
 );
