@@ -2,7 +2,7 @@
 into paths: `desk` is runtime/desk.db and `replay:<name>` is runtime/replays/<name>.db."""
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,14 +29,17 @@ class ResolvedRun:
 
 
 class RunCatalog:
-    def __init__(self, runtime_dir: Path) -> None:
+    def __init__(self, runtime_dir: Path, *, desk_flag: Callable[[], Path] | None = None) -> None:
+        """`desk_flag` gives the desk's kill-switch flag, the one the risk policy names. It is
+        read on every lookup so a policy change is picked up without a restart."""
         self._root = runtime_dir
+        self._desk_flag = desk_flag or (lambda: runtime_dir / "KILL")
 
     def runs(self) -> list[ResolvedRun]:
         found: list[ResolvedRun] = []
         desk = self._root / "desk.db"
         if _is_plain_file(desk):
-            found.append(ResolvedRun(DESK_RUN, "desk", desk, self._root / "KILL", "desk"))
+            found.append(ResolvedRun(DESK_RUN, "desk", desk, self._desk_flag(), "desk"))
         replays = self._root / "replays"
         if replays.is_dir():
             for db in sorted(replays.glob("*.db")):

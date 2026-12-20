@@ -12,6 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from desk.entrypoints.api.app import DEFAULT_PORT, DEFAULT_RUNTIME, create_app
+from desk.risk.infrastructure.policy_file import (
+    RISK_POLICY_PATH,
+    RiskPolicyError,
+    kill_flag_path,
+    load_risk_policy,
+)
 
 LOOPBACK = "127.0.0.1"
 
@@ -22,6 +28,19 @@ def _uvicorn(app: Any, host: str, port: int) -> None:
     import uvicorn
 
     uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+def desk_flag_from_policy(policy_path: Path, runtime_dir: Path) -> Callable[[], Path]:
+    """The desk's kill flag as the risk policy names it, the same file the desk and
+    `desk kill` use. Falls back to runtime/KILL only when the policy can't be loaded."""
+
+    def flag() -> Path:
+        try:
+            return kill_flag_path(load_risk_policy(policy_path))
+        except RiskPolicyError:
+            return runtime_dir / "KILL"
+
+    return flag
 
 
 def register(
@@ -49,7 +68,12 @@ def register(
 
 
 def _run(args: argparse.Namespace, runtime_dir: Path, serve: Serve) -> int:
-    app = create_app(runtime_dir=runtime_dir, port=args.port, extra_origins=args.dev_origin)
+    app = create_app(
+        runtime_dir=runtime_dir,
+        port=args.port,
+        extra_origins=args.dev_origin,
+        desk_flag=desk_flag_from_policy(RISK_POLICY_PATH, runtime_dir),
+    )
     if args.openapi is not None:
         args.openapi.parent.mkdir(parents=True, exist_ok=True)
         args.openapi.write_text(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")

@@ -6,6 +6,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from desk.entrypoints.api.runs import RunCatalog
+from desk.entrypoints.dashboard_cli import desk_flag_from_policy
+from desk.risk.infrastructure.policy_file import RISK_POLICY_PATH
 from tests.entrypoints.api.api_fixtures import ACCOUNT, RUN, Runtime, make_client, make_desk_db
 
 
@@ -80,3 +83,26 @@ def test_a_symlink_out_of_the_replays_directory_is_not_a_run(
     (runtime.replays / "link.db").symlink_to(outside)
     ids = [r["id"] for r in make_client(runtime).get("/api/runs").json()]
     assert ids == [RUN]
+
+
+def test_desk_run_uses_the_flag_the_risk_policy_names(tmp_path: Path) -> None:
+    (tmp_path / "desk.db").write_bytes(b"")
+    custom = tmp_path / "elsewhere" / "STOP"
+    catalog = RunCatalog(tmp_path, desk_flag=lambda: custom)
+    desk = catalog.resolve("desk")
+    assert desk is not None and desk.flag == custom
+
+
+def test_dashboard_reads_the_desk_flag_from_the_policy(tmp_path: Path) -> None:
+    policy = tmp_path / "risk.yaml"
+    custom = tmp_path / "volume" / "KILL_FLAG"
+    policy.write_text(
+        RISK_POLICY_PATH.read_text().replace("flag_file: runtime/KILL", f"flag_file: {custom}")
+    )
+    assert desk_flag_from_policy(policy, tmp_path)() == custom
+
+
+def test_unreadable_policy_falls_back_to_runtime_kill(tmp_path: Path) -> None:
+    broken = tmp_path / "risk.yaml"
+    broken.write_text("account_mode: [demo\n")
+    assert desk_flag_from_policy(broken, tmp_path)() == tmp_path / "KILL"

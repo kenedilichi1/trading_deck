@@ -68,10 +68,11 @@ def create_app(
     port: int = DEFAULT_PORT,
     extra_origins: Iterable[str] = (),
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    desk_flag: Callable[[], Path] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None)
     install_origin_check(app, own_origins(port, extra_origins))
-    catalog = RunCatalog(runtime_dir)
+    catalog = RunCatalog(runtime_dir, desk_flag=desk_flag)
     store = ParquetBarStore(data_root)
 
     def load_policy() -> tuple[RiskPolicy | None, str | None]:

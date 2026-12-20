@@ -149,6 +149,14 @@ Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal
 - `order_status == "never_seen"` must not mark an in-flight cTrader order as rejected straight away. Add a grace period and retries before concluding.
 - A restart after a missed 17:00 New York roll resets the day-start equity at restart, so losses taken while the desk was down get a fresh daily budget. Reconstruct the day-start equity from the broker's history instead.
 
+- From the M3 review:
+  - The dashboard refreshes the overview, kill-switch banner and gauges every few seconds; today it loads them once.
+  - Decide where the dashboard runs next to the dockerised desk, so only one side opens `desk.db`. Engaging writes to it.
+  - Open positions should show the current tightened stop, drop positions already closed by a fill, and add per-position unrealised P&L (this needs stored quotes).
+  - When the risk policy can't be read, the gauges should say so instead of "No limit data yet".
+  - Allow engaging the desk's kill switch from the dashboard even before `desk.db` exists.
+  - Format bar prices with the instrument's digits; JPY pairs need 3.
+
 ## M6 — carried from the M1 reviews
 
 - A permanent "random data must lose" test: every baseline on pure random walks has no significant positive expectancy after costs.
