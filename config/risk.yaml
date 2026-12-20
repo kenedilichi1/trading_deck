@@ -9,8 +9,8 @@ allowed_pairs:              # add a pair only after the current set holds up on 
   - EURUSD
 
 per_trade:
-  risk_pct: 0.5             # % of account equity risked per trade
-  max_risk_pct: 1.0         # hard ceiling per trade
+  risk_pct: 1.25             # % of account equity risked per trade
+  max_risk_pct: 1.25         # hard ceiling per trade
   require_stop_loss: true   # cannot be turned off
 
 loss_limits:
@@ -23,7 +23,7 @@ exposure:
   max_open_trades: 3               # OWNER-TODO
 
 news_blackout:
-  impact: high                     # releases at or above this impact
+  impact: medium                   # releases at or above this impact
   minutes_before: 30               # OWNER-TODO
   minutes_after: 30                # OWNER-TODO
 
@@ -33,3 +33,5 @@ shock:
 
 kill_switch:
   flag_file: runtime/KILL          # if this file exists, the desk opens nothing new
+leverage:
+  max_leverage: 30

@@ -31,9 +31,7 @@ def test_committed_policy_loads_in_demo_mode() -> None:
 
 
 def test_duplicate_key_is_rejected(tmp_path: Path) -> None:
-    text = committed_text().replace(
-        "  max_risk_pct: 1.0", "  max_risk_pct: 1.0\n  max_risk_pct: 50"
-    )
+    text = committed_text().replace("per_trade:\n", "per_trade:\n  max_risk_pct: 50\n", 1)
     assert text.count("max_risk_pct:") == 2
     with pytest.raises(RiskPolicyError, match="duplicate"):
         load_risk_policy(write_policy(tmp_path, text))
