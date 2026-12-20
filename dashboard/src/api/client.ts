@@ -1,12 +1,21 @@
 import type {
+  AuditEntry,
   BarsView,
   DecisionDetail,
   DecisionsPage,
   EquityCurve,
   GetResponse,
+  Job,
+  JobRequest,
   KillSwitchState,
   Outcome,
   Overview,
+  RiskChanges,
+  RiskPreview,
+  RiskSaved,
+  RiskSettingsView,
+  SessionStatus,
+  StrategiesView,
   SystemView,
   TradesView,
 } from "./types";
@@ -21,6 +30,13 @@ export class ApiError extends Error {
   }
 }
 
+let csrf: string | null = null;
+
+/** The CSRF value of the session; kept in memory only, never stored. */
+export function setCsrf(value: string | null): void {
+  csrf = value;
+}
+
 type Query = Record<string, string | number | undefined>;
 
 function withQuery(path: string, query: Query): string {
@@ -32,10 +48,27 @@ function withQuery(path: string, query: Query): string {
   return text === "" ? path : `${path}?${text}`;
 }
 
+/** FastAPI's 422 for a malformed body is a list of `{loc, msg}`. */
+function validationText(items: unknown[]): string {
+  const lines = items.map((item) => {
+    const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+    const where = Array.isArray(loc)
+      ? loc
+          .filter((part) => part !== "body")
+          .map(String)
+          .join(".")
+      : "";
+    const what = typeof msg === "string" ? msg : "invalid";
+    return where === "" ? what : `${where}: ${what}`;
+  });
+  return lines.join("; ");
+}
+
 async function detailOf(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) return validationText(body.detail as unknown[]);
   } catch {
     // not JSON: fall through to the status text
   }
@@ -68,7 +101,32 @@ export interface BarsQuery {
   end?: string;
 }
 
+const JSON_HEADERS = { "content-type": "application/json" };
+
+/** A write that needs the session: the cookie goes along by itself, the CSRF value is added. */
+function write<T>(path: string, body: unknown): Promise<T> {
+  const headers: Record<string, string> = { ...JSON_HEADERS };
+  if (csrf !== null) headers["X-Desk-CSRF"] = csrf;
+  return request<T>(path, { method: "POST", headers, body: JSON.stringify(body) });
+}
+
 export const api = {
+  session: () => request<SessionStatus>("/api/session"),
+  openSession: (token: string) =>
+    request<SessionStatus>("/api/session", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ token }),
+    }),
+  strategies: () => request<StrategiesView>("/api/strategies"),
+  jobs: (limit = 50) => request<Job[]>(withQuery("/api/jobs", { limit })),
+  startJob: (job: JobRequest) => write<Job>("/api/jobs", job),
+  cancelJob: (id: string) => write<Job>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  riskSettings: () => request<RiskSettingsView>("/api/settings/risk"),
+  previewRisk: (changes: RiskChanges) => write<RiskPreview>("/api/settings/risk/preview", { changes }),
+  saveRisk: (changes: RiskChanges, confirmation: string) =>
+    write<RiskSaved>("/api/settings/risk", { changes, confirmation }),
+  riskAudit: () => request<AuditEntry[]>("/api/settings/risk/audit"),
   runs: () => request<GetResponse<"/api/runs">>("/api/runs"),
   overview: (run: string) =>
     request<Overview>(withQuery("/api/overview", { run })),

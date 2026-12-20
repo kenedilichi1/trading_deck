@@ -8,6 +8,7 @@ export interface Call {
   method: string;
   url: URL;
   body: unknown;
+  headers: Headers;
 }
 
 export interface Reply {
@@ -26,7 +27,7 @@ export function mockApi(routes: Record<string, Route>): Call[] {
       const url = new URL(input, "http://localhost");
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null;
-      const call: Call = { method, url, body };
+      const call: Call = { method, url, body, headers: new Headers(init?.headers) };
       calls.push(call);
       const route = routes[`${method} ${url.pathname}`];
       const reply: Reply = route === undefined ? { status: 404, body: { detail: "no route" } } : typeof route === "function" ? route(call) : route;
@@ -41,6 +42,12 @@ export function mockApi(routes: Record<string, Route>): Call[] {
   );
   return calls;
 }
+
+/** The reply of `GET /api/session` when the owner opened the link `desk dashboard` printed. */
+export const SESSION_CSRF = "csrf-1";
+export const withSession = {
+  "GET /api/session": { body: { active: true, csrf: SESSION_CSRF } },
+};
 
 export function renderAt(ui: ReactElement, path = `/?run=${encodeURIComponent(RUN_ID)}`) {
   return render(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>);
