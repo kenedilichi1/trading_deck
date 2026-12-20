@@ -1,0 +1,23 @@
+name: turtle_soup
+version: 1
+source: "Turtle Soup (Raschke & Connors, Street Smarts 1995): fade a failed break of the 20-bar low/high. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)"
+pairs: [EURUSD]
+timeframe: H1
+direction: both
+entry:
+  block: turtle_soup
+  params: {lookback: 20, min_gap: 4, variant: same_bar}
+filters: []
+stop:
+  block: fixed_pips
+  params: {pips: 10}
+exits:
+  - block: fixed_rr_target
+    params: {r_multiple: 5.0}
+  - block: time_stop
+    params: {bars: 120}
+tunable:
+  entry.params.lookback: [10, 40]
+  entry.params.min_gap: [3, 8]
+  exits.0.params.r_multiple: [5.0, 10.0]
+missing_blocks: []

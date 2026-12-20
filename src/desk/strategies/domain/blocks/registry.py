@@ -1,4 +1,4 @@
-"""The 26 building blocks by name. Must match the catalogue in strategies/PROMPT.md
+"""The 27 building blocks by name. Must match the catalogue in strategies/PROMPT.md
 exactly (names, kinds, params, defaults); tests/strategies/domain/blocks/test_registry.py
 checks this.
 """
@@ -137,6 +137,16 @@ _DEFINITIONS: Final = (
         "close crosses above/below a long MA; holds the direction while it stays there",
         provides=_SIGNALS,
         lookback=lambda p, tf: _ma_bars(p.period, p.ma_type) + 1,
+    ),
+    _define(
+        "turtle_soup",
+        "entry",
+        entries.TurtleSoupParams,
+        entries.TurtleSoup,
+        "price breaks the N-bar low/high (made at least min_gap bars ago), then closes "
+        "back inside: same bar, or the next bar for plus_one",
+        provides=_SIGNALS,
+        lookback=lambda p, tf: p.lookback + 2,
     ),
     # Filters
     _define(
