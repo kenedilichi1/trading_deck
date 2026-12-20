@@ -7,19 +7,24 @@ One position per strategy at a time. For each bar i:
    the bid open; short: above the ask open), so the entry bar can never gap through its own
    stop; otherwise, or when the stop is not finite (a block's warm-up NaN), the signal is
    skipped as invalid_stop. A stop closer than min_stop_pips is skipped as stop_too_close.
-   Units are sized so a full stop-out (no gap) costs at most risk_pct of equity after
-   slippage and both commissions, and the notional is at most max_leverage x equity.
+   Units come from risk.domain.sizing.size_position (the risk manager's Decimal formula):
+   a full stop-out (no gap) costs at most risk_pct of equity after slippage and both
+   commissions, and the notional is at most max_leverage x equity.
 2. Intrabar, while open: gap through the stop, then the stop, then the target. A stop and a
    target in one bar: the stop is assumed first. A bar that opens beyond the target fills
    at the target, not the better open (conservative), or at the bar's worst traded price
    (bid low for a long, ask high for a short) if the whole bar is beyond the target, so
    every fill is a price the bar traded.
-3. At the close: an open trade on the last bar ends with `end_of_data`; otherwise the exits
-   run in spec order (stops only tighten, the nearest target wins, any `close` exits at the
-   next open). If the position will be flat at the next open (flat now, or a `close` just
-   issued), a signal queues an entry for that open, after the exit: a reversal enters at
-   the same open. A signal while the position stays open is skipped as in_position.
-4. Equity is marked to market at the close.
+3. At the close: an open trade on the last bar ends with `end_of_data`, at the close less
+   slippage like any other market exit. Otherwise StrategySession decides, the same code the
+   live desk runs (strategies/domain/session.py): the exits run in spec order (stops only
+   tighten, the nearest target wins, any `close` exits at the next open). If the position
+   will be flat at the next open (flat now, or a `close` just issued), a signal queues an
+   entry for that open, after the exit: a reversal enters at the same open. A signal while
+   the position stays open is skipped as in_position. The engine keeps fills, intrabar
+   handling, sizing, costs and metrics.
+4. Equity is marked to market at the close. With a policy, the loss-limit guard takes that
+   equity first and may block the entry the close decided (loss_limits.py).
 
 Longs exit on bid prices, shorts on ask prices. Signals and blocks see bars[0..i] only through
 their own causal code; the engine reads bar i's prices only once bar i is under way.
@@ -27,26 +32,32 @@ their own causal code; the engine reads bar i's prices only once bar i is under 
 
 import math
 from collections.abc import Callable
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
 
 from desk.market_data.domain.instrument import Instrument
 from desk.research.domain.config import BacktestConfig
+from desk.research.domain.loss_limits import LossLimitGuard
 from desk.research.domain.metrics import compute_metrics
 from desk.research.domain.position import OpenPosition
 from desk.research.domain.result import BacktestResult, SkippedSignal, Trade
-from desk.research.domain.sizing import position_units, quote_to_account, stop_out_loss_per_unit
+from desk.research.domain.sizing import quote_to_account
+from desk.risk.domain.policy import RiskPolicy
+from desk.risk.domain.sizing import size_position
+from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
-from desk.strategies.domain.blocks.base import (
-    ExitInstruction,
-    MarketContext,
-    PreparedExit,
-    PreparedStop,
+from desk.strategies.domain.blocks.base import TradeState
+from desk.strategies.domain.session import (
+    BarDecision,
+    EntryIntent,
+    PreparedBars,
+    SessionState,
+    StrategySession,
 )
-from desk.strategies.domain.entry_signals import permitted_entries
 from desk.strategies.domain.spec import Strategy
 
 UNITS_PER_LOT = 100_000
@@ -54,28 +65,43 @@ UNITS_PER_LOT = 100_000
 EPSILON = 1e-9
 
 
+@dataclass(frozen=True)
+class CloseDecision:
+    """One close decision the engine took from the session, for parity tests and audits."""
+
+    index: int
+    position: TradeState | None  # the open trade the session saw (None on the last bar)
+    state: SessionState  # the session state going in
+    decision: BarDecision
+
+
 def run_backtest(
-    strategy: Strategy, bars: pd.DataFrame, instrument: Instrument, config: BacktestConfig
+    strategy: Strategy,
+    bars: pd.DataFrame,
+    instrument: Instrument,
+    config: BacktestConfig,
+    trace: list[CloseDecision] | None = None,
+    policy: RiskPolicy | None = None,
 ) -> BacktestResult:
-    """Simulate `strategy` on a validated bar frame. Results are net of all costs."""
+    """Simulate `strategy` on a validated bar frame. Results are net of all costs. Every
+    close decision is appended to `trace`, if given. With a `policy`, its loss limits block
+    new entries as the live loop does (loss_limits.py); without one there are no limits."""
     if bars.empty:
         raise ValueError("no bars to backtest")
     rate = quote_to_account(instrument, config.account_currency)
-    ctx = MarketContext(bars=bars, instrument=instrument, timeframe=strategy.spec.timeframe)
-    entries = strategy.entry.entries(ctx)
-    permitted = permitted_entries(strategy, ctx, entries)
-    prepared = replace(ctx, entries=entries)
+    session = StrategySession(strategy, instrument, strategy.spec.timeframe)
     sim = _Simulation(
         bars=bars,
         instrument=instrument,
         config=config,
         rate=rate,
-        stop_rule=strategy.stop.prepare(prepared),
-        exits=[e.prepare(prepared) for e in strategy.exits],
-        exit_names=strategy.exit_names,
+        prepared=session.prepare(bars),
+        trace=trace,
+        guard=_guard(policy, config, bars),
+        duration=strategy.spec.timeframe.duration,
     )
     for i in range(len(bars)):
-        sim.step(i, bool(permitted.long[i]), bool(permitted.short[i]))
+        sim.step(i)
 
     index = bars.index
     assert isinstance(index, pd.DatetimeIndex)
@@ -89,13 +115,25 @@ def run_backtest(
         equity=equity,
         in_market=sim.in_market,
         metrics=compute_metrics(sim.trades, equity, sim.in_market),
+        breaches=tuple(sim.guard.breaches) if sim.guard is not None else (),
     )
 
 
-def _signal_side(go_long: bool, go_short: bool) -> Side | None:
-    if go_long and go_short:
+def _guard(
+    policy: RiskPolicy | None, config: BacktestConfig, bars: pd.DataFrame
+) -> LossLimitGuard | None:
+    if policy is None:
         return None
-    return Side.BUY if go_long else Side.SELL
+    index = bars.index
+    assert isinstance(index, pd.DatetimeIndex)
+    return LossLimitGuard(
+        policy, config.account_currency, config.start_equity, index[0].to_pydatetime()
+    )
+
+
+def _decimal(value: float) -> Decimal:
+    """A float price or amount as a Decimal, rounded to 1e-10 so float noise doesn't leak."""
+    return Decimal(repr(round(value, 10)))
 
 
 class _Simulation:
@@ -105,13 +143,12 @@ class _Simulation:
         instrument: Instrument,
         config: BacktestConfig,
         rate: Callable[[float], float],
-        stop_rule: PreparedStop,
-        exits: list[PreparedExit],
-        exit_names: tuple[str, ...],
+        prepared: PreparedBars,
+        trace: list[CloseDecision] | None,
+        guard: LossLimitGuard | None,
+        duration: timedelta,
     ) -> None:
-        index = bars.index
-        assert isinstance(index, pd.DatetimeIndex)
-        self.times = [t.to_pydatetime() for t in index]
+        self.times = prepared.times
         self.col = {name: bars[name].to_numpy(dtype=np.float64) for name in bars.columns}
         self.n = len(bars)
         self.instrument = instrument
@@ -119,37 +156,44 @@ class _Simulation:
         self.slippage = config.costs.slippage_pips * float(instrument.pip_size)
         self.min_stop = config.min_stop_pips * float(instrument.pip_size)
         self.rate = rate  # account currency per unit of quote currency, at a price
-        self.stop_rule = stop_rule
-        self.exits = exits
-        self.exit_names = exit_names
+        self.prepared = prepared
+        self.session_state = SessionState()
+        self.trace = trace
+        self.guard = guard
+        self.duration = duration
 
         self.balance = float(config.start_equity)
         self.position: OpenPosition | None = None
-        self.pending_entry: tuple[int, Side] | None = None
+        self.pending_entry: EntryIntent | None = None
         self.pending_close: str | None = None
         self.trades: list[Trade] = []
         self.skipped: list[SkippedSignal] = []
         self.equity: list[float] = []
         self.in_market = np.zeros(self.n, dtype=np.bool_)
 
-    def step(self, i: int, go_long: bool, go_short: bool) -> None:
+    def step(self, i: int) -> None:
         self._at_open(i)
         self.in_market[i] = self.position is not None
         if self.position is not None:
             self._intrabar(i, self.position)
+        trade = None
         if self.position is not None:
             if i == self.n - 1:
-                close = self.col["bid_close" if self.position.is_long else "ask_close"][i]
-                self._exit(i, float(close), "end_of_data")
+                self._exit(
+                    i, self._market_exit_price(i, self.position.is_long, "close"), "end_of_data"
+                )
             else:
-                self._at_close(i, self.position)
-        if self.position is None or self.pending_close is not None:
-            # Flat at the next open (an exit at this close fills first), so a signal at
-            # this close can enter there: a reversal enters at the same open.
-            self._queue_entry(i, go_long, go_short)
-        elif go_long or go_short:
-            self._skip(i, _signal_side(go_long, go_short), "in_position")
-        self.equity.append(self._mark(i))
+                trade = self.position.state()
+        decision = self.prepared.decide(i, trade, self.session_state)
+        if self.trace is not None:
+            self.trace.append(CloseDecision(i, trade, self.session_state, decision))
+        self.session_state = decision.state
+        equity = self._mark(i)
+        if self.guard is not None:
+            # As the live loop: the book takes the close's equity before the entry is judged.
+            self.guard.mark(equity, self.times[i] + self.duration)
+        self._apply(decision)
+        self.equity.append(equity)
 
     # --- the open -------------------------------------------------------------------------
 
@@ -158,21 +202,23 @@ class _Simulation:
             reason, self.pending_close = self.pending_close, None
             self._exit(i, self._market_exit_price(i, self.position.is_long), reason)
         if self.pending_entry is not None:
-            (signal_index, side), self.pending_entry = self.pending_entry, None
-            self._enter(i, signal_index, side)
+            intent, self.pending_entry = self.pending_entry, None
+            self._enter(i, intent)
 
-    def _market_exit_price(self, i: int, long: bool) -> float:
+    def _market_exit_price(self, i: int, long: bool, at: str = "open") -> float:
+        """A market exit at the bar's `at` price ("open" or "close"), slippage against us."""
         if long:
-            return float(self.col["bid_open"][i]) - self.slippage
-        return float(self.col["ask_open"][i]) + self.slippage
+            return float(self.col[f"bid_{at}"][i]) - self.slippage
+        return float(self.col[f"ask_{at}"][i]) + self.slippage
 
-    def _enter(self, i: int, signal_index: int, side: Side) -> None:
+    def _enter(self, i: int, intent: EntryIntent) -> None:
+        side, signal_index = intent.side, intent.signal_index
         long = side is Side.BUY
         if long:
             fill = float(self.col["ask_open"][i]) + self.slippage
         else:
             fill = float(self.col["bid_open"][i]) - self.slippage
-        stop = float(self.stop_rule.initial_stop(signal_index, side, fill))
+        stop = intent.stop_for(fill)
         # The stop must lie beyond the price the position would exit at right now (bid
         # open for a long, ask open for a short); a stop inside the spread is refused.
         exit_side_open = float(self.col["bid_open" if long else "ask_open"][i])
@@ -182,22 +228,22 @@ class _Simulation:
         if abs(fill - stop) < self.min_stop - EPSILON:
             self._skip(signal_index, side, "stop_too_close")
             return
-        loss_per_unit = stop_out_loss_per_unit(
-            fill,
-            stop,
-            slippage=self.slippage,
-            commission_per_unit=self._commission(1),
-            rate=self.rate,
+        costs = self.config.costs
+        sizing = size_position(
+            self.instrument,
+            side=side,
+            entry=_decimal(fill),
+            stop=_decimal(stop),
+            equity=Money(amount=_decimal(self.balance), currency=self.config.account_currency),
+            risk_pct=Decimal(str(self.config.risk_pct)),
+            multiplier=Decimal(1),
+            max_leverage=Decimal(str(self.config.max_leverage)),
+            slippage_pips=Decimal(str(costs.slippage_pips)),
+            commission_per_lot=Decimal(str(costs.commission_per_lot)),
+            min_stop_pips=Decimal(0),  # the min-stop check above is the engine's
         )
-        units = position_units(
-            self.balance,
-            self.config.risk_pct,
-            loss_per_unit,
-            notional_per_unit=fill * self.rate(fill),
-            max_leverage=self.config.max_leverage,
-            unit_step=self.instrument.unit_step,
-        )
-        if units < self.instrument.min_units:
+        units = sizing.units
+        if sizing.rejection is not None:
             self._skip(signal_index, side, "size_below_minimum")
             return
         commission = self._commission(units)
@@ -238,36 +284,28 @@ class _Simulation:
 
     # --- the close ------------------------------------------------------------------------
 
-    def _at_close(self, i: int, pos: OpenPosition) -> None:
-        if pos.is_long:
-            pos.best_price = max(pos.best_price, float(self.col["bid_high"][i]))
-            price = float(self.col["bid_close"][i])
+    def _apply(self, decision: BarDecision) -> None:
+        """Apply the session's decision at this close: it takes effect from the next bar."""
+        pos = self.position
+        if pos is not None:
+            if decision.best_price is not None:
+                pos.best_price = decision.best_price
+            if decision.stop is not None:
+                pos.stop = decision.stop
+            if decision.target is not None:
+                pos.target = decision.target
+            if decision.close_reason is not None:
+                self.pending_close = decision.close_reason
+        for skip in decision.skips:
+            self.skipped.append(SkippedSignal(skip.time, skip.side, skip.reason))
+        entry = decision.entry
+        if entry is None:
+            return
+        blocked = self.guard.block_reason() if self.guard is not None else None
+        if blocked is None:
+            self.pending_entry = entry
         else:
-            pos.best_price = min(pos.best_price, float(self.col["ask_low"][i]))
-            price = float(self.col["ask_close"][i])
-        state = pos.state()
-        instructions = [e.on_close(i, state) for e in self.exits]
-        self._apply(pos, instructions, price)
-
-    def _apply(self, pos: OpenPosition, instructions: list[ExitInstruction], price: float) -> None:
-        stops = [s for x in instructions if x.stop is not None and math.isfinite(s := x.stop)]
-        if stops:
-            pos.stop = max(pos.stop, *stops) if pos.is_long else min(pos.stop, *stops)
-        targets = [t for x in instructions if x.target is not None and math.isfinite(t := x.target)]
-        if targets:
-            pos.target = min(targets, key=lambda t: abs(t - price))
-        for name, x in zip(self.exit_names, instructions, strict=True):
-            if x.close:
-                self.pending_close = x.reason or name
-                break
-
-    def _queue_entry(self, i: int, go_long: bool, go_short: bool) -> None:
-        if go_long and go_short:
-            self._skip(i, None, "both_directions")
-        elif go_long:
-            self.pending_entry = (i, Side.BUY)
-        elif go_short:
-            self.pending_entry = (i, Side.SELL)
+            self._skip(entry.signal_index, entry.side, blocked)
 
     # --- bookkeeping ----------------------------------------------------------------------
 

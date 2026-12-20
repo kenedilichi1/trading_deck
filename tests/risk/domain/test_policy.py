@@ -53,3 +53,23 @@ def test_unknown_key_is_rejected() -> None:
     raw["per_trade"]["risk_pctt"] = 0.5
     with pytest.raises(ValidationError):
         RiskPolicy.model_validate(raw)
+
+
+def test_leverage_cap_is_unset_until_the_owner_adds_it() -> None:
+    raw = raw_policy()
+    raw.pop("leverage", None)
+    assert RiskPolicy.model_validate(raw).leverage.max_leverage is None
+
+
+def test_leverage_cap_when_set_is_an_exact_decimal() -> None:
+    raw = raw_policy()
+    raw["leverage"] = {"max_leverage": 30}
+    assert RiskPolicy.model_validate(raw).leverage.max_leverage == Decimal(30)
+
+
+@pytest.mark.parametrize("value", [0, -5, 501, "NaN"])
+def test_unsafe_leverage_caps_are_rejected(value: object) -> None:
+    raw = raw_policy()
+    raw["leverage"] = {"max_leverage": value}
+    with pytest.raises(ValidationError):
+        RiskPolicy.model_validate(raw)

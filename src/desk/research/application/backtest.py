@@ -1,5 +1,6 @@
 """Backtest use cases: run a spec on stored or given bars, and compare it with the baselines."""
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -75,6 +76,27 @@ class BacktestRun:
         warnings = [w for w in (self._missing_days_warning(), self._cost_warning()) if w]
         return "; ".join(warnings) or None
 
+    @property
+    def limit_warning(self) -> str | None:
+        """One line when the policy's loss limits were hit in the run, or None."""
+        breaches = self.result.breaches
+        if not breaches:
+            return None
+        counts = Counter(b.limit for b in breaches)
+        parts = [
+            f"{counts[limit]} {label}"
+            for limit, label in (
+                ("daily", "daily"),
+                ("weekly", "weekly"),
+                ("drawdown", "drawdown (kill switch)"),
+            )
+            if counts[limit]
+        ]
+        return (
+            f"loss limits hit: {', '.join(parts)}, first at {breaches[0].time.isoformat()};"
+            " new entries were blocked and open positions kept their stops"
+        )
+
     def _cost_warning(self) -> str | None:
         sources = set((self.data_source or "").split(", "))
         doubtful = sorted(sources & ASSUMED_COST_SOURCES)
@@ -134,12 +156,11 @@ def backtest_bars(
     start: datetime | None = None,
     end: datetime | None = None,
     data_source: str | None = None,
-    policy: RiskPolicy | None = None,
+    policy: RiskPolicy,
 ) -> BacktestRun:
-    """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. With a
-    `policy`, a config risking more per trade than its max_risk_pct is refused."""
-    if policy is not None:
-        check_risk(config, policy)
+    """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. A config
+    risking more per trade than the policy's max_risk_pct is refused (RiskAbovePolicy)."""
+    check_risk(config, policy)
     instrument = get_instrument(pair)
     unmet = check_spec(spec, registry).unmet_data
     if unmet:
@@ -163,7 +184,7 @@ def backtest_bars(
         last_bar=index[-1].to_pydatetime(),
         bars=len(bars),
         data_hash=bars_hash(bars),
-        result=run_backtest(strategy, bars, instrument, config),
+        result=run_backtest(strategy, bars, instrument, config, policy=policy),
         missing_days=tuple(missing_trade_days(index, window_start, window_end)),
         data_source=data_source,
     )
@@ -210,12 +231,22 @@ def backtest_spec(
     start: datetime | None = None,
     end: datetime | None = None,
     data_source: str | None = None,
+    policy: RiskPolicy,
 ) -> BacktestRun:
+    check_risk(config, policy)  # before any data is read
     bars = read_bars(store, pair, spec, start, end)
     if data_source is None:
         data_source = stored_sources(store, pair, start, end)
     return backtest_bars(
-        spec, bars, pair, registry, config, start=start, end=end, data_source=data_source
+        spec,
+        bars,
+        pair,
+        registry,
+        config,
+        start=start,
+        end=end,
+        data_source=data_source,
+        policy=policy,
     )
 
 
@@ -225,14 +256,18 @@ def compare_with_baselines(
     baselines: Sequence[StrategySpec],
     registry: Mapping[str, BlockDefinition],
     config: BacktestConfig,
+    *,
+    policy: RiskPolicy,
 ) -> BaselineComparison:
     """Run each baseline with the run's pair and timeframe on the same bars; the best by net
-    P&L is the one to beat. Baselines needing unavailable data are left out."""
+    P&L is the one to beat. Baselines needing unavailable data are left out. The baselines
+    run under the same risk ceiling as the candidate."""
+    check_risk(config, policy)
     nets: dict[str, float] = {}
     for baseline in baselines:
         if not _comparable(baseline, run, registry):
             continue
-        result = backtest_bars(baseline, bars, run.pair, registry, config)
+        result = backtest_bars(baseline, bars, run.pair, registry, config, policy=policy)
         nets[baseline.name] = result.result.metrics.net_pnl
     best = max(sorted(nets), key=lambda name: nets[name], default=None)
     candidate_net = run.result.metrics.net_pnl

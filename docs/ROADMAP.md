@@ -69,6 +69,32 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
 
+## M2 — Risk + execution + journal
+
+Design contract: [M2-DESIGN.md](M2-DESIGN.md). Branch `m2-risk-execution-journal`. Test-first throughout.
+
+- [x] Contracts: design doc, `operations` context, migration 0002 (risk books, order intents, account-scoped events), optional `leverage.max_leverage` in the policy (unset means no trading), agents denied `desk kill --clear` (pm)
+- [x] **A. Risk** (backend): `RiskBook`, `evaluate` (all checks, Decimal sizing, per-currency exposure), `MarketEvents` port with a no-events adapter, SQLite risk-book repository, kill switch adapter (flag file plus events), `desk kill` CLI module
+- [x] **B. Execution** (backend): `OrderIntent`, SQLite intent repository, `Executor` (verify and tighten the stop after the fill, close if the stop is missing, reconcile), Broker `order_status`, close-at-market for levels already through the market
+- [x] **C. Session** (quant): `StrategySession` extracted from the engine, with no behaviour change to backtests; `end_of_data` slippage; holidays; risk ceiling on every backtest entry point
+- [x] **D. Operations** (after A to C): `DeskLoop`, `Replay`, `desk replay`, the parity test against the backtest, backtest loss-limit simulation, engine sizing through the risk domain
+- [x] Combined risk review: two blockers fixed test-first (resumed orders are re-evaluated; the drawdown is checked at every close); risk-officer APPROVE
+- [ ] Owner demo + go/no-go for M3
+
+### M2 demo (for the owner, about 15 minutes)
+
+0. Add the leverage cap to `config/risk.yaml` (only you can). Until then every trade is refused:
+   ```yaml
+   leverage:
+     max_leverage: 30
+   ```
+1. `make check`: green (1237 tests).
+2. `uv run desk check`: shows the leverage cap you set.
+3. `uv run desk kill --reason "demo"`, then `uv run desk kill --status` shows ENGAGED. `uv run desk kill --clear` asks you to type CLEAR; type it to clear the switch.
+4. With M1 data fetched: `uv run desk replay strategies/baselines/london_breakout.yaml --start 2024-01-01 --end 2024-03-31`. Read the summary: trades, P&L, decisions by outcome (taken or blocked, and why), and events.
+5. Optional: open `runtime/replays/<id>.db` in a SQLite viewer to see the `decisions`, `order_intents`, `fills` and `events` tables.
+6. Compare with `uv run desk backtest strategies/baselines/london_breakout.yaml --start 2024-01-01 --end 2024-03-31`. Trades should match the replay closely.
+
 ## M1 — notes carried from M0
 
 - Market history goes in Parquet files under `data/`, not SQLite. SQLite holds desk state only.
@@ -96,6 +122,12 @@ Expectations: classic baselines on EUR/USD after realistic costs are often flat 
   - The broker's own minimum stop distance is checked against the bid (long) or ask (short), not the fill.
   - `end_of_data` exits take slippage.
 - M5: cTrader market orders take relative stops, so verify the stop after each fill with a slippage tolerance and close at once if it is missing.
+
+## M5 — carried from the M2 review
+
+- Check the realised risk after each fill: with a fixed-level stop and large entry slippage, risk at stop can exceed the budget. Close or reduce the position when it does.
+- `order_status == "never_seen"` must not mark an in-flight cTrader order as rejected straight away. Add a grace period and retries before concluding.
+- A restart after a missed 17:00 New York roll resets the day-start equity at restart, so losses taken while the desk was down get a fresh daily budget. Reconstruct the day-start equity from the broker's history instead.
 
 ## M6 — carried from the M1 reviews
 

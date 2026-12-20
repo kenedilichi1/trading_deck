@@ -84,3 +84,22 @@ def test_a_close_stamped_at_the_roll_belongs_to_the_trade_date_it_ends() -> None
         date(2024, 1, 8),
         date(2024, 1, 9),
     ]
+
+
+def test_christmas_day_and_new_years_day_are_not_reported_missing() -> None:
+    # No bars at all over 24 Dec to 3 Jan: 25 Dec (Wed) and 1 Jan (Wed) are holidays, the
+    # other weekdays are genuinely missing.
+    empty = pd.DatetimeIndex([], tz="UTC", name="time")
+    got = missing_trade_days(empty, ts("2024-12-22 00:00"), ts("2025-01-04 00:00"))
+    assert date(2024, 12, 25) not in got
+    assert date(2025, 1, 1) not in got
+    assert got == [
+        date(2024, 12, 23),
+        date(2024, 12, 24),
+        date(2024, 12, 26),
+        date(2024, 12, 27),
+        date(2024, 12, 30),
+        date(2024, 12, 31),
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+    ]

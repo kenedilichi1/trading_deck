@@ -53,6 +53,11 @@ class Shock(Record):
     elevated_size_multiplier: Decimal = Field(ge=0, le=1, allow_inf_nan=False)
 
 
+class Leverage(Record):
+    # None until the owner sets it: the risk manager then refuses every trade.
+    max_leverage: Decimal | None = Field(default=None, gt=0, le=500, allow_inf_nan=False)
+
+
 class KillSwitch(Record):
     flag_file: Path
 
@@ -66,6 +71,7 @@ class RiskPolicy(Record):
     news_blackout: NewsBlackout
     shock: Shock
     kill_switch: KillSwitch
+    leverage: Leverage = Leverage()
 
     @model_validator(mode="after")
     def _pairs_are_known(self) -> Self:

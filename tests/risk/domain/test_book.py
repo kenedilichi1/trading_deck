@@ -1,0 +1,204 @@
+"""The RiskBook: day and week boundaries on the 17:00 New York trade date, peak equity, and
+the loss-limit queries. Test policy: daily 2%, weekly 5%, max drawdown 10%."""
+
+from datetime import UTC, date, datetime, timedelta, timezone
+
+import pytest
+from pydantic import ValidationError
+
+from desk.risk.domain.book import RiskBook, trade_date_of, week_start_of
+from desk.shared.domain.money import CurrencyMismatch, Money
+from tests.risk.risk_fixtures import account, policy, usd, utc
+
+POLICY = policy()
+
+
+def book_at(when: str, equity: int = 10_000) -> RiskBook:
+    return RiskBook.start(account(equity), utc(when))
+
+
+# --- the trade date and the week ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("when", "expected"),
+    [
+        ("2026-12-01 08:00", date(2026, 12, 1)),  # Tuesday morning
+        ("2026-12-01 21:59", date(2026, 12, 1)),  # 16:59 New York (EST, UTC-5)
+        ("2026-12-01 22:00", date(2026, 12, 2)),  # 17:00 New York starts Wednesday
+        ("2026-07-01 20:59", date(2026, 7, 1)),  # 16:59 New York (EDT, UTC-4)
+        ("2026-07-01 21:00", date(2026, 7, 2)),  # 17:00 EDT
+    ],
+)
+def test_trade_date_rolls_at_17_new_york(when: str, expected: date) -> None:
+    assert trade_date_of(utc(when)) == expected
+
+
+@pytest.mark.parametrize(
+    ("trade_date", "monday"),
+    [
+        (date(2026, 12, 7), date(2026, 12, 7)),  # Monday (opened Sunday 17:00 New York)
+        (date(2026, 12, 11), date(2026, 12, 7)),  # Friday
+        (date(2026, 12, 12), date(2026, 12, 7)),  # Saturday: Friday evening, market shut
+        (date(2026, 12, 13), date(2026, 12, 7)),  # Sunday before 17:00 New York
+    ],
+)
+def test_week_starts_on_the_monday_trade_date(trade_date: date, monday: date) -> None:
+    assert week_start_of(trade_date) == monday
+
+
+# --- start ----------------------------------------------------------------------------------
+
+
+def test_start_takes_every_baseline_from_current_equity() -> None:
+    book = book_at("2026-12-02 10:00", 10_000)  # Wednesday
+    assert book.account_id == "paper-1"
+    assert book.trade_date == date(2026, 12, 2)
+    assert book.week_start == date(2026, 11, 30)
+    assert book.day_start_equity == usd(10_000)
+    assert book.week_start_equity == usd(10_000)
+    assert book.peak_equity == usd(10_000)
+    assert book.last_update == utc("2026-12-02 10:00")
+
+
+def test_book_is_immutable() -> None:
+    book = book_at("2026-12-02 10:00")
+    with pytest.raises(ValidationError):
+        book.peak_equity = usd(1)  # type: ignore[misc]
+
+
+# --- update ---------------------------------------------------------------------------------
+
+
+def test_same_trade_date_keeps_the_baselines_and_raises_the_peak() -> None:
+    book = book_at("2026-12-02 10:00").update(account(10_300), utc("2026-12-02 15:00"))
+    assert book.day_start_equity == usd(10_000)
+    assert book.week_start_equity == usd(10_000)
+    assert book.peak_equity == usd(10_300)
+    assert book.last_update == utc("2026-12-02 15:00")
+
+
+def test_peak_never_falls() -> None:
+    book = book_at("2026-12-02 10:00").update(account(10_300), utc("2026-12-02 11:00"))
+    book = book.update(account(9_000), utc("2026-12-02 12:00"))
+    assert book.peak_equity == usd(10_300)
+
+
+def test_the_17_new_york_roll_starts_a_new_day_but_not_a_new_week() -> None:
+    book = book_at("2026-12-02 10:00").update(account(9_900), utc("2026-12-02 22:00"))
+    assert book.trade_date == date(2026, 12, 3)
+    assert book.day_start_equity == usd(9_900)
+    assert book.week_start == date(2026, 11, 30)
+    assert book.week_start_equity == usd(10_000)
+
+
+def test_one_minute_before_the_roll_is_still_the_same_day() -> None:
+    book = book_at("2026-12-02 10:00").update(account(9_900), utc("2026-12-02 21:59"))
+    assert book.trade_date == date(2026, 12, 2)
+    assert book.day_start_equity == usd(10_000)
+
+
+def test_weekend_gap_rolls_day_and_week_at_the_sunday_open() -> None:
+    friday = book_at("2026-12-04 20:00")  # Friday 15:00 New York
+    saturday = friday.update(account(9_950), utc("2026-12-05 12:00"))
+    assert saturday.week_start == date(2026, 11, 30)  # market shut, same week
+    sunday_open = saturday.update(account(9_800), utc("2026-12-06 22:05"))  # Sun 17:05 EST
+    assert sunday_open.trade_date == date(2026, 12, 7)
+    assert sunday_open.week_start == date(2026, 12, 7)
+    assert sunday_open.day_start_equity == usd(9_800)
+    assert sunday_open.week_start_equity == usd(9_800)
+
+
+def test_week_rolls_at_17_edt_on_the_sunday_dst_starts() -> None:
+    # US DST starts Sunday 8 March 2026: 17:00 New York is 21:00 UTC that evening.
+    friday = book_at("2026-03-06 15:00")
+    before = friday.update(account(9_900), utc("2026-03-08 20:59"))
+    assert before.week_start == date(2026, 3, 2)
+    after = before.update(account(9_900), utc("2026-03-08 21:30"))
+    assert after.week_start == date(2026, 3, 9)
+    assert after.week_start_equity == usd(9_900)
+
+
+def test_week_rolls_at_17_est_on_the_sunday_dst_ends() -> None:
+    # US DST ends Sunday 1 November 2026: 17:00 New York is 22:00 UTC that evening.
+    friday = book_at("2026-10-30 15:00")
+    before = friday.update(account(9_900), utc("2026-11-01 21:30"))
+    assert before.week_start == date(2026, 10, 26)
+    after = before.update(account(9_900), utc("2026-11-01 22:00"))
+    assert after.week_start == date(2026, 11, 2)
+
+
+def test_a_book_older_than_a_week_rolls_both_on_restart() -> None:
+    old = book_at("2026-12-01 10:00", 10_000).update(account(12_000), utc("2026-12-01 11:00"))
+    restarted = old.update(account(11_000), utc("2026-12-10 09:00"))
+    assert restarted.trade_date == date(2026, 12, 10)
+    assert restarted.week_start == date(2026, 12, 7)
+    assert restarted.day_start_equity == usd(11_000)
+    assert restarted.week_start_equity == usd(11_000)
+    assert restarted.peak_equity == usd(12_000)  # the peak survives restarts
+
+
+def test_update_at_the_same_time_is_idempotent() -> None:
+    book = book_at("2026-12-02 10:00").update(account(9_950), utc("2026-12-02 11:00"))
+    assert book.update(account(9_950), utc("2026-12-02 11:00")) == book
+
+
+def test_update_refuses_time_going_backwards() -> None:
+    book = book_at("2026-12-02 10:00")
+    with pytest.raises(ValueError, match="earlier"):
+        book.update(account(10_000), utc("2026-12-02 09:59"))
+
+
+def test_update_refuses_another_account() -> None:
+    book = book_at("2026-12-02 10:00")
+    with pytest.raises(ValueError, match="paper-2"):
+        book.update(account(10_000, account_id="paper-2"), utc("2026-12-02 11:00"))
+
+
+def test_update_refuses_another_currency() -> None:
+    book = book_at("2026-12-02 10:00")
+    eur = Money(amount=book.peak_equity.amount, currency="EUR")
+    state = account().model_copy(update={"balance": eur, "equity": eur})
+    with pytest.raises(CurrencyMismatch):
+        book.update(state, utc("2026-12-02 11:00"))
+
+
+# --- loss limits ----------------------------------------------------------------------------
+
+
+def test_daily_limit_counts_equity_exactly_at_the_limit_as_hit() -> None:
+    book = book_at("2026-12-02 10:00", 10_000)  # 2% of 10,000: limit at 9,800
+    assert not book.daily_limit_hit(POLICY, usd("9800.01"))
+    assert book.daily_limit_hit(POLICY, usd(9_800))
+    assert book.daily_limit_hit(POLICY, usd(9_000))
+
+
+def test_weekly_limit_uses_the_week_start_equity() -> None:
+    book = book_at("2026-11-30 10:00", 10_000).update(account(9_900), utc("2026-12-02 10:00"))
+    assert book.day_start_equity == usd(9_900)
+    # 5% of the week's 10,000: limit at 9,500 (not 5% of today's 9,900).
+    assert not book.weekly_limit_hit(POLICY, usd("9500.01"))
+    assert book.weekly_limit_hit(POLICY, usd(9_500))
+
+
+def test_drawdown_is_measured_from_the_peak() -> None:
+    book = book_at("2026-12-02 10:00", 10_000).update(account(12_000), utc("2026-12-02 11:00"))
+    # 10% below the 12,000 peak: 10,800.
+    assert not book.drawdown_hit(POLICY, usd("10800.01"))
+    assert book.drawdown_hit(POLICY, usd(10_800))
+
+
+def test_limits_refuse_equity_in_another_currency() -> None:
+    book = book_at("2026-12-02 10:00")
+    with pytest.raises(CurrencyMismatch):
+        book.daily_limit_hit(POLICY, Money(amount=book.peak_equity.amount, currency="EUR"))
+
+
+def test_update_stores_last_update_in_utc() -> None:
+    lagos = timezone(timedelta(hours=1))
+    book = book_at("2026-12-02 10:00").update(
+        account(10_000), datetime(2026, 12, 2, 12, 0, tzinfo=lagos)
+    )
+    assert book.last_update == utc("2026-12-02 11:00")
+    assert book.last_update.utcoffset() == timedelta(0)
+    assert book.last_update.tzinfo is UTC

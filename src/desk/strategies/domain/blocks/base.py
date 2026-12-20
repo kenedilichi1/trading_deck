@@ -137,3 +137,9 @@ class BlockDefinition:
     # Works with times of day (UTC HH:MM), so it only makes sense on intraday timeframes
     # (M15, H1); the validator reports it on H4 or D1 as an error.
     intraday_only: bool = False
+    # Bars of history the block needs before its output at bar i equals what it would be
+    # with the whole history behind it (to 1e-9): the window of its longest indicator, and
+    # for recursive ones (EMA, Wilder smoothing) enough bars for the seed to wash out.
+    # None only for test fakes; every registered block sets it. StrategySession multiplies
+    # the longest lookback by 3 for its warm-up.
+    lookback: Callable[[BlockParams, Timeframe], int] | None = None

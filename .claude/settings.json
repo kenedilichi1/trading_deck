@@ -4,7 +4,10 @@
       "Edit(**/config/risk.yaml)",
       "Write(**/config/risk.yaml)",
       "Edit(**/runtime/KILL)",
-      "Write(**/runtime/KILL)"
+      "Write(**/runtime/KILL)",
+      "Bash(*desk kill --clear*)",
+      "Bash(*kill*--clear*)",
+      "Bash(*rm *runtime/KILL*)"
     ]
   }
 }

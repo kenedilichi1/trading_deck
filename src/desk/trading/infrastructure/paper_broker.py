@@ -18,7 +18,7 @@ from desk.market_data.domain.instrument import Instrument, get_instrument
 from desk.market_data.domain.quote import Quote
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
-from desk.trading.application.ports import DuplicateOrder, OrderRejected
+from desk.trading.application.ports import DuplicateOrder, OrderRejected, OrderStatus
 from desk.trading.domain.account import AccountState
 from desk.trading.domain.fill import Fill, FillReason
 from desk.trading.domain.order import OrderRequest
@@ -111,6 +111,12 @@ class PaperBroker:
         position_id = self._accepted.get(client_id)
         return None if position_id is None else self._positions.get(position_id)
 
+    def order_status(self, client_id: str) -> OrderStatus:
+        position_id = self._accepted.get(client_id)
+        if position_id is None:
+            return "never_seen"
+        return "open" if position_id in self._positions else "closed"
+
     def fills_since(self, time: datetime) -> tuple[Fill, ...]:
         if time.tzinfo is None:
             raise ValueError("fills_since needs a timezone-aware time")
@@ -166,6 +172,20 @@ class PaperBroker:
             raise OrderRejected(f"invalid stop {stop_price}: {e}") from None
         instrument = self._instrument(position.symbol)
         self._check_levels(instrument, self.quote(position.symbol), position.side, stop_price)
+        self._positions[position_id] = moved
+        return moved
+
+    def modify_take_profit(self, position_id: str, price: Decimal | None) -> Position:
+        position = self._position(position_id)
+        if price is not None:
+            instrument = self._instrument(position.symbol)
+            if price <= 0 or not instrument.is_on_grid(price):
+                raise OrderRejected(f"take profit {price} is not a positive price on the grid")
+            quote = self.quote(position.symbol)
+            exit_price = quote.bid if position.side is Side.BUY else quote.ask
+            if position.side.sign * (exit_price - price) >= 0:
+                raise OrderRejected(f"take profit {price} is already through the market")
+        moved = position.model_copy(update={"take_profit_price": price})
         self._positions[position_id] = moved
         return moved
 

@@ -205,7 +205,7 @@ class _ResearchCli:
             comparison = (
                 None
                 if baselines is None
-                else compare_with_baselines(run, bars, baselines, registry, config)
+                else compare_with_baselines(run, bars, baselines, registry, config, policy=policy)
             )
         except (NoBars, DataNotAvailable, RiskAbovePolicy, KeyError) as e:
             _err(f"{spec.name} {pair}: {e}")
@@ -283,6 +283,8 @@ def _print_run(run: BacktestRun, comparison: BaselineComparison | None, report: 
     )
     if run.data_warning is not None:
         print(f"  warning: {run.data_warning}")
+    if run.limit_warning is not None:
+        print(f"  warning: {run.limit_warning}")
     if comparison is not None:
         print(f"  {comparison.verdict}")
     print(f"  report: {report}")

@@ -27,12 +27,14 @@ Things added only when a real need appears: microservices, a message broker, Kub
 | `risk` | `RiskPolicy` (from `config/risk.yaml`), `RiskVerdict`; risk manager, loss limits, exposure, kill switch | M0 / M2 |
 | `trading` | `OrderRequest`, `Position` (stop can only tighten), `Fill`, `AccountState`; the `Broker` port; the paper and cTrader adapters | M0 / M5 |
 | `journal` | `Decision` (signal + assessment + risk verdict + order); the `Journal` port and its SQLite adapter | M0 / M2 |
+| `operations` | Runs the desk: the decision pipeline (signal → assessment → risk → execution → journal), the bar loop, replays | M2 |
 | `entrypoints` | CLI now; FastAPI in M3. The only place that wires contexts together | M0 / M3 |
 
 ### Context map
 
 ```
 entrypoints                      wires adapters into application services
+operations                       runs the desk loop and replays over every context below
 journal                          records decisions and fills
 risk                             reads assessments, positions, account state
 assessment                       reads signals (and, from M4, intelligence scores)

@@ -194,6 +194,42 @@ def test_stop_can_tighten_but_never_widen_or_vanish() -> None:
         broker.modify_stop("nope", D("1.09800"))
 
 
+def test_modify_take_profit_sets_moves_and_clears_the_target() -> None:
+    broker = make_broker()
+    position = broker.place_market_order(order(take_profit_price=None))
+    set_ = broker.modify_take_profit(position.id, D("1.11000"))
+    assert set_.take_profit_price == D("1.11000")
+    assert broker.positions() == (set_,)
+    moved = broker.modify_take_profit(position.id, D("1.10500"))  # either direction is fine
+    assert moved.take_profit_price == D("1.10500")
+    cleared = broker.modify_take_profit(position.id, None)
+    assert cleared.take_profit_price is None
+    assert broker.positions() == (cleared,)
+
+
+def test_modify_take_profit_rejects_off_grid_unknown_and_through_the_market() -> None:
+    broker = make_broker()  # EURUSD 1.10000 / 1.10010
+    long = broker.place_market_order(order(Side.BUY, "a", take_profit_price=None))
+    short = broker.place_market_order(order(Side.SELL, "b", take_profit_price=None))
+    for bad in (D("1.110005"), D(0), D(-1), D("1.10000"), D("1.09000")):
+        with pytest.raises(OrderRejected):  # off grid, non-positive, at or below the bid
+            broker.modify_take_profit(long.id, bad)
+    for bad in (D("1.10010"), D("1.11000")):  # at or above the ask
+        with pytest.raises(OrderRejected):
+            broker.modify_take_profit(short.id, bad)
+    with pytest.raises(OrderRejected):
+        broker.modify_take_profit("nope", D("1.11000"))
+    assert [p.take_profit_price for p in broker.positions()] == [None, None]
+
+
+def test_a_take_profit_set_later_fills_at_its_level() -> None:
+    broker = make_broker()
+    position = broker.place_market_order(order(take_profit_price=None))
+    broker.modify_take_profit(position.id, D("1.10500"))
+    fills = broker.on_quote(quote("1.10600", "1.10610", minutes=1))
+    assert [(f.reason, f.price) for f in fills] == [("take_profit", D("1.10500"))]
+
+
 def test_quotes_cannot_go_back_in_time() -> None:
     broker = make_broker()
     broker.on_quote(quote("1.1", "1.1001", minutes=10))
@@ -210,3 +246,22 @@ def test_fills_since_filters_by_time_and_needs_aware_time() -> None:
     assert [f.reason for f in broker.fills_since(T0 + timedelta(minutes=1))] == ["close"]
     with pytest.raises(ValueError, match="aware"):
         broker.fills_since(datetime(2026, 12, 1))  # noqa: DTZ001
+
+
+def test_order_status_never_seen_open_closed() -> None:
+    broker = make_broker()
+    assert broker.order_status("o1") == "never_seen"
+    position = broker.place_market_order(order())
+    assert broker.order_status("o1") == "open"
+    broker.close_position(position.id)
+    assert broker.order_status("o1") == "closed"
+
+
+def test_order_status_after_rejection_and_stop_out() -> None:
+    broker = make_broker()
+    with pytest.raises(OrderRejected):
+        broker.place_market_order(order(stop_price=D("1.10500")))
+    assert broker.order_status("o1") == "never_seen"
+    broker.place_market_order(order(client_id="o2"))
+    broker.on_quote(quote("1.09000", "1.09010", minutes=1))
+    assert broker.order_status("o2") == "closed"

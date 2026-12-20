@@ -14,13 +14,15 @@ from desk.research.domain.config import BacktestConfig
 from desk.research.infrastructure.report import REPORTS_DIR, write_report
 from desk.shared.infrastructure.paths import REPO_ROOT
 from tests.fake_blocks import FAKE_REGISTRY
-from tests.research.application.test_backtest import BARS, make_spec
+from tests.research.application.test_backtest import BARS, POLICY, TIGHT, make_spec
 
 NOW = datetime(2026, 12, 19, 10, 15, 30, tzinfo=UTC)
 
 
 def a_run() -> BacktestRun:
-    return backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig())
+    return backtest_bars(
+        make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig(), policy=POLICY
+    )
 
 
 def test_default_folder() -> None:
@@ -99,7 +101,7 @@ def test_baseline_verdict_is_stated_plainly(tmp_path: Path) -> None:
     config = BacktestConfig()
     run = a_run()
     baselines = [make_spec("base_a", fast=10)]
-    comparison = compare_with_baselines(run, BARS, baselines, FAKE_REGISTRY, config)
+    comparison = compare_with_baselines(run, BARS, baselines, FAKE_REGISTRY, config, policy=POLICY)
     md, js = write_report(run, comparison, tmp_path, NOW)
     assert comparison.verdict in md.read_text()
     assert json.loads(js.read_text())["baseline_comparison"]["verdict"] == comparison.verdict
@@ -114,3 +116,44 @@ def test_never_overwrites_a_report(tmp_path: Path) -> None:
 def test_naive_time_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="timezone"):
         write_report(a_run(), None, tmp_path, datetime(2026, 12, 19))  # noqa: DTZ001
+
+
+def tight_run() -> BacktestRun:
+    return backtest_bars(make_spec(), BARS, "EURUSD", FAKE_REGISTRY, BacktestConfig(), policy=TIGHT)
+
+
+def test_json_flags_every_limit_breach_with_its_time_and_equity(tmp_path: Path) -> None:
+    run = tight_run()
+    _, js = write_report(run, None, tmp_path, NOW)
+    data = json.loads(js.read_text())
+    assert data["limit_breaches"] == [
+        {"limit": b.limit, "time": b.time.isoformat(), "equity": b.equity}
+        for b in run.result.breaches
+    ]
+    assert {b["limit"] for b in data["limit_breaches"]} == {"daily", "weekly", "drawdown"}
+    assert data["limit_warning"] == run.limit_warning
+    assert data["skipped"].get("kill_switch", 0) + data["skipped"].get("daily_limit", 0) > 0
+
+
+def test_json_has_an_empty_breach_list_when_no_limit_was_hit(tmp_path: Path) -> None:
+    _, js = write_report(a_run(), None, tmp_path, NOW)
+    data = json.loads(js.read_text())
+    assert data["limit_breaches"] == []
+    assert data["limit_warning"] is None
+
+
+def test_markdown_lists_the_breaches(tmp_path: Path) -> None:
+    run = tight_run()
+    md, _ = write_report(run, None, tmp_path, NOW)
+    text = md.read_text()
+    assert "## Loss-limit breaches" in text
+    first = run.result.breaches[0]
+    assert f"| {first.limit} | {first.time:%Y-%m-%d %H:%M} | {first.equity:,.2f} |" in text
+    assert "open positions kept their stops" in text
+
+
+def test_markdown_says_so_when_no_limit_was_hit(tmp_path: Path) -> None:
+    md, _ = write_report(a_run(), None, tmp_path, NOW)
+    text = md.read_text()
+    assert "## Loss-limit breaches" in text
+    assert "None." in text.split("## Loss-limit breaches")[1].split("##")[0]
