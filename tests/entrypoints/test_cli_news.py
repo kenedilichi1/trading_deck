@@ -684,3 +684,111 @@ def test_compare_with_baselines_includes_daily_trend_carry_when_rate_differentia
     )
     assert comparison.baseline == "daily_trend_carry"
     assert comparison.baseline_net_pnl is not None
+
+
+# --- Replay with --assessment-config -------------------------------------------------------
+
+
+def test_replay_with_assessment_config_skips_signals_below_threshold(
+    tmp_path: Path, replay_store: ParquetBarStore
+) -> None:
+    cfg_path = tmp_path / "assessment.yaml"
+    cfg_path.write_text("full_threshold: 0.9\nhalf_threshold: 0.8\n")
+
+    replays_dir = tmp_path / "replays"
+    parser = argparse.ArgumentParser(prog="desk")
+    replay_cli.register(
+        parser.add_subparsers(required=True),
+        registry_factory=lambda: BLOCKS,
+        store_factory=lambda: replay_store,
+        replays_dir=replays_dir,
+        policy_loader=lambda: policy(),
+    )
+    assert (
+        _run(
+            parser,
+            "replay",
+            str(BASELINES / "london_breakout.yaml"),
+            "--start",
+            "2024-01-08",
+            "--end",
+            "2024-01-19",
+            "--account-id",
+            "assessed-skip",
+            "--assessment-config",
+            str(cfg_path),
+        )
+        == 0
+    )
+    conn = sqlite3.connect(replays_dir / "assessed-skip.db")
+    outcomes = [r[0] for r in conn.execute("SELECT outcome FROM decisions").fetchall()]
+    fills = conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
+    conn.close()
+    assert len(outcomes) > 0
+    assert all(o == "skipped_by_desk" for o in outcomes)
+    assert fills == 0
+
+
+def test_replay_fails_closed_when_assessment_config_missing(
+    tmp_path: Path, replay_store: ParquetBarStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing_cfg = tmp_path / "missing_assessment.yaml"
+    replays_dir = tmp_path / "replays"
+    parser = argparse.ArgumentParser(prog="desk")
+    replay_cli.register(
+        parser.add_subparsers(required=True),
+        registry_factory=lambda: BLOCKS,
+        store_factory=lambda: replay_store,
+        replays_dir=replays_dir,
+        policy_loader=lambda: policy(),
+    )
+    assert (
+        _run(
+            parser,
+            "replay",
+            str(BASELINES / "london_breakout.yaml"),
+            "--start",
+            "2024-01-08",
+            "--end",
+            "2024-01-19",
+            "--account-id",
+            "missing-assess",
+            "--assessment-config",
+            str(missing_cfg),
+        )
+        == 1
+    )
+    assert "not found" in capsys.readouterr().err.lower()
+
+
+def test_replay_fails_closed_when_assessment_config_invalid(
+    tmp_path: Path, replay_store: ParquetBarStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad_cfg = tmp_path / "bad_assessment.yaml"
+    bad_cfg.write_text("not_a_valid_field: 123\n")
+    replays_dir = tmp_path / "replays"
+    parser = argparse.ArgumentParser(prog="desk")
+    replay_cli.register(
+        parser.add_subparsers(required=True),
+        registry_factory=lambda: BLOCKS,
+        store_factory=lambda: replay_store,
+        replays_dir=replays_dir,
+        policy_loader=lambda: policy(),
+    )
+    assert (
+        _run(
+            parser,
+            "replay",
+            str(BASELINES / "london_breakout.yaml"),
+            "--start",
+            "2024-01-08",
+            "--end",
+            "2024-01-19",
+            "--account-id",
+            "bad-assess",
+            "--assessment-config",
+            str(bad_cfg),
+        )
+        == 1
+    )
+    assert "assessment config" in capsys.readouterr().err.lower()

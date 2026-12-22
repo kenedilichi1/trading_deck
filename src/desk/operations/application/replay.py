@@ -23,11 +23,12 @@ from typing import Final
 
 import pandas as pd
 
+from desk.assessment.application.ports import Assessor
 from desk.journal.application.ports import Journal
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.instrument import Instrument
 from desk.market_data.domain.quote import Quote
-from desk.operations.application.desk_loop import DeskLoop
+from desk.operations.application.desk_loop import ContextBuilder, DeskLoop
 from desk.operations.application.ports import (
     EquityMarks,
     EventLog,
@@ -115,6 +116,8 @@ class Replay:
         settings: RiskSettings | None = None,
         costs: CostModel | None = None,
         rate_differential: Callable[[pd.DatetimeIndex], FloatArray] | None = None,
+        assessor: Assessor | None = None,
+        context_builder: ContextBuilder | None = None,
     ) -> None:
         self._session = session
         self._policy = policy
@@ -125,6 +128,8 @@ class Replay:
         self._slippage = Decimal(str(costs.slippage_pips))
         self._commission = Decimal(str(costs.commission_per_lot))
         self._rate_differential = rate_differential
+        self._assessor = assessor
+        self._context_builder = context_builder
 
     def run(
         self,
@@ -168,6 +173,8 @@ class Replay:
                 events=env.events,
                 loop_states=env.loop_states,
                 equity_marks=env.equity_marks,
+                assessor=self._assessor,
+                context_builder=self._context_builder,
             )
             ran, outcomes = self._feed(env, loop, minutes, bars, instrument, progress, rates)
             trades = _trades(env, account_id, balance.currency)

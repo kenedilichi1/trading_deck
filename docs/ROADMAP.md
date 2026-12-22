@@ -84,10 +84,10 @@ Design contract: [M4-DESIGN.md](M4-DESIGN.md). Three sequential phases: M4a (`m4
 
 ### M4b — Assessment context (`m4b-assessment`)
 
-- [ ] **A. Confluence & 10 counter-case checks** (desk-engineer): `confluence.py`, `counter_case.py` (all 10 checks toggleable, default off), `desk_head.py`, `config/assessment.yaml` loader
-- [ ] **B. Ablation harness** (quant): measure each counter-case check against baselines on train split before enabling
-- [ ] **C. DeskLoop & replay wiring** (backend): optional `Assessor` port in `DeskLoop`, journaled bull/bear/vetoes
-- [ ] QA, reviewer, and risk-officer sign-off for M4b
+- [x] **A. Confluence & 10 counter-case checks** (desk-engineer): `confluence.py`, `counter_case.py` (all 10 checks toggleable, default off), `desk_head.py`, `config/assessment.yaml` loader
+- [x] **B. Ablation harness** (quant): measure each counter-case check against baselines on train split before enabling
+- [x] **C. DeskLoop & replay wiring** (backend): optional `Assessor` port in `DeskLoop`, journaled bull/bear/vetoes
+- [x] QA, reviewer, and risk-officer sign-off for M4b (risk-officer APPROVE, reviewer APPROVE after test-first fixes)
 
 ### M4c — Dashboard News page & Alerts (`m4c-news-ui-alerts`)
 
