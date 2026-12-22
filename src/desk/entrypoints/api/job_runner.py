@@ -1,6 +1,7 @@
 """The real work of each job kind: the same runners the CLI commands call, wired to the
 stores, the risk policy and the report folders."""
 
+import shutil
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from pathlib import Path
@@ -11,6 +12,8 @@ from desk.entrypoints.api.jobs import (
     BacktestRunView,
     DataFetchJob,
     DataFetchResult,
+    DataImportJob,
+    DataImportResult,
     DayFailureView,
     JobOutcome,
     JobRequest,
@@ -23,7 +26,7 @@ from desk.entrypoints.api.jobs import (
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.strategies import spec_file_view
-from desk.entrypoints.runners.data import fetch_history, rebuild_history
+from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.progress import Reporter
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
@@ -91,6 +94,8 @@ class DeskJobRunner:
         match request:
             case DataFetchJob():
                 return self._fetch(request, reporter)
+            case DataImportJob():
+                return self._import(request, reporter)
             case RebuildBarsJob():
                 return self._rebuild(request, reporter)
             case StrategyValidateJob():
@@ -99,6 +104,32 @@ class DeskJobRunner:
                 return self._backtest(request, reporter)
             case ReplayJob():
                 return self._replay(request, reporter)
+
+    def _import(self, request: DataImportJob, reporter: Reporter) -> JobOutcome:
+        p = request.params
+        staged_dir = self._data_root / "imports" / p.batch_id
+        try:
+            outcome = import_csv_history(
+                [staged_dir],
+                ParquetBarStore(self._data_root),
+                p.symbol,
+                csv_format=p.csv_format,
+                utc_offset_hours=p.utc_offset_hours,
+                spread=p.spread,
+                reporter=reporter,
+            )
+        finally:
+            shutil.rmtree(staged_dir, ignore_errors=True)
+        result = DataImportResult(
+            kind="data_import",
+            symbol=p.symbol,
+            start=outcome.start,
+            end=outcome.end,
+            days_imported=len(outcome.report.fetched),
+            assumed_spread=outcome.assumed_spread,
+            source=outcome.source_name,
+        )
+        return JobOutcome(result, None)
 
     def _fetch(self, request: DataFetchJob, reporter: Reporter) -> JobOutcome:
         p = request.params
@@ -169,7 +200,9 @@ class DeskJobRunner:
             end=p.end,
             reporter=reporter,
         )
-        runs, skipped, problems = [], [], []
+        runs: list[BacktestRunView] = []
+        skipped: list[str] = []
+        problems: list[str] = []
         for event in outcome.events:
             match event:
                 case BacktestEntry():

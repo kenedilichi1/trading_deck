@@ -9,6 +9,7 @@ import { useApi } from "../lib/useApi";
 
 export const JOB_PLAIN_NAME: Record<Job["kind"], string> = {
   data_fetch: "Market data download",
+  data_import: "Market data import",
   rebuild_bars: "Price bar repair",
   strategy_validate: "Strategy check",
   backtest: "History test",

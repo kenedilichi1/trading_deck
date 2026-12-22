@@ -1,3 +1,4 @@
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -170,3 +171,61 @@ def test_another_symbol_is_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="GBPUSD"):
         source.minute_bars("GBPUSD", date(2024, 1, 2))
+
+
+def test_zip_archive_with_histdata_csv_is_loaded_and_non_csv_ignored(tmp_path: Path) -> None:
+    archive = tmp_path / "HISTDATA_COM_ASCII_EURUSD_M12024.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("DAT_ASCII_EURUSD_M1_2024.csv", HISTDATA)
+        zf.writestr("README.txt", "ignored")
+        zf.writestr("__MACOSX/._DAT_ASCII_EURUSD_M1_2024.csv", "ignored")
+
+    source = CsvMinuteSource([archive], "EURUSD", csv_format="histdata", spread=0.0001)
+
+    assert source.day_range() == (date(2024, 1, 2), date(2024, 1, 3))
+    assert len(source.minute_bars("EURUSD", date(2024, 1, 2))) == 3
+    assert source.assumed_spread is True
+
+
+def test_directory_expands_csv_and_zip_files_in_sorted_order(tmp_path: Path) -> None:
+    folder = tmp_path / "bulk"
+    folder.mkdir()
+    with zipfile.ZipFile(folder / "01_early.zip", "w") as zf:
+        zf.writestr("early.csv", HISTDATA)
+    write(folder, "02_late.csv", "20240102 000100;1.20000;1.20010;1.19990;1.20005;0\n")
+    write(folder, "notes.txt", "ignored")
+
+    source = CsvMinuteSource([folder], "EURUSD", csv_format="histdata", spread=0.0001)
+    bars = source.minute_bars("EURUSD", date(2024, 1, 2))
+
+    assert len(bars) == 3
+    assert bars.loc[utc("2024-01-02 05:01"), "bid_open"] == 1.2
+
+
+def test_zip_without_csv_or_corrupt_zip_raises_value_error(tmp_path: Path) -> None:
+    empty_zip = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty_zip, "w") as zf:
+        zf.writestr("README.txt", "no csv here")
+    with pytest.raises(ValueError, match=r"empty\.zip.*no CSV"):
+        CsvMinuteSource([empty_zip], "EURUSD", csv_format="histdata", spread=0.0001)
+
+    broken = tmp_path / "broken.zip"
+    broken.write_bytes(b"not a zip")
+    with pytest.raises(ValueError, match=r"broken\.zip"):
+        CsvMinuteSource([broken], "EURUSD", csv_format="histdata", spread=0.0001)
+
+
+def test_single_file_with_duplicate_or_unsorted_timestamps_is_normalized(tmp_path: Path) -> None:
+    # Real HistData yearly files occasionally contain duplicate or out-of-order minutes.
+    path = write(
+        tmp_path,
+        "2019.csv",
+        "20190102 000200;1.14500;1.14520;1.14490;1.14510;0\n"
+        "20190102 000100;1.14400;1.14420;1.14390;1.14410;0\n"
+        "20190102 000100;1.14450;1.14460;1.14440;1.14455;0\n",
+    )
+    source = CsvMinuteSource([path], "EURUSD", csv_format="histdata", spread=0.0001)
+    bars = source.minute_bars("EURUSD", date(2019, 1, 2))
+
+    assert list(bars.index) == [utc("2019-01-02 05:01"), utc("2019-01-02 05:02")]
+    assert bars.loc[utc("2019-01-02 05:01"), "bid_open"] == 1.14450

@@ -81,6 +81,7 @@ The desk runs on macOS and Linux only; nothing may depend on Windows. Broker cre
 - The main session acts as `pm`: it splits the milestone into tasks and hands them to the agents in `.claude/agents/`. `qa`, `reviewer` and `risk-officer` check work before it counts as done. `risk-officer` signs off on anything under `risk/`, `execution/` or the desk head.
 - **Tests first, always.** For every behaviour change or bug fix: write the test, run it and watch it fail for the expected reason, write the minimum code to pass, then refactor with the suite green. A bug fix starts with a test that reproduces the bug. Agents report the failing run and the passing run as evidence.
 - **Features ship as dashboard actions first.** The owner does not use the CLI: every user-facing message points to a dashboard page ("Run → Fetch data", "Data → Rebuild bars", "System → Clear kill switch"), never to a command. CLI commands stay for developers.
+- **Conventional Commits.** Use Conventional Commits (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`, with an optional scope like `feat(market-data): ...`) for all commit messages and PR titles/descriptions.
 - Typed code (mypy strict), small modules, pure functions where possible. Times are timezone-aware UTC everywhere.
 - Money and prices use `Decimal` or integer points (pipettes) at the broker boundary, never float arithmetic for order sizes.
 - Decisions that stay with the owner: risk limits, promotions (backtest → demo → real money), adding pairs, switching to live, and pulling the plug.

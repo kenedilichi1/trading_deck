@@ -1,0 +1,9 @@
+# Research date split for anti-overfitting discipline.
+# data_start begins before train_start so long lookbacks (e.g. 200-bar indicators) are warm
+# on the first day of training.
+# Never tune parameters or pick strategies on the locked_test window.
+data_start: 2015-01-01
+train_start: 2016-01-01
+train_end: 2023-12-31
+locked_test_start: 2024-01-01
+locked_test_end: 2025-12-31
