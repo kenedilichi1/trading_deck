@@ -145,6 +145,19 @@ def test_cancelling_a_finished_or_unknown_job(jobs_dir: Path, started: list[JobM
     assert m.cancel("nope") is None and m.get("nope") is None
 
 
+def test_cancelling_a_queued_job_releases_its_request(
+    jobs_dir: Path, started: list[JobManager]
+) -> None:
+    runner = FakeRunner()
+    m = make(jobs_dir, runner, started)
+    with m._lock:
+        queued = m.submit(fetch_request())
+        cancelled = m.cancel(queued.id)
+    assert cancelled is not None and cancelled.status == "cancelled"
+    assert m.wait_idle(10)
+    assert queued.id not in m._requests
+
+
 def test_jobs_are_listed_newest_first(jobs_dir: Path, started: list[JobManager]) -> None:
     m = make(jobs_dir, FakeRunner(), started)
     ids = [m.submit(fetch_request(s)).id for s in ("EURUSD", "GBPUSD", "AUDUSD")]

@@ -53,9 +53,10 @@ def fetch_history(
         failed_in_a_row = _failed_in_a_row(part, failed_in_a_row)
         if failed_in_a_row >= GIVE_UP_AFTER_FAILED_DAYS:
             raise RunFailed(
-                f"stopped: {failed_in_a_row} days in a row failed to download, so the data"
-                f" source can't be reached ({part.failed[-1].reason}). Check the internet"
-                " connection, then Market data → Update to continue where it stopped"
+                f"stopped: {failed_in_a_row} days in a row failed to download "
+                f"({part.failed[-1].reason}). Check the internet connection or wait for any"
+                " source rate limit to clear, then Market data → Update to continue where it"
+                " stopped"
             )
         first = stop + _ONE_DAY
     return FetchOutcome(_merge(symbol, parts), start, last, last != end)

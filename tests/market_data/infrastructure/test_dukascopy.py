@@ -1,7 +1,8 @@
 import lzma
 import struct
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 
 import httpx
@@ -176,6 +177,71 @@ def test_retries_server_errors_and_timeouts_with_backoff(tmp_path: Path) -> None
     assert calls["n"] == 3
     # polite delay, backoff 1s, polite delay, backoff 2s, polite delay, then the ASK file
     assert sleeps == [0.25, 1.0, 0.25, 2.0, 0.25, 0.25]
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected_sleep"),
+    [
+        ("3", 3.0),
+        ("http-date", 120.0),
+    ],
+)
+def test_429_retries_wait_for_retry_after(
+    tmp_path: Path, retry_after: str, expected_sleep: float
+) -> None:
+    sleeps: list[float] = []
+    calls = {"n": 0}
+    fixed_now = datetime(2024, 1, 2, 12, 0, tzinfo=UTC)
+
+    def rate_limited(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == BID_URL:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                header = (
+                    format_datetime(fixed_now + timedelta(seconds=120), usegmt=True)
+                    if retry_after == "http-date"
+                    else retry_after
+                )
+                return httpx.Response(429, headers={"Retry-After": header})
+            return httpx.Response(200, content=bi5(BID))
+        return httpx.Response(200, content=bi5(ASK))
+
+    source = DukascopySource(
+        client=httpx.Client(transport=httpx.MockTransport(rate_limited)),
+        cache_dir=tmp_path / "raw",
+        retries=2,
+        backoff_seconds=1.0,
+        delay_seconds=0.25,
+        sleep=sleeps.append,
+        today=lambda: TODAY,
+        now=lambda: fixed_now,
+    )
+    source.minute_bars("EURUSD", OLD_DAY)
+
+    assert sleeps[1] == expected_sleep
+    assert calls["n"] == 2
+
+
+def test_429_fails_fast_when_retry_after_exceeds_cap(tmp_path: Path) -> None:
+    sleeps: list[float] = []
+
+    def rate_limited(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "86400"})
+
+    source = DukascopySource(
+        client=httpx.Client(transport=httpx.MockTransport(rate_limited)),
+        cache_dir=tmp_path / "raw",
+        retries=2,
+        backoff_seconds=1.0,
+        delay_seconds=0.25,
+        sleep=sleeps.append,
+        today=lambda: TODAY,
+        max_retry_after_seconds=300.0,
+    )
+    with pytest.raises(DukascopyFetchError, match=r"Retry-After"):
+        source.minute_bars("EURUSD", OLD_DAY)
+
+    assert sleeps == [0.25]
 
 
 def test_gives_up_after_the_retries_and_names_the_file(tmp_path: Path) -> None:

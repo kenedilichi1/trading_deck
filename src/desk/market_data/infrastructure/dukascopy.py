@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Final, Literal
 
@@ -54,6 +55,7 @@ _FIELD_ORDER_SHARE: Final = 0.5
 # consecutive traded minutes, and the fewest consecutive pairs the ratio is trusted on.
 MAX_CONTINUITY_RATIO: Final = 0.8
 MIN_CONTINUITY_PAIRS: Final = 30
+MAX_RETRY_AFTER_SECONDS: Final = 300.0
 _ONE_MINUTE: Final = pd.Timedelta(minutes=1)
 _SHOWN_TIMES: Final = 3
 
@@ -84,8 +86,12 @@ def day_url(symbol: str, day: date, side: Side) -> str:
     return f"{BASE_URL}/{_file_path(symbol, day, side)}"
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def _utc_today() -> date:
-    return datetime.now(UTC).date()
+    return _utc_now().date()
 
 
 class DukascopySource:
@@ -99,16 +105,20 @@ class DukascopySource:
         retries: int = 3,
         backoff_seconds: float = 1.0,
         delay_seconds: float = 0.5,
+        max_retry_after_seconds: float = MAX_RETRY_AFTER_SECONDS,
         sleep: Callable[[float], None] = time.sleep,
         today: Callable[[], date] = _utc_today,
+        now: Callable[[], datetime] = _utc_now,
     ) -> None:
         self.client = client or httpx.Client(timeout=30.0)
         self.cache_dir = cache_dir
         self.retries = retries
         self.backoff_seconds = backoff_seconds
         self.delay_seconds = delay_seconds
+        self.max_retry_after_seconds = max_retry_after_seconds
         self.sleep = sleep
         self.today = today
+        self.now = now
 
     def minute_bars(self, symbol: str, day: date) -> pd.DataFrame:
         digits = get_instrument(symbol).digits
@@ -149,6 +159,7 @@ class DukascopySource:
     def _download(self, url: str) -> bytes:
         problem = ""
         for attempt in range(self.retries + 1):
+            retry_after: float | None = None
             self.sleep(self.delay_seconds)
             try:
                 response = self.client.get(url)
@@ -163,9 +174,34 @@ class DukascopySource:
                 if status != httpx.codes.TOO_MANY_REQUESTS and status < 500:
                     raise DukascopyFetchError(f"{url}: HTTP {status}")
                 problem = f"HTTP {status}"
+                if status == httpx.codes.TOO_MANY_REQUESTS:
+                    retry_after = _retry_after_seconds(
+                        response.headers.get("Retry-After"), now=self.now()
+                    )
+                    if retry_after is not None and retry_after > self.max_retry_after_seconds:
+                        raise DukascopyFetchError(
+                            f"{url}: HTTP 429 (Retry-After {retry_after:.0f}s exceeds max"
+                            f" {self.max_retry_after_seconds:.0f}s)"
+                        )
             if attempt < self.retries:
-                self.sleep(self.backoff_seconds * 2**attempt)
+                backoff = self.backoff_seconds * 2**attempt
+                self.sleep(max(backoff, retry_after or 0.0))
         raise DukascopyFetchError(f"{url}: gave up after {self.retries + 1} attempts ({problem})")
+
+
+def _retry_after_seconds(value: str | None, *, now: datetime) -> float | None:
+    if value is None:
+        return None
+    try:
+        return max(0.0, float(int(value)))
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        return max(0.0, (retry_at - now).total_seconds())
 
 
 def decode_candles(raw: bytes, day: date, digits: int, name: str) -> pd.DataFrame:
