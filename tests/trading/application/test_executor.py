@@ -603,3 +603,32 @@ def test_never_seen_after_grace_window_marks_rejected(
     assert len(changed) == 1
     assert changed[0].status == "rejected_by_broker"
     assert changed[0].reason == "never_seen"
+
+
+def test_reconcile_filled_retries_risk_limit_breach_close(
+    broker: ScriptedBroker, repo: SqliteIntentRepository, events: Events
+) -> None:
+    # First execute fills normally (check passes once), then simulate a breach left open.
+    breach_active = [False]
+
+    def check(pos: Position) -> str | None:
+        return "slippage pushed risk over ceiling" if breach_active[0] else None
+
+    ex = Executor(
+        broker=broker,
+        intents=repo,
+        events=events,
+        now=lambda: NOW,
+        risk_limit_check=check,
+    )
+    filled = ex.execute(intent(created_at=NOW), tighter_by_40_pips)
+    assert filled.status == "filled"
+    assert len(broker.positions()) == 1
+
+    breach_active[0] = True
+    changed = ex.reconcile("acct")
+    assert len(changed) == 1
+    assert changed[0].status == "closed"
+    assert changed[0].reason == "realised_risk_breached_closed"
+    assert broker.positions() == ()
+    assert "realised_risk_breached_closed" in events.kinds()

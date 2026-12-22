@@ -155,6 +155,8 @@ class Executor:
             resolved = self._move(intent, "closed", reason="position_gone")
         elif not self._has_live_stop(position):
             resolved = self._close_unprotected(intent, position)
+        elif self._risk_limit_check is not None and (breach := self._risk_limit_check(position)):
+            resolved = self._close_risk_breach(intent, position, breach)
         else:
             return intent
         self._events.record(

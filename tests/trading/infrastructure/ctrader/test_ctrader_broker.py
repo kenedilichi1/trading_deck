@@ -415,3 +415,63 @@ def test_relative_stop_distance_rounds_toward_entry() -> None:
     )
     assert transport.last_order_call is not None
     assert transport.last_order_call["relative_stop_loss"] == 500
+
+
+def test_place_market_order_rejects_volume_below_min_or_off_step() -> None:
+    broker = CTraderBroker(config=_config(), transport=FakeTransport(), now=lambda: NOW)
+    # min_volume_cents is 100_000 (1,000 units), step is 100_000 (1,000 units)
+    too_small = OrderRequest(
+        client_id="c-small",
+        symbol="EURUSD",
+        side=Side.BUY,
+        units=500,
+        stop_price=D("1.09510"),
+        take_profit_price=None,
+    )
+    with pytest.raises(OrderRejected, match="minimum"):
+        broker.place_market_order(too_small)
+
+    off_step = OrderRequest(
+        client_id="c-step",
+        symbol="EURUSD",
+        side=Side.BUY,
+        units=1_500,
+        stop_price=D("1.09510"),
+        take_profit_price=None,
+    )
+    with pytest.raises(OrderRejected, match="step"):
+        broker.place_market_order(off_step)
+
+
+def test_modify_stop_and_close_map_transport_timeout_to_order_status_unknown() -> None:
+    transport = FakeTransport()
+    broker = CTraderBroker(config=_config(), transport=transport, now=lambda: NOW)
+    pos = broker.place_market_order(
+        OrderRequest(
+            client_id="c-1",
+            symbol="EURUSD",
+            side=Side.BUY,
+            units=10_000,
+            stop_price=D("1.09510"),
+            take_profit_price=None,
+        )
+    )
+
+    orig_amend = transport.amend_position_sltp
+
+    def timeout_amend(**_: object) -> RawPosition:
+        raise TransportTimeoutError("amend timeout")
+
+    transport.amend_position_sltp = timeout_amend  # type: ignore[method-assign]
+    with pytest.raises(OrderStatusUnknown, match="amend timeout"):
+        broker.modify_stop(pos.id, D("1.09800"))
+    with pytest.raises(OrderStatusUnknown, match="amend timeout"):
+        broker.modify_take_profit(pos.id, D("1.11000"))
+    transport.amend_position_sltp = orig_amend  # type: ignore[method-assign]
+
+    def timeout_close(position_id: str) -> RawDeal:
+        raise TransportTimeoutError("close timeout")
+
+    transport.close_position = timeout_close  # type: ignore[method-assign]
+    with pytest.raises(OrderStatusUnknown, match="close timeout"):
+        broker.close_position(pos.id)
