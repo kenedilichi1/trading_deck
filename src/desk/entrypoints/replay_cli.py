@@ -58,6 +58,7 @@ def register(
         default=None,
         help="SQLite database with news, calendar, and policy-rate observations",
     )
+
     def _handler(args: argparse.Namespace) -> int:
         return _run(runner, args)
 
