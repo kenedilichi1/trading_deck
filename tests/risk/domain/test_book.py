@@ -245,3 +245,36 @@ def test_recover_from_fills_keeps_same_day_baselines_when_no_roll_missed() -> No
     assert same_day.day_start_equity == usd(10_000)
     assert same_day.week_start_equity == usd(10_000)
     assert same_day.peak_equity == usd(10_000)
+
+
+def test_recover_from_fills_handles_distinct_day_and_week_pnl() -> None:
+    # Monday 10:00 UTC -> Tuesday 10:00 UTC: day rolled, week did NOT roll.
+    monday = book_at("2026-12-07 10:00", 10_000)
+    tuesday = monday.recover_from_fills(
+        account(9_800),
+        utc("2026-12-08 10:00"),
+        day_realised_pnls=[usd(-150)],
+        week_realised_pnls=[usd(-200)],
+    )
+    assert tuesday.trade_date == date(2026, 12, 8)
+    assert tuesday.day_start_equity == usd(9_950)
+    assert tuesday.week_start_equity == usd(10_000)  # week did not roll, kept Monday baseline
+
+
+def test_recover_from_fills_rejects_wrong_account_and_backwards_time() -> None:
+    book = book_at("2026-12-02 10:00", 10_000)
+    other = account(10_000).model_copy(update={"account_id": "other-acct"})
+    with pytest.raises(ValueError, match="can't take the account state"):
+        book.recover_from_fills(
+            other,
+            utc("2026-12-02 11:00"),
+            day_realised_pnls=[],
+            week_realised_pnls=[],
+        )
+    with pytest.raises(ValueError, match="earlier than the last update"):
+        book.recover_from_fills(
+            account(10_000),
+            utc("2026-12-02 09:00"),
+            day_realised_pnls=[],
+            week_realised_pnls=[],
+        )

@@ -148,6 +148,22 @@ class CTraderBroker:
             )
         volume_cents = _units_to_volume_cents(request.units)
         try:
+            spec = self._transport.symbol_spec(request.symbol)
+        except TransportRejectedError as e:
+            raise OrderRejected(str(e)) from e
+        except TransportTimeoutError as e:
+            raise OrderStatusUnknown(str(e)) from e
+        if volume_cents < spec.min_volume_cents:
+            raise OrderRejected(
+                f"volume {volume_cents} cents is below minimum {spec.min_volume_cents} for "
+                f"{request.symbol}"
+            )
+        if spec.step_volume_cents > 0 and volume_cents % spec.step_volume_cents != 0:
+            raise OrderRejected(
+                f"volume {volume_cents} cents does not align with step {spec.step_volume_cents} "
+                f"for {request.symbol}"
+            )
+        try:
             raw = self._transport.place_market_order(
                 client_id=request.client_id,
                 symbol=request.symbol,
@@ -185,6 +201,8 @@ class CTraderBroker:
             )
         except TransportRejectedError as e:
             raise OrderRejected(str(e)) from e
+        except TransportTimeoutError as e:
+            raise OrderStatusUnknown(str(e)) from e
         return self._to_position(raw)
 
     def modify_take_profit(self, position_id: str, price: Decimal | None) -> Position:
@@ -197,6 +215,8 @@ class CTraderBroker:
             )
         except TransportRejectedError as e:
             raise OrderRejected(str(e)) from e
+        except TransportTimeoutError as e:
+            raise OrderStatusUnknown(str(e)) from e
         return self._to_position(raw)
 
     def close_position(self, position_id: str) -> Fill:
@@ -204,6 +224,8 @@ class CTraderBroker:
             deal = self._transport.close_position(position_id)
         except TransportRejectedError as e:
             raise OrderRejected(str(e)) from e
+        except TransportTimeoutError as e:
+            raise OrderStatusUnknown(str(e)) from e
         return self._to_fill(deal)
 
     def _find_position(self, position_id: str) -> RawPosition:
