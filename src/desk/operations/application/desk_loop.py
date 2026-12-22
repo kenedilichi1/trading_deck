@@ -35,7 +35,7 @@ from desk.risk.domain.book import RiskBook
 from desk.risk.domain.manager import Evaluation, RiskSettings, TradeProposal, evaluate
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.domain.primitives import Side
-from desk.strategies.domain.blocks.base import TradeState
+from desk.strategies.domain.blocks.base import FloatArray, TradeState
 from desk.strategies.domain.session import BarDecision, EntryIntent, StrategySession
 from desk.strategies.domain.signal import Signal
 from desk.trading.application.executor import Executor, StopRule
@@ -104,7 +104,13 @@ class DeskLoop:
         self._symbol = session.instrument.symbol
         self._prefix = f"{account_id}:{self._strategy}:"
 
-    def on_bar_close(self, close_time: datetime, window: pd.DataFrame) -> BarReport:
+    def on_bar_close(
+        self,
+        close_time: datetime,
+        window: pd.DataFrame,
+        *,
+        rate_differential: FloatArray | None = None,
+    ) -> BarReport:
         """Process the bar that just closed. `window` is the bar frame ending at that bar
         (at least the session's warm-up bars once it is warm); `close_time` is when the
         decision is made, the clock of the quotes the broker holds."""
@@ -139,7 +145,9 @@ class DeskLoop:
         metas = {m.client_id: m for m in state.entries}
         trade = None if position is None else self._trade_state(position, metas, times)
         # 4. The decision.
-        decision = self._session.on_bar_close(window, trade, state.session)
+        decision = self._session.on_bar_close(
+            window, trade, state.session, rate_differential=rate_differential
+        )
         decisions: list[Decision] = []
         if not decision.warming_up:
             # 5. Manage the open position.

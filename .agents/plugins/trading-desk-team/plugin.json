@@ -1,0 +1,6 @@
+{
+  "name": "trading-desk-team",
+  "displayName": "Trading Desk Build Team",
+  "version": "1.0.0",
+  "description": "Project-scoped subagents migrated from .claude/agents/ for the AI Forex Trading Desk."
+}

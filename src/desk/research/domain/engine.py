@@ -50,7 +50,7 @@ from desk.risk.domain.policy import RiskPolicy
 from desk.risk.domain.sizing import size_position
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
-from desk.strategies.domain.blocks.base import TradeState
+from desk.strategies.domain.blocks.base import FloatArray, TradeState
 from desk.strategies.domain.session import (
     BarDecision,
     EntryIntent,
@@ -82,6 +82,7 @@ def run_backtest(
     config: BacktestConfig,
     trace: list[CloseDecision] | None = None,
     policy: RiskPolicy | None = None,
+    rate_differential: FloatArray | None = None,
 ) -> BacktestResult:
     """Simulate `strategy` on a validated bar frame. Results are net of all costs. Every
     close decision is appended to `trace`, if given. With a `policy`, its loss limits block
@@ -95,7 +96,7 @@ def run_backtest(
         instrument=instrument,
         config=config,
         rate=rate,
-        prepared=session.prepare(bars),
+        prepared=session.prepare(bars, rate_differential),
         trace=trace,
         guard=_guard(policy, config, bars),
         duration=strategy.spec.timeframe.duration,

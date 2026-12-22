@@ -7,12 +7,19 @@ Backtests take their risk per trade from the owner's risk policy and refuse to r
 valid one.
 """
 
+import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from desk.entrypoints.runners.progress import SILENT, Reporter
+import pandas as pd
+
+from desk.entrypoints.runners.progress import SILENT, Reporter, RunFailed
+from desk.intelligence.application.rate_series import align_rate_differential
+from desk.intelligence.domain.macro import RateObservation
+from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
+from desk.market_data.domain.instrument import get_instrument
 from desk.research.application.backtest import (
     BacktestRun,
     BaselineComparison,
@@ -31,9 +38,10 @@ from desk.research.infrastructure.report import write_report
 from desk.research.infrastructure.split_file import load_research_split
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import RiskPolicyError
+from desk.shared.infrastructure.database import connect, migrate
 from desk.strategies.application.ports import SpecFileError, SpecFiles
 from desk.strategies.application.validate_inbox import FileReport, validate_files
-from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.blocks.base import BlockDefinition, FloatArray
 from desk.strategies.domain.spec import SpecReport, StrategySpec, validate_spec
 from desk.strategies.infrastructure.spec_file import YamlSpecFiles
 
@@ -122,6 +130,7 @@ class BacktestRunner:
         pair: str | None = None,
         start: date | None = None,
         end: date | None = None,
+        intelligence_db: Path | None = None,
         reporter: Reporter = SILENT,
     ) -> BacktestOutcome:
         """Backtest `spec` on its pairs (or `pair`), or every baseline. `end` is included.
@@ -135,11 +144,18 @@ class BacktestRunner:
             return BacktestOutcome((problem,), failed=True)
         first = _day_start(start)
         last = None if end is None else _day_start(end + timedelta(days=1))
+        rates: tuple[RateObservation, ...] = ()
+        if intelligence_db is not None:
+            try:
+                rates = _load_rates(intelligence_db, last)
+            except RunFailed as e:
+                return BacktestOutcome(tuple(Problem(line) for line in e.lines), failed=True)
+        rate_ccys = frozenset(obs.currency.strip().upper() for obs in rates)
         registry = self._registry_factory()
         plan = (
-            self._plan_baselines(registry, pair)
+            self._plan_baselines(registry, pair, rate_ccys=rate_ccys)
             if spec is None
-            else self._plan_one(spec, registry, pair)
+            else self._plan_one(spec, registry, pair, rate_ccys=rate_ccys)
         )
         total = sum(isinstance(item, _Task) for item in plan) or 1
         events: list[BacktestEvent] = []
@@ -152,7 +168,9 @@ class BacktestRunner:
                 continue
             reporter.checkpoint()
             reporter.log(f"backtest {item.spec.name} {item.pair}")
-            result = self._run_one(policy, item, first, last, registry)
+            result = self._run_one(
+                policy, item, first, last, registry, rates=rates, rate_ccys=rate_ccys
+            )
             events.extend(result)
             failed |= any(isinstance(e, Problem) for e in result)
             done += 1
@@ -164,28 +182,47 @@ class BacktestRunner:
     # --- planning: what to run, with the problems found while loading ------------------------
 
     def _plan_one(
-        self, path: Path, registry: Registry, pair: str | None
+        self,
+        path: Path,
+        registry: Registry,
+        pair: str | None,
+        *,
+        rate_ccys: frozenset[str] = frozenset(),
     ) -> list[_Task | BacktestEvent]:
         report, problems = self._load(path, registry)
         if report is None or report.spec is None:
             return list(problems)
-        if report.unmet_data:
-            return [Problem(f"{path}: not run: {_unmet_reason(report)}")]
         compare = self._baseline_specs(registry)
-        return [_Task(report.spec, p, compare) for p in ([pair] if pair else report.spec.pairs)]
+        pairs = [pair] if pair else list(report.spec.pairs)
+        plan: list[_Task | BacktestEvent] = []
+        for p in pairs:
+            unmet = _remaining_unmet(report, has_rates=_has_pair_rates(p, rate_ccys))
+            if unmet:
+                plan.append(Problem(f"{path}: not run: {_unmet_reason(unmet)}"))
+            else:
+                plan.append(_Task(report.spec, p, compare))
+        return plan
 
-    def _plan_baselines(self, registry: Registry, pair: str | None) -> list[_Task | BacktestEvent]:
+    def _plan_baselines(
+        self,
+        registry: Registry,
+        pair: str | None,
+        *,
+        rate_ccys: frozenset[str] = frozenset(),
+    ) -> list[_Task | BacktestEvent]:
         plan: list[_Task | BacktestEvent] = []
         for path in self._files.find([self._baselines]):
             report, problems = self._load(path, registry)
             if report is None or report.spec is None:
                 plan.extend(problems)
                 continue
-            if report.unmet_data:
-                plan.append(Skipped(f"SKIPPED {report.spec.name}: {_unmet_reason(report)}"))
-                continue
-            pairs = [pair] if pair else report.spec.pairs
-            plan.extend(_Task(report.spec, p, None) for p in pairs)
+            pairs = [pair] if pair else list(report.spec.pairs)
+            for p in pairs:
+                unmet = _remaining_unmet(report, has_rates=_has_pair_rates(p, rate_ccys))
+                if unmet:
+                    plan.append(Skipped(f"SKIPPED {report.spec.name}: {_unmet_reason(unmet)}"))
+                else:
+                    plan.append(_Task(report.spec, p, None))
         return plan
 
     # --- one backtest ------------------------------------------------------------------------
@@ -197,12 +234,21 @@ class BacktestRunner:
         start: datetime | None,
         end: datetime | None,
         registry: Registry,
+        *,
+        rates: Sequence[RateObservation] = (),
+        rate_ccys: frozenset[str] = frozenset(),
     ) -> list[BacktestEvent]:
         spec, pair = task.spec, task.pair
         config = backtest_config(policy)
         try:
             store = self._store_factory()
             bars = read_bars(store, pair, spec, start, end)
+            rate_diff: FloatArray | None = None
+            if rates and _has_pair_rates(pair, rate_ccys):
+                instrument = get_instrument(pair)
+                rate_diff = align_rate_differential(
+                    pd.DatetimeIndex(bars.index), rates, instrument.base, instrument.quote
+                )
             run = backtest_bars(
                 spec,
                 bars,
@@ -214,12 +260,19 @@ class BacktestRunner:
                 data_source=self._data_source or stored_sources(store, pair, start, end),
                 policy=policy,
                 research_split=self._research_split(),
+                rate_differential=rate_diff,
             )
             comparison = (
                 None
                 if task.baselines is None
                 else compare_with_baselines(
-                    run, bars, task.baselines, registry, config, policy=policy
+                    run,
+                    bars,
+                    task.baselines,
+                    registry,
+                    config,
+                    policy=policy,
+                    rate_differential=rate_diff,
                 )
             )
         except (NoBars, DataNotAvailable, RiskAbovePolicy, KeyError) as e:
@@ -260,6 +313,34 @@ def _day_start(day: date | None) -> datetime | None:
     return None if day is None else datetime(day.year, day.month, day.day, tzinfo=UTC)
 
 
-def _unmet_reason(report: SpecReport) -> str:
-    needs = ", ".join(report.unmet_data)
+def _load_rates(db_path: Path, end: datetime | None) -> tuple[RateObservation, ...]:
+    if not db_path.is_file():
+        raise RunFailed(f"intelligence database not found: {db_path}")
+    cutoff = end if end is not None else datetime(9999, 12, 31, tzinfo=UTC)
+    conn = None
+    try:
+        conn = connect(db_path)
+        migrate(conn)
+        return SqliteIntelligenceStore(conn).rates_up_to(cutoff)
+    except (sqlite3.Error, OSError) as e:
+        raise RunFailed(f"cannot read intelligence database {db_path}: {e}") from e
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _has_pair_rates(pair: str, rate_ccys: frozenset[str]) -> bool:
+    try:
+        instrument = get_instrument(pair)
+    except KeyError:
+        return False
+    return instrument.base in rate_ccys and instrument.quote in rate_ccys
+
+
+def _remaining_unmet(report: SpecReport, *, has_rates: bool) -> tuple[str, ...]:
+    return tuple(u for u in report.unmet_data if not (u == "rate_differential" and has_rates))
+
+
+def _unmet_reason(unmet: Sequence[str]) -> str:
+    needs = ", ".join(unmet)
     return f"needs {needs} data, which is not available yet (M4)"

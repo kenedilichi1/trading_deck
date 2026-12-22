@@ -4,11 +4,11 @@ Each milestone ends with a demo for the owner and a go/no-go before the next sta
 
 | # | Milestone | Done when | Status |
 |---|---|---|---|
-| M0 | Foundations | Repo, tooling, CI, shared data formats, paper broker, database | In progress |
-| M1 | Data + building blocks | EUR/USD history, indicators, all building blocks, strategy validator, first starter strategies backtested | |
-| M2 | Risk + execution + journal | Risk engine, replay runs end to end, journal, kill switch | |
-| M3 | Dashboard v1 | Overview, Decisions, Journal, System pages; kill switch in the UI | |
-| M4 | Algorithmic desk + news engine | Scrapers, shock detector, scorers, confluence, devil's advocate, desk head, News page | |
+| M0 | Foundations | Repo, tooling, CI, shared data formats, paper broker, database | Done |
+| M1 | Data + building blocks | EUR/USD history, indicators, all building blocks, strategy validator, first starter strategies backtested | Done |
+| M2 | Risk + execution + journal | Risk engine, replay runs end to end, journal, kill switch | Done |
+| M3 | Dashboard v1 | Overview, Decisions, Journal, System pages; kill switch in the UI | Done |
+| M4 | Algorithmic desk + news engine | Scrapers, shock detector, scorers, confluence, devil's advocate, desk head, News page | In progress |
 | M5 | Broker demo live | cTrader demo account, on the Mac then the Linux server, running unattended for 2 weeks, runbook | |
 | M6 | Research lab | Strategy inbox workflow, full starter pack, walk-forward + stress tests, Strategies page with owner approval | |
 | M7 | Expansion | GBP/USD and USD/JPY, per-currency exposure, multi-strategy view | |
@@ -68,6 +68,33 @@ Design contract: [M1-DESIGN.md](M1-DESIGN.md). Branch `m1-data-and-building-bloc
 7. Optional: `uv run desk backtest strategies/baselines/london_breakout.yaml --start 2023-01-01 --end 2023-12-31` to see a single year.
 
 Expectations: classic baselines on EUR/USD after realistic costs are often flat or slightly negative. That is normal and useful, because they are the bar every new strategy must clear, not strategies to trade.
+
+## M4 — Algorithmic desk + news engine
+
+Design contract: [M4-DESIGN.md](M4-DESIGN.md). Three sequential phases: M4a (`m4a-intelligence`), M4b (`m4b-assessment`), M4c (`m4c-news-ui-alerts`). Test-first throughout.
+
+### M4a — Intelligence context (`m4a-intelligence`)
+
+- [x] Contract: design doc (`docs/M4-DESIGN.md`), project-scoped build-team plugin (`.agents/plugins/trading-desk-team/`) (pm)
+- [x] **A. Scaffolding & migration** (backend): register `desk.intelligence` in `pyproject.toml` import-linter contracts, migration `0005_intelligence.sql`
+- [x] **B. Intelligence domain** (desk-engineer): `NewsItem` + lexicon/currency classifier + dedupe; `CalendarEvent` + blackout & surprise scorer; `ShockAssessment` + shock detector; macro observations & scorers (`rate_differential`, `positioning`, `risk_mood`, `news_bias`, `IntelligenceSnapshot`)
+- [x] **C. Ports, SQLite store & official adapters** (desk-engineer): `IntelligenceStore` / feed ports + SQLite adapter; Fed/ECB RSS adapter, FRED/ECB policy rates adapter, CFTC COT CSV parser, CSV/JSON calendar importer (all tested with offline recorded fixtures); `IntelligenceMarketEvents` adapter; `rate_series` builder for `carry_filter`
+- [x] **D. Wiring & CLI** (backend): wire `IntelligenceMarketEvents` and `rate_differential` into CLI (`desk news fetch`, `desk news status`, `desk news import-calendar`) and backtest/replay entrypoints
+- [x] QA, reviewer, and risk-officer sign-off for M4a (reviewer APPROVE, risk-officer APPROVE after test-first fixes)
+
+### M4b — Assessment context (`m4b-assessment`)
+
+- [ ] **A. Confluence & 10 counter-case checks** (desk-engineer): `confluence.py`, `counter_case.py` (all 10 checks toggleable, default off), `desk_head.py`, `config/assessment.yaml` loader
+- [ ] **B. Ablation harness** (quant): measure each counter-case check against baselines on train split before enabling
+- [ ] **C. DeskLoop & replay wiring** (backend): optional `Assessor` port in `DeskLoop`, journaled bull/bear/vetoes
+- [ ] QA, reviewer, and risk-officer sign-off for M4b
+
+### M4c — Dashboard News page & Alerts (`m4c-news-ui-alerts`)
+
+- [ ] **A. AlertSink + Telegram adapter & Intelligence API** (backend / desk-engineer): `AlertSink` port, Telegram bot adapter, `/api/intelligence/*` endpoints + background refresh job
+- [ ] **B. Dashboard News page** (frontend): shock status cards, macro bias gauges, upcoming calendar blackouts, filterable headlines, Refresh & Import Calendar actions
+- [ ] QA, reviewer, and risk-officer sign-off for M4c
+- [ ] Owner demo + go/no-go for M5
 
 ## M3c — Dashboard only
 

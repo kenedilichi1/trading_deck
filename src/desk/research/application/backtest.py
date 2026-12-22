@@ -18,7 +18,7 @@ from desk.research.domain.fingerprint import bars_hash
 from desk.research.domain.result import BacktestResult
 from desk.research.domain.split import ResearchSplit
 from desk.risk.domain.policy import RiskPolicy
-from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.blocks.base import BlockDefinition, FloatArray
 from desk.strategies.domain.spec import StrategySpec, build_strategy, check_spec
 
 MISSING_DAYS_SHOWN = 10
@@ -173,12 +173,17 @@ def backtest_bars(
     data_source: str | None = None,
     policy: RiskPolicy,
     research_split: ResearchSplit | None = None,
+    rate_differential: FloatArray | None = None,
 ) -> BacktestRun:
     """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. A config
     risking more per trade than the policy's max_risk_pct is refused (RiskAbovePolicy)."""
     check_risk(config, policy)
     instrument = get_instrument(pair)
-    unmet = check_spec(spec, registry).unmet_data
+    unmet = tuple(
+        u
+        for u in check_spec(spec, registry).unmet_data
+        if not (u == "rate_differential" and rate_differential is not None)
+    )
     if unmet:
         raise DataNotAvailable(
             f"{spec.name} needs {', '.join(unmet)} data, which is not available yet (M4)"
@@ -200,7 +205,9 @@ def backtest_bars(
         last_bar=index[-1].to_pydatetime(),
         bars=len(bars),
         data_hash=bars_hash(bars),
-        result=run_backtest(strategy, bars, instrument, config, policy=policy),
+        result=run_backtest(
+            strategy, bars, instrument, config, policy=policy, rate_differential=rate_differential
+        ),
         missing_days=tuple(missing_trade_days(index, window_start, window_end)),
         data_source=data_source,
         research_split=research_split,
@@ -250,6 +257,7 @@ def backtest_spec(
     data_source: str | None = None,
     policy: RiskPolicy,
     research_split: ResearchSplit | None = None,
+    rate_differential: FloatArray | None = None,
 ) -> BacktestRun:
     check_risk(config, policy)  # before any data is read
     bars = read_bars(store, pair, spec, start, end)
@@ -266,6 +274,7 @@ def backtest_spec(
         data_source=data_source,
         policy=policy,
         research_split=research_split,
+        rate_differential=rate_differential,
     )
 
 
@@ -277,16 +286,26 @@ def compare_with_baselines(
     config: BacktestConfig,
     *,
     policy: RiskPolicy,
+    rate_differential: FloatArray | None = None,
 ) -> BaselineComparison:
     """Run each baseline with the run's pair and timeframe on the same bars; the best by net
     P&L is the one to beat. Baselines needing unavailable data are left out. The baselines
     run under the same risk ceiling as the candidate."""
     check_risk(config, policy)
+    has_rates = rate_differential is not None
     nets: dict[str, float] = {}
     for baseline in baselines:
-        if not _comparable(baseline, run, registry):
+        if not _comparable(baseline, run, registry, has_rates=has_rates):
             continue
-        result = backtest_bars(baseline, bars, run.pair, registry, config, policy=policy)
+        result = backtest_bars(
+            baseline,
+            bars,
+            run.pair,
+            registry,
+            config,
+            policy=policy,
+            rate_differential=rate_differential,
+        )
         nets[baseline.name] = result.result.metrics.net_pnl
     best = max(sorted(nets), key=lambda name: nets[name], default=None)
     candidate_net = run.result.metrics.net_pnl
@@ -303,12 +322,17 @@ def compare_with_baselines(
 
 
 def _comparable(
-    baseline: StrategySpec, run: BacktestRun, registry: Mapping[str, BlockDefinition]
+    baseline: StrategySpec,
+    run: BacktestRun,
+    registry: Mapping[str, BlockDefinition],
+    *,
+    has_rates: bool = False,
 ) -> bool:
     report = check_spec(baseline, registry)
+    unmet = tuple(u for u in report.unmet_data if not (u == "rate_differential" and has_rates))
     return (
         report.ok
-        and not report.unmet_data
+        and not unmet
         and baseline.name != run.spec.name
         and baseline.timeframe is run.spec.timeframe
         and run.pair in baseline.pairs

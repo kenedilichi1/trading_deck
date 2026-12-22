@@ -52,7 +52,17 @@ def register(
     replay.add_argument(
         "--balance", type=Decimal, default=Decimal(10_000), help="USD to start with"
     )
-    replay.set_defaults(handler=lambda args: _run(runner, args))
+    replay.add_argument(
+        "--intelligence-db",
+        type=Path,
+        default=None,
+        help="SQLite database with news, calendar, and policy-rate observations",
+    )
+
+    def _handler(args: argparse.Namespace) -> int:
+        return _run(runner, args)
+
+    replay.set_defaults(handler=_handler)
 
 
 def _run(runner: ReplayRunner, args: argparse.Namespace) -> int:
@@ -64,6 +74,7 @@ def _run(runner: ReplayRunner, args: argparse.Namespace) -> int:
             pair=args.pair,
             account_id=args.account_id,
             balance=args.balance,
+            intelligence_db=args.intelligence_db,
         )
     except RunFailed as e:
         for line in e.lines:
