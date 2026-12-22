@@ -147,6 +147,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ReplayJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IntelligenceRefreshJob"
                   }
                 ],
                 "discriminator": {
@@ -157,7 +160,8 @@
                     "rebuild_bars": "#/components/schemas/RebuildBarsJob",
                     "strategy_validate": "#/components/schemas/StrategyValidateJob",
                     "backtest": "#/components/schemas/BacktestJob",
-                    "replay": "#/components/schemas/ReplayJob"
+                    "replay": "#/components/schemas/ReplayJob",
+                    "intelligence_refresh": "#/components/schemas/IntelligenceRefreshJob"
                   }
                 },
                 "title": "Body"
@@ -306,6 +310,261 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intelligence/summary": {
+      "get": {
+        "summary": "Get Summary",
+        "operationId": "get_summary_api_intelligence_summary_get",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20,
+              "default": "EURUSD",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelligenceSummaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intelligence/news": {
+      "get": {
+        "summary": "Get News",
+        "operationId": "get_news_api_intelligence_news_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intelligence/calendar": {
+      "get": {
+        "summary": "Get Calendar",
+        "operationId": "get_calendar_api_intelligence_calendar_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "days_ahead",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 0,
+              "default": 14,
+              "title": "Days Ahead"
+            }
+          },
+          {
+            "name": "days_back",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 0,
+              "default": 2,
+              "title": "Days Back"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intelligence/calendar/import": {
+      "post": {
+        "summary": "Import Calendar",
+        "operationId": "import_calendar_api_intelligence_calendar_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/intelligence-refresh": {
+      "post": {
+        "summary": "Start Intelligence Refresh",
+        "description": "Queue a background job to refresh official news, rate, and COT feeds.",
+        "operationId": "start_intelligence_refresh_api_jobs_intelligence_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
                 }
               }
             }
@@ -1521,6 +1780,156 @@
         ],
         "title": "BarsView"
       },
+      "CalendarEventView": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Impact"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Scheduled At"
+          },
+          "actual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
+          },
+          "forecast": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "in_blackout": {
+            "type": "boolean",
+            "title": "In Blackout"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "source",
+          "currency",
+          "title",
+          "impact",
+          "scheduled_at",
+          "actual",
+          "forecast",
+          "previous",
+          "unit",
+          "in_blackout"
+        ],
+        "title": "CalendarEventView"
+      },
+      "CalendarImportRequest": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "json"
+            ],
+            "title": "Format"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 5242880,
+            "minLength": 1,
+            "title": "Content"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Source",
+            "default": "calendar_upload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "format",
+          "content"
+        ],
+        "title": "CalendarImportRequest"
+      },
+      "CalendarImportResponse": {
+        "properties": {
+          "saved": {
+            "type": "integer",
+            "title": "Saved"
+          }
+        },
+        "type": "object",
+        "required": [
+          "saved"
+        ],
+        "title": "CalendarImportResponse"
+      },
+      "CalendarListResponse": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarEventView"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "CalendarListResponse"
+      },
       "ClearKillSwitchRequest": {
         "properties": {
           "confirmation": {
@@ -2262,6 +2671,105 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "IntelligenceRefreshJob": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "intelligence_refresh",
+            "title": "Kind"
+          },
+          "params": {
+            "$ref": "#/components/schemas/IntelligenceRefreshParams",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "IntelligenceRefreshJob"
+      },
+      "IntelligenceRefreshParams": {
+        "properties": {},
+        "type": "object",
+        "title": "IntelligenceRefreshParams"
+      },
+      "IntelligenceRefreshResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "intelligence_refresh",
+            "title": "Kind"
+          },
+          "news_saved": {
+            "type": "integer",
+            "title": "News Saved"
+          },
+          "rates_saved": {
+            "type": "integer",
+            "title": "Rates Saved"
+          },
+          "cot_saved": {
+            "type": "integer",
+            "title": "Cot Saved"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "news_saved",
+          "rates_saved",
+          "cot_saved",
+          "errors"
+        ],
+        "title": "IntelligenceRefreshResult"
+      },
+      "IntelligenceSummaryResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/SnapshotView"
+          },
+          "recent_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/ShockAlertView"
+            },
+            "type": "array",
+            "title": "Recent Alerts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "as_of",
+          "counts",
+          "snapshot",
+          "recent_alerts"
+        ],
+        "title": "IntelligenceSummaryResponse"
+      },
       "IntentView": {
         "properties": {
           "client_id": {
@@ -2346,7 +2854,8 @@
               "rebuild_bars",
               "strategy_validate",
               "backtest",
-              "replay"
+              "replay",
+              "intelligence_refresh"
             ],
             "title": "Kind"
           },
@@ -2407,6 +2916,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ReplayResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IntelligenceRefreshResult"
                   }
                 ],
                 "discriminator": {
@@ -2415,6 +2927,7 @@
                     "backtest": "#/components/schemas/BacktestResult",
                     "data_fetch": "#/components/schemas/DataFetchResult",
                     "data_import": "#/components/schemas/DataImportResult",
+                    "intelligence_refresh": "#/components/schemas/IntelligenceRefreshResult",
                     "rebuild_bars": "#/components/schemas/RebuildBarsResult",
                     "replay": "#/components/schemas/ReplayResult",
                     "strategy_validate": "#/components/schemas/StrategyValidateResult"
@@ -2690,6 +3203,98 @@
           "exposure_pct"
         ],
         "title": "Metrics"
+      },
+      "NewsItemView": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "currencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Currencies"
+          },
+          "event_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Event Tags"
+          },
+          "tone_score": {
+            "type": "number",
+            "title": "Tone Score"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "elevated",
+              "severe"
+            ],
+            "title": "Severity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "source",
+          "published_at",
+          "fetched_at",
+          "title",
+          "summary",
+          "url",
+          "currencies",
+          "event_tags",
+          "tone_score",
+          "severity"
+        ],
+        "title": "NewsItemView"
+      },
+      "NewsListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NewsItemView"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "NewsListResponse"
       },
       "Overview": {
         "properties": {
@@ -4016,6 +4621,98 @@
         ],
         "title": "SettingField"
       },
+      "ShockAlertView": {
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "title": "Alert Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "none",
+              "elevated",
+              "severe"
+            ],
+            "title": "Level"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "triggered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Triggered At"
+          },
+          "dispatched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatched At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert_id",
+          "currency",
+          "level",
+          "reasons",
+          "triggered_at",
+          "dispatched_at"
+        ],
+        "title": "ShockAlertView"
+      },
+      "ShockView": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "none",
+              "elevated",
+              "severe"
+            ],
+            "title": "Level"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "evaluated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Evaluated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "level",
+          "reasons",
+          "evaluated_at"
+        ],
+        "title": "ShockView"
+      },
       "SignalView": {
         "properties": {
           "timeframe": {
@@ -4056,6 +4753,74 @@
           "take_profit_price"
         ],
         "title": "SignalView"
+      },
+      "SnapshotView": {
+        "properties": {
+          "base_shock": {
+            "$ref": "#/components/schemas/ShockView"
+          },
+          "quote_shock": {
+            "$ref": "#/components/schemas/ShockView"
+          },
+          "base_blackout": {
+            "type": "boolean",
+            "title": "Base Blackout"
+          },
+          "quote_blackout": {
+            "type": "boolean",
+            "title": "Quote Blackout"
+          },
+          "rate_diff_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Diff Pct"
+          },
+          "rate_score": {
+            "type": "number",
+            "title": "Rate Score"
+          },
+          "calendar_score": {
+            "type": "number",
+            "title": "Calendar Score"
+          },
+          "news_score": {
+            "type": "number",
+            "title": "News Score"
+          },
+          "positioning_score": {
+            "type": "number",
+            "title": "Positioning Score"
+          },
+          "risk_mood_score": {
+            "type": "number",
+            "title": "Risk Mood Score"
+          },
+          "headline_count": {
+            "type": "integer",
+            "title": "Headline Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "base_shock",
+          "quote_shock",
+          "base_blackout",
+          "quote_blackout",
+          "rate_diff_pct",
+          "rate_score",
+          "calendar_score",
+          "news_score",
+          "positioning_score",
+          "risk_mood_score",
+          "headline_count"
+        ],
+        "title": "SnapshotView"
       },
       "SpecFileView": {
         "properties": {

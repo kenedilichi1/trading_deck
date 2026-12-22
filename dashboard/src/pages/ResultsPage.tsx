@@ -147,6 +147,16 @@ function jobSummaryText(job: Job): string | null {
     const r = job.result;
     return `${pairLabel(r.symbol)} · ${r.fetched.length} days downloaded`;
   }
+  if (job.result?.kind === "intelligence_refresh") {
+    const r = job.result;
+    const parts = [
+      `${r.news_saved} headlines`,
+      `${r.rates_saved} rates`,
+      `${r.cot_saved} COT`,
+    ];
+    if (r.errors.length > 0) parts.push(`${r.errors.length} feed errors`);
+    return parts.join(" · ");
+  }
   return null;
 }
 

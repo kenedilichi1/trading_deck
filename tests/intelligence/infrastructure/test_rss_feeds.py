@@ -78,3 +78,26 @@ def test_http_rss_news_feed_uses_mock_transport_offline() -> None:
         )
         items = feed.fetch(FETCHED_AT)
     assert len(items) == 2
+
+
+def test_parse_rss_xml_strips_non_http_urls() -> None:
+    malicious_rss = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <item>
+      <title>Fed rate update</title>
+      <link>javascript:alert(1)</link>
+      <pubDate>Mon, 15 Jun 2026 14:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>ECB rate update</title>
+      <link>data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;</link>
+      <pubDate>Mon, 15 Jun 2026 14:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>
+"""
+    items = parse_rss_xml(malicious_rss, "wire", FETCHED_AT)
+    assert len(items) == 2
+    assert items[0].url == ""
+    assert items[1].url == ""

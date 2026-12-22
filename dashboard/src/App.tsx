@@ -6,6 +6,7 @@ import { DataPage } from "./pages/DataPage";
 import { GetStartedPage } from "./pages/GetStartedPage";
 import { HomePage } from "./pages/HomePage";
 import { MoneyRiskPage } from "./pages/MoneyRiskPage";
+import { NewsPage } from "./pages/News";
 import { ResultsPage } from "./pages/ResultsPage";
 import { SafetyPage } from "./pages/SafetyPage";
 import { StrategiesPage } from "./pages/StrategiesPage";
@@ -21,6 +22,7 @@ export function App() {
             <Route path="risk" element={<MoneyRiskPage />} />
             <Route path="strategies" element={<StrategiesPage />} />
             <Route path="results" element={<ResultsPage />} />
+            <Route path="news" element={<NewsPage />} />
             <Route path="data" element={<DataPage />} />
             <Route path="safety" element={<SafetyPage />} />
 

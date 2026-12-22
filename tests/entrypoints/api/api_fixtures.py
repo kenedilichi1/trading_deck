@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from desk.assessment.domain.assessment import Assessment, Reason
-from desk.entrypoints.api.app import create_app
+from desk.entrypoints.api.app import AppConfig, create_app
 from desk.entrypoints.runners.replay import SqliteReplayEnvironments
 from desk.journal.domain.decision import Decision
 from desk.journal.infrastructure.sqlite_journal import SqliteJournal
@@ -165,7 +165,7 @@ def make_client(
         "session_token": TOKEN,
         "require_sign_in": True,  # the token flow; tests of the default pass False
     }
-    app = create_app(**{**settings, **options})
+    app = create_app(AppConfig(**{**settings, **options}))
     return TestClient(app, base_url=ORIGIN)
 
 

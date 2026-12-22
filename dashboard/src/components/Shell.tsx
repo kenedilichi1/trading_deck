@@ -21,6 +21,7 @@ import {
   IconDatabase,
   IconHome,
   IconMoon,
+  IconNews,
   IconShieldCheck,
   IconSparkles,
   IconSun,
@@ -56,6 +57,7 @@ const NAV_ITEMS = [
   { to: "/risk", label: "My money & risk", icon: IconWallet, end: false },
   { to: "/strategies", label: "Strategies", icon: IconSparkles, end: false },
   { to: "/results", label: "Results", icon: IconChartBar, end: false },
+  { to: "/news", label: "News", icon: IconNews, end: false },
   { to: "/data", label: "Market data", icon: IconDatabase, end: false },
   { to: "/safety", label: "Safety", icon: IconShieldCheck, end: false },
 ] as const;

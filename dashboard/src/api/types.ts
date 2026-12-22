@@ -37,11 +37,13 @@ export type JobRequest =
   | Schemas["RebuildBarsJob"]
   | Schemas["StrategyValidateJob"]
   | Schemas["BacktestJob"]
-  | Schemas["ReplayJob"];
+  | Schemas["ReplayJob"]
+  | Schemas["IntelligenceRefreshJob"];
 export type JobStatus = Job["status"];
 export type DataFetchResult = Schemas["DataFetchResult"];
 export type DataImportResult = Schemas["DataImportResult"];
 export type RebuildBarsResult = Schemas["RebuildBarsResult"];
+export type IntelligenceRefreshResult = Schemas["IntelligenceRefreshResult"];
 export type StagedFileResponse = Schemas["StagedFileResponse"];
 export type ResearchSplit = Schemas["ResearchSplit"];
 export type DataStatus = Schemas["DataStatus"];
@@ -64,5 +66,16 @@ export type RiskChanges = Schemas["RiskChangesRequest"]["changes"];
 export type DashboardPreferences = Schemas["DashboardPreferences"];
 export type ReportSummary = Schemas["ReportSummary"];
 export type ReportDetail = Schemas["ReportDetail"];
+
+export type ShockView = Schemas["ShockView"];
+export type SnapshotView = Schemas["SnapshotView"];
+export type ShockAlertView = Schemas["ShockAlertView"];
+export type IntelligenceSummaryResponse = Schemas["IntelligenceSummaryResponse"];
+export type NewsItemView = Schemas["NewsItemView"];
+export type NewsListResponse = Schemas["NewsListResponse"];
+export type CalendarEventView = Schemas["CalendarEventView"];
+export type CalendarListResponse = Schemas["CalendarListResponse"];
+export type CalendarImportRequest = Schemas["CalendarImportRequest"];
+export type CalendarImportResponse = Schemas["CalendarImportResponse"];
 
 export const ACTIVE_STATUSES: readonly JobStatus[] = ["queued", "running"];

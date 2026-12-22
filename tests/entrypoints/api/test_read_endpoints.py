@@ -64,14 +64,19 @@ def test_the_overview_of_an_empty_database_is_empty_not_an_error(runtime: Runtim
 
 
 def test_an_invalid_risk_policy_shows_the_mode_as_unknown(runtime: Runtime) -> None:
-    from desk.entrypoints.api.app import create_app
+    from desk.entrypoints.api.app import AppConfig, create_app
     from desk.risk.infrastructure.policy_file import RiskPolicyError
 
     def broken() -> Any:
         raise RiskPolicyError("config/risk.yaml: bad")
 
     app = create_app(
-        runtime_dir=runtime.root, data_root=runtime.store.root, policy_loader=broken, port=8765
+        AppConfig(
+            runtime_dir=runtime.root,
+            data_root=runtime.store.root,
+            policy_loader=broken,
+            port=8765,
+        )
     )
     client = TestClient(app, base_url="http://127.0.0.1:8765")
     assert client.get("/api/overview", params=PARAMS).json()["account_mode"] == "unknown"
@@ -286,14 +291,16 @@ def test_system_shows_policy_kill_switch_events_freshness_and_schema(
 
 
 def test_an_unset_leverage_cap_is_reported_as_not_set(runtime: Runtime, tmp_path: Path) -> None:
-    from desk.entrypoints.api.app import create_app
+    from desk.entrypoints.api.app import AppConfig, create_app
     from tests.risk.risk_fixtures import policy
 
     app = create_app(
-        runtime_dir=runtime.root,
-        data_root=runtime.store.root,
-        policy_loader=lambda: policy(leverage={}),
-        port=8765,
+        AppConfig(
+            runtime_dir=runtime.root,
+            data_root=runtime.store.root,
+            policy_loader=lambda: policy(leverage={}),
+            port=8765,
+        )
     )
     view = TestClient(app, base_url="http://127.0.0.1:8765").get("/api/system", params=PARAMS)
     assert view.json()["policy"]["max_leverage"] is None

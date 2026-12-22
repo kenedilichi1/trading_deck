@@ -12,6 +12,7 @@ import re
 import secrets
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -20,7 +21,8 @@ from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from desk.entrypoints.api.job_runner import DeskJobRunner
+from desk.entrypoints.api.intelligence import intelligence_router
+from desk.entrypoints.api.job_runner import DeskJobRunner, IntelligenceFeedsFactory
 from desk.entrypoints.api.jobs import JobManager, JobRunner
 from desk.entrypoints.api.jobs_routes import jobs_router
 from desk.entrypoints.api.preferences import preferences_router
@@ -143,75 +145,138 @@ def _no_sign_in() -> None:
     """The write dependency when sign-in is off: nothing to check."""
 
 
-def create_app(
-    *,
-    runtime_dir: Path = DEFAULT_RUNTIME,
-    data_root: Path = DEFAULT_DATA_ROOT,
-    policy_loader: Callable[[], RiskPolicy] = load_risk_policy,
-    frontend_dir: Path | None = DEFAULT_FRONTEND,
-    port: int = DEFAULT_PORT,
-    extra_origins: Iterable[str] = (),
-    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-    desk_flag: Callable[[], Path] | None = None,
-    session_token: str | None = None,
-    risk_policy_path: Path = RISK_POLICY_PATH,
-    risk_backups_dir: Path = DEFAULT_RISK_BACKUPS,
-    audit_log: Path | None = None,
-    strategies_root: Path = DEFAULT_STRATEGIES,
-    reports_dir: Path = REPORTS_DIR,
-    registry_factory: Callable[[], Mapping[str, BlockDefinition]] = lambda: BLOCKS,
-    source_factory: Callable[[Path], MinuteBarSource] = dukascopy_source,
-    today: Callable[[], date] = lambda: datetime.now(UTC).date(),
-    job_runner: JobRunner | None = None,
-    require_sign_in: bool = False,
-) -> FastAPI:
-    app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None)
-    install_origin_check(app, own_origins(port, extra_origins))
-    sessions = Sessions(session_token or secrets.token_urlsafe(32))
-    audit_path = audit_log or runtime_dir / "audit.log"
-    # With sign-in off the loopback bind and the Host/Origin checks above are the only gate.
-    write: Callable[..., None] = sessions.require if require_sign_in else _no_sign_in
-    app.include_router(
-        settings_router(
-            PolicyEditor(risk_policy_path, risk_backups_dir, audit_path, clock=clock),
-            audit_path,
-            write,  # every write but engaging the kill switch needs the session (when on)
-        )
-    )
-    runner = job_runner or DeskJobRunner(
-        strategies_root=strategies_root,
-        data_root=data_root,
-        reports_dir=reports_dir,
-        replays_dir=runtime_dir / "replays",
-        registry_factory=registry_factory,
-        policy_loader=policy_loader,
-        source_factory=source_factory,
-        today=today,
-        clock=clock,
-    )
-    jobs = JobManager(runtime_dir / "jobs", runner, clock=clock)
-    app.state.jobs = jobs
-    app.include_router(jobs_router(jobs, write))
-    app.include_router(strategies_router(registry_factory, strategies_root, reports_dir))
-    app.include_router(preferences_router(runtime_dir / "preferences.json", write))
-    app.include_router(reports_router(reports_dir))
-    catalog = RunCatalog(runtime_dir, desk_flag=desk_flag)
-    store = ParquetBarStore(data_root)
+@dataclass(frozen=True)
+class AppConfig:
+    """Configuration and injectable dependencies for `create_app`."""
 
-    def load_policy() -> tuple[RiskPolicy | None, str | None]:
-        try:
-            return policy_loader(), None
-        except RiskPolicyError as e:
-            return None, str(e)
+    runtime_dir: Path = DEFAULT_RUNTIME
+    data_root: Path = DEFAULT_DATA_ROOT
+    policy_loader: Callable[[], RiskPolicy] = load_risk_policy
+    frontend_dir: Path | None = DEFAULT_FRONTEND
+    port: int = DEFAULT_PORT
+    extra_origins: Iterable[str] = ()
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    desk_flag: Callable[[], Path] | None = None
+    session_token: str | None = None
+    risk_policy_path: Path = RISK_POLICY_PATH
+    risk_backups_dir: Path = DEFAULT_RISK_BACKUPS
+    audit_log: Path | None = None
+    strategies_root: Path = DEFAULT_STRATEGIES
+    reports_dir: Path = REPORTS_DIR
+    registry_factory: Callable[[], Mapping[str, BlockDefinition]] = lambda: BLOCKS
+    source_factory: Callable[[Path], MinuteBarSource] = dukascopy_source
+    today: Callable[[], date] = lambda: datetime.now(UTC).date()
+    job_runner: JobRunner | None = None
+    intelligence_feeds_factory: IntelligenceFeedsFactory | None = None
+    require_sign_in: bool = False
 
+
+def _run_resolver(catalog: RunCatalog) -> Callable[[str], ResolvedRun]:
     def the_run(run: Annotated[str, Query(description="a run id from /api/runs")]) -> ResolvedRun:
         found = catalog.resolve(run)
         if found is None:
             raise HTTPException(status_code=404, detail="no such run")
         return found
 
-    Run = Annotated[ResolvedRun, Depends(the_run)]
+    return the_run
 
+
+def _require_known_symbol(symbol: str) -> None:
+    if symbol not in INSTRUMENTS:
+        raise HTTPException(status_code=422, detail=f"unknown symbol {symbol!r}")
+
+
+def _require_timezones(*moments: datetime | None) -> None:
+    for moment in moments:
+        if moment is not None and moment.tzinfo is None:
+            raise HTTPException(status_code=422, detail="start and end need a timezone")
+
+
+def _decisions_page(
+    run: ResolvedRun,
+    *,
+    outcome: Outcome | None,
+    strategy: str | None,
+    since: datetime | None,
+    before: str | None,
+    limit: int,
+) -> DecisionsPage:
+    if since is not None and since.tzinfo is None:
+        raise HTTPException(status_code=422, detail="`since` needs a timezone")
+    with reading(run) as conn:
+        try:
+            return list_decisions(
+                conn,
+                outcome=outcome,
+                strategy=strategy,
+                since=since,
+                before=before,
+                limit=limit,
+            )
+        except BadCursor as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+def _validated_import_name(batch_id: str, filename: str) -> str:
+    if not _SAFE_BATCH_ID.match(batch_id):
+        raise HTTPException(status_code=422, detail="invalid batch_id")
+    clean_name = Path(filename).name
+    if clean_name != filename or Path(clean_name).suffix.lower() not in {".csv", ".zip"}:
+        raise HTTPException(status_code=422, detail="filename must be a .csv or .zip file")
+    return clean_name
+
+
+def _store_import(data_root: Path, batch_id: str, clean_name: str, body: bytes) -> None:
+    if not body:
+        raise HTTPException(status_code=422, detail="file is empty")
+    if len(body) > _MAX_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="file exceeds 200 MB limit")
+    target_dir = data_root / "imports" / batch_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    (target_dir / clean_name).write_bytes(body)
+
+
+def _engage_kill_switch(run: ResolvedRun, reason: str, now: datetime) -> None:
+    """Engage the run's switch. Already engaged: nothing changes."""
+    if flag_engaged(run.flag):
+        return
+    try:
+        conn = connect(run.db)
+        try:
+            with reading(run) as r:
+                account = account_id_of(r) or ""
+            FlagFileKillSwitch(run.flag, conn, account_id=account).engage(reason, now)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        # The flag is what stops the desk; a failing database must not undo it.
+        write_flag(run.flag, reason, now)
+
+
+def _clear_kill_switch(run: ResolvedRun, why: str, now: datetime, audit_path: Path) -> None:
+    """Clear the run's switch (the owner's typed CLEAR and a reason). Not engaged: no change."""
+    if not flag_engaged(run.flag):
+        return
+    with reading(run) as r:
+        account = account_id_of(r) or ""
+    conn = connect(run.db)
+    try:
+        cleared = clear_kill_switch(run.flag, conn, f"dashboard: {why}", now, account_id=account)
+    finally:
+        conn.close()
+    if cleared:
+        _append_audit(
+            audit_path,
+            {
+                "time": now.isoformat(),
+                "event": "kill_switch_cleared",
+                "run": run.id,
+                "reason": why,
+            },
+        )
+
+
+def _install_session_routes(app: FastAPI, sessions: Sessions, require_sign_in: bool) -> None:
     @app.post("/api/session")
     def open_session(body: SessionRequest, response: Response) -> SessionStatus:
         """Trade the startup token for the session cookie and the CSRF value."""
@@ -230,6 +295,22 @@ def create_app(
             return SessionStatus(active=True, csrf=None, required=False)
         csrf = sessions.csrf_of(session)
         return SessionStatus(active=csrf is not None, csrf=csrf, required=True)
+
+
+def _install_run_routes(
+    app: FastAPI,
+    catalog: RunCatalog,
+    the_run: Callable[[str], ResolvedRun],
+    policy_loader: Callable[[], RiskPolicy],
+    store: ParquetBarStore,
+) -> None:
+    Run = Annotated[ResolvedRun, Depends(the_run)]
+
+    def load_policy() -> tuple[RiskPolicy | None, str | None]:
+        try:
+            return policy_loader(), None
+        except RiskPolicyError as e:
+            return None, str(e)
 
     @app.get("/api/runs")
     def runs() -> list[RunInfo]:
@@ -261,20 +342,9 @@ def create_app(
         before: str | None = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> DecisionsPage:
-        if since is not None and since.tzinfo is None:
-            raise HTTPException(status_code=422, detail="`since` needs a timezone")
-        with reading(run) as conn:
-            try:
-                return list_decisions(
-                    conn,
-                    outcome=outcome,
-                    strategy=strategy,
-                    since=since,
-                    before=before,
-                    limit=limit,
-                )
-            except BadCursor as e:
-                raise HTTPException(status_code=422, detail=str(e)) from e
+        return _decisions_page(
+            run, outcome=outcome, strategy=strategy, since=since, before=before, limit=limit
+        )
 
     @app.get("/api/decisions/{decision_id}")
     def get_decision(decision_id: str, run: Run) -> DecisionDetail:
@@ -289,58 +359,6 @@ def create_app(
         with reading(run) as conn:
             account = account_id_of(conn)
             return TradesView(trades=[]) if account is None else round_trips(conn, account)
-
-    @app.get("/api/bars")
-    def get_bars(
-        symbol: str,
-        timeframe: StoredTimeframe,
-        run: Annotated[str | None, Query()] = None,
-        start: datetime | None = None,
-        end: datetime | None = None,
-    ) -> BarsView:
-        if run is not None:
-            the_run(run)
-        if symbol not in INSTRUMENTS:
-            raise HTTPException(status_code=422, detail=f"unknown symbol {symbol!r}")
-        for moment in (start, end):
-            if moment is not None and moment.tzinfo is None:
-                raise HTTPException(status_code=422, detail="start and end need a timezone")
-        return read_bars(store, symbol, timeframe, start, end)
-
-    @app.get("/api/data/status")
-    def get_data_status(symbol: str) -> DataStatus:
-        if symbol not in INSTRUMENTS:
-            raise HTTPException(status_code=422, detail=f"unknown symbol {symbol!r}")
-        return data_status(store, symbol)
-
-    @app.post("/api/data/import-stage", dependencies=[Depends(write)])
-    async def stage_import_file(
-        request: Request,
-        batch_id: Annotated[str, Query(min_length=1, max_length=64)],
-        filename: Annotated[str, Query(min_length=1, max_length=200)],
-    ) -> StagedFileResponse:
-        """Stage a raw CSV or ZIP file for a subsequent data_import job."""
-        if not _SAFE_BATCH_ID.match(batch_id):
-            raise HTTPException(status_code=422, detail="invalid batch_id")
-        clean_name = Path(filename).name
-        if clean_name != filename or Path(clean_name).suffix.lower() not in {".csv", ".zip"}:
-            raise HTTPException(status_code=422, detail="filename must be a .csv or .zip file")
-        body = await request.body()
-        if not body:
-            raise HTTPException(status_code=422, detail="file is empty")
-        if len(body) > _MAX_IMPORT_BYTES:
-            raise HTTPException(status_code=413, detail="file exceeds 200 MB limit")
-        target_dir = data_root / "imports" / batch_id
-        target_dir.mkdir(parents=True, exist_ok=True)
-        (target_dir / clean_name).write_bytes(body)
-        return StagedFileResponse(batch_id=batch_id, filename=clean_name, size=len(body))
-
-    @app.get("/api/research-split")
-    def get_research_split() -> ResearchSplit | None:
-        try:
-            return load_research_split(DEFAULT_RESEARCH_SPLIT_PATH)
-        except ResearchSplitError as e:
-            raise HTTPException(status_code=500, detail=str(e)) from e
 
     @app.get("/api/system")
     def get_system(run: Run) -> SystemView:
@@ -357,52 +375,137 @@ def create_app(
                 symbols=symbols,
             )
 
+
+def _install_data_routes(
+    app: FastAPI,
+    the_run: Callable[[str], ResolvedRun],
+    store: ParquetBarStore,
+    data_root: Path,
+    write: Callable[..., None],
+) -> None:
+    @app.get("/api/bars")
+    def get_bars(
+        symbol: str,
+        timeframe: StoredTimeframe,
+        run: Annotated[str | None, Query()] = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> BarsView:
+        if run is not None:
+            the_run(run)
+        _require_known_symbol(symbol)
+        _require_timezones(start, end)
+        return read_bars(store, symbol, timeframe, start, end)
+
+    @app.get("/api/data/status")
+    def get_data_status(symbol: str) -> DataStatus:
+        _require_known_symbol(symbol)
+        return data_status(store, symbol)
+
+    @app.post("/api/data/import-stage", dependencies=[Depends(write)])
+    async def stage_import_file(
+        request: Request,
+        batch_id: Annotated[str, Query(min_length=1, max_length=64)],
+        filename: Annotated[str, Query(min_length=1, max_length=200)],
+    ) -> StagedFileResponse:
+        """Stage a raw CSV or ZIP file for a subsequent data_import job."""
+        clean_name = _validated_import_name(batch_id, filename)
+        body = await request.body()
+        _store_import(data_root, batch_id, clean_name, body)
+        return StagedFileResponse(batch_id=batch_id, filename=clean_name, size=len(body))
+
+    @app.get("/api/research-split")
+    def get_research_split() -> ResearchSplit | None:
+        try:
+            return load_research_split(DEFAULT_RESEARCH_SPLIT_PATH)
+        except ResearchSplitError as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+def _install_kill_switch_routes(
+    app: FastAPI,
+    the_run: Callable[[str], ResolvedRun],
+    write: Callable[..., None],
+    clock: Callable[[], datetime],
+    audit_path: Path,
+) -> None:
+    Run = Annotated[ResolvedRun, Depends(the_run)]
+
     @app.post("/api/kill-switch")
     def engage_kill_switch(run: Run, body: KillSwitchRequest | None = None) -> KillSwitchState:
         """Engage the switch of this run's environment. Already engaged: nothing changes."""
         text = (body.reason.strip() if body else "") or ""
         reason = f"dashboard: {text}" if text else DEFAULT_REASON
-        now = clock()
-        if not flag_engaged(run.flag):
-            try:
-                conn = connect(run.db)
-                try:
-                    with reading(run) as r:
-                        account = account_id_of(r) or ""
-                    FlagFileKillSwitch(run.flag, conn, account_id=account).engage(reason, now)
-                finally:
-                    conn.close()
-            except sqlite3.Error:
-                # The flag is what stops the desk; a failing database must not undo it.
-                write_flag(run.flag, reason, now)
+        _engage_kill_switch(run, reason, clock())
         return kill_switch_state(run.flag)
 
     @app.post("/api/kill-switch/clear", dependencies=[Depends(write)])
     def clear_switch(run: Run, body: ClearKillSwitchRequest) -> KillSwitchState:
         """Clear the switch of this run's environment (the owner's typed CLEAR and a reason).
         Not engaged: nothing changes."""
-        now = clock()
-        if flag_engaged(run.flag):
-            reason = f"dashboard: {body.reason}"
-            with reading(run) as r:
-                account = account_id_of(r) or ""
-            conn = connect(run.db)
-            try:
-                cleared = clear_kill_switch(run.flag, conn, reason, now, account_id=account)
-            finally:
-                conn.close()
-            if cleared:
-                _append_audit(
-                    audit_path,
-                    {
-                        "time": now.isoformat(),
-                        "event": "kill_switch_cleared",
-                        "run": run.id,
-                        "reason": body.reason,
-                    },
-                )
+        _clear_kill_switch(run, body.reason, clock(), audit_path)
         return kill_switch_state(run.flag)
 
+
+def _install_job_routers(app: FastAPI, cfg: AppConfig, write: Callable[..., None]) -> None:
+    runner = cfg.job_runner or DeskJobRunner(
+        strategies_root=cfg.strategies_root,
+        data_root=cfg.data_root,
+        reports_dir=cfg.reports_dir,
+        replays_dir=cfg.runtime_dir / "replays",
+        registry_factory=cfg.registry_factory,
+        policy_loader=cfg.policy_loader,
+        source_factory=cfg.source_factory,
+        today=cfg.today,
+        clock=cfg.clock,
+        desk_db_path=cfg.runtime_dir / "desk.db",
+        intelligence_feeds_factory=cfg.intelligence_feeds_factory,
+    )
+    jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
+    app.state.jobs = jobs
+    app.include_router(jobs_router(jobs, write))
+    app.include_router(
+        intelligence_router(
+            cfg.runtime_dir / "desk.db",
+            policy_loader=cfg.policy_loader,
+            clock=cfg.clock,
+            jobs=jobs,
+            write=write,
+        )
+    )
+
+
+def create_app(config: AppConfig | None = None) -> FastAPI:
+    cfg = config or AppConfig()
+    app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None)
+    install_origin_check(app, own_origins(cfg.port, cfg.extra_origins))
+    sessions = Sessions(cfg.session_token or secrets.token_urlsafe(32))
+    audit_path = cfg.audit_log or cfg.runtime_dir / "audit.log"
+    # With sign-in off the loopback bind and the Host/Origin checks above are the only gate.
+    write: Callable[..., None] = sessions.require if cfg.require_sign_in else _no_sign_in
+    app.include_router(
+        settings_router(
+            PolicyEditor(cfg.risk_policy_path, cfg.risk_backups_dir, audit_path, clock=cfg.clock),
+            audit_path,
+            write,  # every write but engaging the kill switch needs the session (when on)
+        )
+    )
+    _install_job_routers(app, cfg, write)
+    app.include_router(
+        strategies_router(cfg.registry_factory, cfg.strategies_root, cfg.reports_dir)
+    )
+    app.include_router(preferences_router(cfg.runtime_dir / "preferences.json", write))
+    app.include_router(reports_router(cfg.reports_dir))
+
+    catalog = RunCatalog(cfg.runtime_dir, desk_flag=cfg.desk_flag)
+    store = ParquetBarStore(cfg.data_root)
+    the_run = _run_resolver(catalog)
+    _install_session_routes(app, sessions, cfg.require_sign_in)
+    _install_run_routes(app, catalog, the_run, cfg.policy_loader, store)
+    _install_data_routes(app, the_run, store, cfg.data_root, write)
+    _install_kill_switch_routes(app, the_run, write, cfg.clock, audit_path)
+
+    frontend_dir = cfg.frontend_dir
     if frontend_dir is not None and (frontend_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
     return app

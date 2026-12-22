@@ -14,6 +14,7 @@ export const JOB_PLAIN_NAME: Record<Job["kind"], string> = {
   strategy_validate: "Strategy check",
   backtest: "History test",
   replay: "Practice run",
+  intelligence_refresh: "News & macro refresh",
 };
 
 export const isJobActive = (job: Job): boolean => ACTIVE_STATUSES.includes(job.status);
