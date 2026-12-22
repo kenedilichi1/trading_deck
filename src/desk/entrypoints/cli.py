@@ -6,7 +6,15 @@ import argparse
 import sys
 from pathlib import Path
 
-from desk.entrypoints import cli_news, dashboard_cli, data_cli, kill_cli, replay_cli, research_cli
+from desk.entrypoints import (
+    cli_news,
+    dashboard_cli,
+    data_cli,
+    kill_cli,
+    live_cli,
+    replay_cli,
+    research_cli,
+)
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
 from desk.research.infrastructure.report import REPORTS_DIR
 from desk.risk.infrastructure.policy_file import (
@@ -71,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     dashboard_cli.register(commands)
     data_cli.register(commands)
     kill_cli.register(commands)
+    live_cli.register(commands)
     cli_news.register(commands)
     research_cli.register(
         commands,

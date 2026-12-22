@@ -202,3 +202,46 @@ def test_update_stores_last_update_in_utc() -> None:
     assert book.last_update == utc("2026-12-02 11:00")
     assert book.last_update.utcoffset() == timedelta(0)
     assert book.last_update.tzinfo is UTC
+
+
+# --- M5a: missed-roll equity recovery ----------------------------------------
+
+
+def test_reconstruct_roll_equity_subtracts_post_roll_pnl() -> None:
+    from desk.risk.domain.book import reconstruct_roll_equity
+
+    # Current equity is 9,800 after a -150 loss and a -50 loss since the roll.
+    # Equity at the roll boundary was 10,000.
+    recovered = reconstruct_roll_equity(usd(9_800), [usd(-150), usd(-50)])
+    assert recovered == usd(10_000)
+
+
+def test_recover_from_fills_reconstructs_day_and_week_after_missed_roll() -> None:
+    # Friday 15:00 NY (20:00 UTC), equity 10,000.
+    friday = book_at("2026-12-04 20:00", 10_000)
+    # Restart Monday 10:00 UTC after a -250 loss taken since Sunday 17:00 NY open.
+    recovered = friday.recover_from_fills(
+        account(9_750),
+        utc("2026-12-07 10:00"),
+        day_realised_pnls=[usd(-250)],
+        week_realised_pnls=[usd(-250)],
+    )
+    assert recovered.trade_date == date(2026, 12, 7)
+    assert recovered.week_start == date(2026, 12, 7)
+    assert recovered.day_start_equity == usd(10_000)
+    assert recovered.week_start_equity == usd(10_000)
+    # A further loss of 0 still sees the real -250 (2.5%) daily breach!
+    assert recovered.daily_limit_hit(POLICY, usd(9_750))
+
+
+def test_recover_from_fills_keeps_same_day_baselines_when_no_roll_missed() -> None:
+    book = book_at("2026-12-02 10:00", 10_000)
+    same_day = book.recover_from_fills(
+        account(9_900),
+        utc("2026-12-02 14:00"),
+        day_realised_pnls=[usd(-100)],
+        week_realised_pnls=[usd(-100)],
+    )
+    assert same_day.day_start_equity == usd(10_000)
+    assert same_day.week_start_equity == usd(10_000)
+    assert same_day.peak_equity == usd(10_000)

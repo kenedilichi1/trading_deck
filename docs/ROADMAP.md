@@ -8,8 +8,8 @@ Each milestone ends with a demo for the owner and a go/no-go before the next sta
 | M1 | Data + building blocks | EUR/USD history, indicators, all building blocks, strategy validator, first starter strategies backtested | Done |
 | M2 | Risk + execution + journal | Risk engine, replay runs end to end, journal, kill switch | Done |
 | M3 | Dashboard v1 | Overview, Decisions, Journal, System pages; kill switch in the UI | Done |
-| M4 | Algorithmic desk + news engine | Scrapers, shock detector, scorers, confluence, devil's advocate, desk head, News page | In progress |
-| M5 | Broker demo live | cTrader demo account, on the Mac then the Linux server, running unattended for 2 weeks, runbook | |
+| M4 | Algorithmic desk + news engine | Scrapers, shock detector, scorers, confluence, devil's advocate, desk head, News page | Done (pending owner demo) |
+| M5 | Broker demo live | cTrader demo account, on the Mac then the Linux server, running unattended for 2 weeks, runbook | In progress |
 | M6 | Research lab | Strategy inbox workflow, full starter pack, walk-forward + stress tests, Strategies page with owner approval | |
 | M7 | Expansion | GBP/USD and USD/JPY, per-currency exposure, multi-strategy view | |
 | M8 | Optional LLM brain | Only if budget allows and a demo A/B test shows it helps | |

@@ -519,3 +519,87 @@ def test_manage_with_nothing_to_do_returns_none(executor: Executor, opened: Posi
 def test_instruction_close_needs_a_reason() -> None:
     with pytest.raises(ValueError):
         PositionInstruction(close=True)
+
+
+# --- M5a: realised risk check & never_seen grace window --------------------
+
+
+def test_realised_risk_breach_closes_position_immediately(
+    broker: ScriptedBroker, repo: SqliteIntentRepository, events: Events
+) -> None:
+    ex = Executor(
+        broker=broker,
+        intents=repo,
+        events=events,
+        now=lambda: NOW,
+        risk_limit_check=lambda pos: "slippage pushed risk to 1.8% > 1.0%",
+    )
+    result = ex.execute(intent(), tighter_by_40_pips)
+    assert result.status == "closed"
+    assert result.reason == "realised_risk_breached_closed"
+    assert broker.positions() == ()
+    assert "realised_risk_breached_closed" in events.kinds()
+
+
+def test_realised_risk_check_passing_keeps_position_open(
+    broker: ScriptedBroker, repo: SqliteIntentRepository, events: Events
+) -> None:
+    ex = Executor(
+        broker=broker,
+        intents=repo,
+        events=events,
+        now=lambda: NOW,
+        risk_limit_check=lambda pos: None,
+    )
+    result = ex.execute(intent(), tighter_by_40_pips)
+    assert result.status == "filled"
+    assert len(broker.positions()) == 1
+    assert "stop_tightened" in events.kinds()
+
+
+def test_never_seen_within_grace_window_stays_unknown(
+    broker: ScriptedBroker, repo: SqliteIntentRepository, events: Events
+) -> None:
+    now_box = [NOW]
+    ex = Executor(
+        broker=broker,
+        intents=repo,
+        events=events,
+        now=lambda: now_box[0],
+        never_seen_grace_seconds=30.0,
+    )
+    broker.fail_with = OrderStatusUnknown("timeout")
+    sent = ex.execute(intent(created_at=NOW), tighter_by_40_pips)
+    assert sent.status == "unknown"
+
+    # 10s later: still within 30s grace window -> must not reject.
+    from datetime import timedelta
+
+    now_box[0] = NOW + timedelta(seconds=10)
+    changed = ex.reconcile("acct")
+    assert changed == ()
+    assert stored(repo).status == "unknown"
+    assert "reconciled_deferred" in events.kinds()
+
+
+def test_never_seen_after_grace_window_marks_rejected(
+    broker: ScriptedBroker, repo: SqliteIntentRepository, events: Events
+) -> None:
+    from datetime import timedelta
+
+    now_box = [NOW]
+    ex = Executor(
+        broker=broker,
+        intents=repo,
+        events=events,
+        now=lambda: now_box[0],
+        never_seen_grace_seconds=30.0,
+    )
+    broker.fail_with = OrderStatusUnknown("timeout")
+    ex.execute(intent(created_at=NOW), tighter_by_40_pips)
+
+    now_box[0] = NOW + timedelta(seconds=31)
+    changed = ex.reconcile("acct")
+    assert len(changed) == 1
+    assert changed[0].status == "rejected_by_broker"
+    assert changed[0].reason == "never_seen"
