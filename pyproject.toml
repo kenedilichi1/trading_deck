@@ -67,7 +67,7 @@ layers = [
     "desk.journal | desk.research",
     "desk.risk",
     "desk.assessment",
-    "desk.strategies | desk.trading",
+    "desk.strategies | desk.trading | desk.intelligence",
     "desk.market_data",
     "desk.shared",
 ]
@@ -82,6 +82,7 @@ containers = [
     "desk.assessment",
     "desk.risk",
     "desk.trading",
+    "desk.intelligence",
     "desk.journal",
     "desk.research",
     "desk.operations",

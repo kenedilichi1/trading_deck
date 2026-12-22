@@ -43,6 +43,7 @@ from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
 from desk.shared.domain.time import UtcDatetime
+from desk.strategies.domain.blocks.base import FloatArray
 from desk.strategies.domain.session import StrategySession
 from desk.trading.application.executor import Executor
 from desk.trading.application.ports import OrderIntentRepository
@@ -113,6 +114,7 @@ class Replay:
         open_environment: EnvironmentFactory,
         settings: RiskSettings | None = None,
         costs: CostModel | None = None,
+        rate_differential: Callable[[pd.DatetimeIndex], FloatArray] | None = None,
     ) -> None:
         self._session = session
         self._policy = policy
@@ -122,6 +124,7 @@ class Replay:
         costs = costs or CostModel()  # the research defaults, so replay and backtest cost alike
         self._slippage = Decimal(str(costs.slippage_pips))
         self._commission = Decimal(str(costs.commission_per_lot))
+        self._rate_differential = rate_differential
 
     def run(
         self,
@@ -144,6 +147,11 @@ class Replay:
         if minutes.empty or bars.empty:
             raise NoBars(f"no {symbol} M1 and {spec.timeframe} bars in the range asked for")
 
+        rates = (
+            None
+            if self._rate_differential is None
+            else self._rate_differential(pd.DatetimeIndex(bars.index))
+        )
         with self._open(account_id, balance, self._slippage, self._commission) as env:
             loop = DeskLoop(
                 account_id=account_id,
@@ -161,7 +169,7 @@ class Replay:
                 loop_states=env.loop_states,
                 equity_marks=env.equity_marks,
             )
-            ran, outcomes = self._feed(env, loop, minutes, bars, instrument, progress)
+            ran, outcomes = self._feed(env, loop, minutes, bars, instrument, progress, rates)
             trades = _trades(env, account_id, balance.currency)
             account = env.broker.account()
             return ReplaySummary(
@@ -185,6 +193,7 @@ class Replay:
         bars: pd.DataFrame,
         instrument: Instrument,
         progress: Callable[[float], None] | None,
+        rates: FloatArray | None = None,
     ) -> tuple[int, Counter[str]]:
         warmup = self._session.warmup_bars
         closes = [t + self._session.timeframe.duration for t in pd.DatetimeIndex(bars.index)]
@@ -209,8 +218,12 @@ class Replay:
             ]
             env.broker.on_quote(quotes[0])
             while next_bar < len(closes) and closes[next_bar] <= opened:
-                window = bars.iloc[max(0, next_bar + 1 - warmup) : next_bar + 1]
-                report = loop.on_bar_close(opened.to_pydatetime(), window)
+                start_idx = max(0, next_bar + 1 - warmup)
+                window = bars.iloc[start_idx : next_bar + 1]
+                window_rates = None if rates is None else rates[start_idx : next_bar + 1]
+                report = loop.on_bar_close(
+                    opened.to_pydatetime(), window, rate_differential=window_rates
+                )
                 ran += 1
                 outcomes.update(d.outcome for d in report.decisions)
                 next_bar += 1

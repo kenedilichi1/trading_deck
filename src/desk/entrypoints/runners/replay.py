@@ -7,6 +7,7 @@ the previous files of the same account id are removed first.
 """
 
 import re
+import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -14,7 +15,13 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+import pandas as pd
+
 from desk.entrypoints.runners.progress import SILENT, Cancelled, Reporter, RunFailed
+from desk.intelligence.application.market_events import IntelligenceMarketEvents
+from desk.intelligence.application.rate_series import align_rate_differential
+from desk.intelligence.domain.macro import RateObservation
+from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.journal.infrastructure.sqlite_journal import SqliteJournal
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.instrument import get_instrument
@@ -22,6 +29,7 @@ from desk.operations.application.replay import Replay, ReplayEnvironment, Replay
 from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
 from desk.research.application.backtest import NoBars
+from desk.risk.application.ports import MarketEvents
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.kill_switch import FlagFileKillSwitch
 from desk.risk.infrastructure.no_market_events import NoMarketEvents
@@ -31,9 +39,9 @@ from desk.shared.domain.money import Money
 from desk.shared.infrastructure.database import DEFAULT_DB_PATH, connect, migrate
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
-from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.blocks.base import BlockDefinition, FloatArray
 from desk.strategies.domain.session import StrategySession
-from desk.strategies.domain.spec import StrategySpec, build_strategy, validate_spec
+from desk.strategies.domain.spec import SpecReport, build_strategy, validate_spec
 from desk.strategies.infrastructure.spec_file import YamlSpecFiles
 from desk.trading.application.executor import Executor
 from desk.trading.infrastructure.paper_broker import PaperBroker
@@ -47,8 +55,14 @@ _PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 class SqliteReplayEnvironments:
     """The EnvironmentFactory on a paper broker and one SQLite file per account id."""
 
-    def __init__(self, replays_dir: Path) -> None:
+    def __init__(self, replays_dir: Path, *, market_events: MarketEvents | None = None) -> None:
         self._dir = replays_dir
+        self._market_events: MarketEvents = (
+            market_events if market_events is not None else NoMarketEvents()
+        )
+
+    def with_market_events(self, market_events: MarketEvents) -> "SqliteReplayEnvironments":
+        return SqliteReplayEnvironments(self._dir, market_events=market_events)
 
     def db_path(self, account_id: str) -> Path:
         return self._dir / f"{account_id}.db"
@@ -92,7 +106,7 @@ class SqliteReplayEnvironments:
                 journal=SqliteJournal(conn),
                 books=SqliteRiskBooks(conn),
                 kill_switch=FlagFileKillSwitch(flag, conn, account_id=account_id),
-                market_events=NoMarketEvents(),
+                market_events=self._market_events,
                 events=events,
                 loop_states=SqliteLoopStates(conn),
                 equity_marks=SqliteEquityMarks(conn),
@@ -132,6 +146,7 @@ class ReplayRunner:
         pair: str | None = None,
         account_id: str | None = None,
         balance: Decimal = Decimal(10_000),
+        intelligence_db: Path | None = None,
         reporter: Reporter = SILENT,
     ) -> ReplayOutcome:
         """Replay `spec_path` over the UTC days [start, end]. Raises RunFailed when it cannot
@@ -141,59 +156,108 @@ class ReplayRunner:
         except RiskPolicyError as e:
             raise RunFailed(f"cannot replay without a valid risk policy: {e}") from e
         registry = self._registry_factory()
-        spec = _load_spec(spec_path, registry)
-        chosen = pair or spec.pairs[0]
-        try:
-            instrument = get_instrument(chosen)
-        except KeyError as e:
-            raise RunFailed(str(e)) from e
-        name = account_id if account_id is not None else f"replay-{spec.name}-{chosen}"
-        if not _PLAIN_NAME.fullmatch(name):
-            raise RunFailed(f"account id {name!r} must be a plain name (letters, digits, _ . -)")
-        try:
-            money = Money(amount=balance, currency=ACCOUNT_CURRENCY)
-            if money.amount <= 0:
-                raise ValueError("the balance must be positive")
-        except (ValueError, InvalidOperation) as e:
-            raise RunFailed(f"invalid --balance: {e}") from e
-        session = StrategySession(
-            build_strategy(spec, registry), instrument, spec.timeframe, registry=registry
-        )
-        replay = Replay(
-            session=session,
-            policy=policy,
-            store=self._store_factory(),
-            open_environment=self.environments,
-        )
 
-        def tick(fraction: float) -> None:
-            reporter.progress(fraction)
-            reporter.checkpoint()
-
-        reporter.log(f"replay {spec.name} {chosen} {start} to {end}")
+        intel_conn = None
+        open_env = self.environments
+        rate_fn: Callable[[pd.DatetimeIndex], FloatArray] | None = None
+        end_utc = _day_start(end + timedelta(days=1))
         try:
-            reporter.checkpoint()
-            summary = replay.run(
-                _day_start(start),
-                _day_start(end + timedelta(days=1)),
-                account_id=name,
-                balance=money,
-                progress=tick,
+            rates: tuple[RateObservation, ...] = ()
+            if intelligence_db is not None:
+                if not intelligence_db.is_file():
+                    raise RunFailed(f"intelligence database not found: {intelligence_db}")
+                try:
+                    intel_conn = connect(intelligence_db)
+                    migrate(intel_conn)
+                    intel_store = SqliteIntelligenceStore(intel_conn)
+                    rates = intel_store.rates_up_to(end_utc)
+                except (sqlite3.Error, OSError) as e:
+                    raise RunFailed(
+                        f"cannot read intelligence database {intelligence_db}: {e}"
+                    ) from e
+                open_env = self.environments.with_market_events(
+                    IntelligenceMarketEvents(
+                        intel_store,
+                        min_impact=policy.news_blackout.impact,
+                        minutes_before=policy.news_blackout.minutes_before,
+                        minutes_after=policy.news_blackout.minutes_after,
+                    )
+                )
+
+            report = _load_spec_report(spec_path, registry)
+            spec = report.spec
+            assert spec is not None
+            chosen = pair or spec.pairs[0]
+            try:
+                instrument = get_instrument(chosen)
+            except KeyError as e:
+                raise RunFailed(str(e)) from e
+
+            rate_ccys = {obs.currency.strip().upper() for obs in rates}
+            has_pair_rates = instrument.base in rate_ccys and instrument.quote in rate_ccys
+            _check_unmet_data(spec_path, report, has_rates=has_pair_rates)
+
+            name = account_id if account_id is not None else f"replay-{spec.name}-{chosen}"
+            if not _PLAIN_NAME.fullmatch(name):
+                raise RunFailed(
+                    f"account id {name!r} must be a plain name (letters, digits, _ . -)"
+                )
+            try:
+                money = Money(amount=balance, currency=ACCOUNT_CURRENCY)
+                if money.amount <= 0:
+                    raise ValueError("the balance must be positive")
+            except (ValueError, InvalidOperation) as e:
+                raise RunFailed(f"invalid --balance: {e}") from e
+
+            if has_pair_rates:
+                stored_rates = rates
+                base_ccy, quote_ccy = instrument.base, instrument.quote
+                rate_fn = lambda idx: align_rate_differential(  # noqa: E731
+                    idx, stored_rates, base_ccy, quote_ccy
+                )
+
+            session = StrategySession(
+                build_strategy(spec, registry), instrument, spec.timeframe, registry=registry
             )
-        except Cancelled:
-            self.environments.remove(name)
-            raise
-        except NoBars as e:
-            raise RunFailed(
-                f"{spec.name} {chosen}: {e};"
-                " fetch them first: Market data → Update in the dashboard"
-            ) from e
-        return ReplayOutcome(
-            summary, name, self.environments.db_path(name), self.environments.flag_path(name)
-        )
+            replay = Replay(
+                session=session,
+                policy=policy,
+                store=self._store_factory(),
+                open_environment=open_env,
+                rate_differential=rate_fn,
+            )
+
+            def tick(fraction: float) -> None:
+                reporter.progress(fraction)
+                reporter.checkpoint()
+
+            reporter.log(f"replay {spec.name} {chosen} {start} to {end}")
+            try:
+                reporter.checkpoint()
+                summary = replay.run(
+                    _day_start(start),
+                    end_utc,
+                    account_id=name,
+                    balance=money,
+                    progress=tick,
+                )
+            except Cancelled:
+                self.environments.remove(name)
+                raise
+            except NoBars as e:
+                raise RunFailed(
+                    f"{spec.name} {chosen}: {e};"
+                    " fetch them first: Market data → Update in the dashboard"
+                ) from e
+            return ReplayOutcome(
+                summary, name, self.environments.db_path(name), self.environments.flag_path(name)
+            )
+        finally:
+            if intel_conn is not None:
+                intel_conn.close()
 
 
-def _load_spec(path: Path, registry: Mapping[str, BlockDefinition]) -> StrategySpec:
+def _load_spec_report(path: Path, registry: Mapping[str, BlockDefinition]) -> SpecReport:
     try:
         raw = YamlSpecFiles().load(path)
     except SpecFileError as e:
@@ -201,12 +265,18 @@ def _load_spec(path: Path, registry: Mapping[str, BlockDefinition]) -> StrategyS
     report = validate_spec(raw, registry)
     if not report.ok or report.spec is None:
         raise RunFailed(f"{path}: invalid spec", *(f"  error: {e}" for e in report.errors))
-    if report.unmet_data:
+    return report
+
+
+def _check_unmet_data(path: Path, report: SpecReport, *, has_rates: bool) -> None:
+    remaining_unmet = tuple(
+        u for u in report.unmet_data if not (u == "rate_differential" and has_rates)
+    )
+    if remaining_unmet:
         raise RunFailed(
-            f"{path}: not run: needs {', '.join(report.unmet_data)} data,"
+            f"{path}: not run: needs {', '.join(remaining_unmet)} data,"
             " which is not available yet (M4)"
         )
-    return report.spec
 
 
 def _day_start(day: date) -> datetime:

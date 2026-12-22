@@ -51,3 +51,86 @@ def test_gap_in_migration_numbers_is_refused(
     monkeypatch.setattr(database, "MIGRATIONS_DIR", tmp_path)
     with pytest.raises(RuntimeError, match="gaps"):
         migrate(connect(":memory:"))
+
+
+def test_migration_0005_creates_intelligence_tables_and_indexes(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "desk.db")
+    version = migrate(conn)
+    assert version >= 5
+    # Re-running migrations is idempotent.
+    assert migrate(conn) == version
+
+    expected_columns: dict[str, set[str]] = {
+        "news_items": {
+            "item_id",
+            "source",
+            "published_at",
+            "fetched_at",
+            "title",
+            "summary",
+            "url",
+            "currencies_json",
+            "event_tags_json",
+            "tone_score",
+            "severity",
+        },
+        "calendar_events": {
+            "event_id",
+            "source",
+            "currency",
+            "title",
+            "impact",
+            "scheduled_at",
+            "actual",
+            "forecast",
+            "previous",
+            "unit",
+        },
+        "rate_observations": {
+            "currency",
+            "observed_at",
+            "source",
+            "rate_pct",
+        },
+        "cot_observations": {
+            "currency",
+            "report_date",
+            "published_at",
+            "net_noncommercial",
+            "open_interest",
+            "source",
+        },
+        "risk_mood_observations": {
+            "proxy_name",
+            "observed_at",
+            "source",
+            "value",
+        },
+        "shock_alerts": {
+            "alert_id",
+            "currency",
+            "level",
+            "reasons_json",
+            "triggered_at",
+            "dispatched_at",
+        },
+    }
+
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert set(expected_columns) <= tables
+
+    for table, columns in expected_columns.items():
+        actual_columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        assert actual_columns == columns, f"columns mismatch for {table}"
+
+    indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    expected_indexes = {
+        "news_items_published_at",
+        "calendar_events_scheduled_at",
+        "calendar_events_currency_scheduled_at",
+        "rate_observations_currency_observed_at",
+        "cot_observations_currency_published_at",
+        "risk_mood_observations_proxy_observed_at",
+        "shock_alerts_currency_triggered_at",
+    }
+    assert expected_indexes <= indexes

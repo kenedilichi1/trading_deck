@@ -76,6 +76,12 @@ def register(
         "--end", type=date.fromisoformat, help="last UTC day, included (YYYY-MM-DD)"
     )
     backtest.add_argument("--pair", help="run on this pair instead of the spec's pairs")
+    backtest.add_argument(
+        "--intelligence-db",
+        type=Path,
+        default=None,
+        help="SQLite database with policy-rate observations for carry strategies",
+    )
     backtest.set_defaults(handler=cli.backtest, parser=backtest)
 
 
@@ -119,7 +125,12 @@ class _ResearchCli:
         if (args.spec is None) == (not args.baselines):
             args.parser.error("give either SPEC.yaml or --baselines, not both or neither")
         outcome = self.runner.run(
-            args.spec, baselines=args.baselines, pair=args.pair, start=args.start, end=args.end
+            args.spec,
+            baselines=args.baselines,
+            pair=args.pair,
+            start=args.start,
+            end=args.end,
+            intelligence_db=args.intelligence_db,
         )
         for event in outcome.events:
             match event:
