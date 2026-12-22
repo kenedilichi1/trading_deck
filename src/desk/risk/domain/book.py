@@ -6,6 +6,7 @@ after every update, so the limits survive restarts. A baseline is the equity see
 first update after its roll, which on a quiet open is the equity at the roll itself.
 """
 
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Self
@@ -34,6 +35,14 @@ def week_start_of(trade_date: date) -> date:
 
 def _floor_after_loss(base: Money, pct: Decimal) -> Money:
     return base * ((100 - pct) / 100)
+
+
+def reconstruct_roll_equity(current_equity: Money, realised_pnls: Sequence[Money]) -> Money:
+    """Reconstruct account equity at a missed roll boundary by removing post-roll realised P&L."""
+    total_pnl = Money.zero(current_equity.currency)
+    for pnl in realised_pnls:
+        total_pnl = total_pnl + pnl
+    return current_equity - total_pnl
 
 
 class RiskBook(Record):
@@ -80,6 +89,38 @@ class RiskBook(Record):
         if week > self.week_start:
             changes |= {"week_start": week, "week_start_equity": equity}
         # Validated again (not model_copy) so `now` is normalised to UTC like any field.
+        return type(self).model_validate(dict(self) | changes)
+
+    def recover_from_fills(
+        self,
+        account: AccountState,
+        now: datetime,
+        *,
+        day_realised_pnls: Sequence[Money],
+        week_realised_pnls: Sequence[Money],
+    ) -> Self:
+        """Roll baselines on restart, reconstructing missed day/week starts from post-roll P&L."""
+        if account.account_id != self.account_id:
+            raise ValueError(
+                f"risk book of {self.account_id!r} can't take the account state of"
+                f" {account.account_id!r}"
+            )
+        if now < self.last_update:
+            raise ValueError(f"update at {now} is earlier than the last update {self.last_update}")
+        equity = account.equity
+        today = trade_date_of(now)
+        week = week_start_of(today)
+        peak = max(self.peak_equity, equity)
+        changes: dict[str, object] = {"last_update": now}
+        if today > self.trade_date:
+            day_base = reconstruct_roll_equity(equity, day_realised_pnls)
+            peak = max(peak, day_base)
+            changes |= {"trade_date": today, "day_start_equity": day_base}
+        if week > self.week_start:
+            week_base = reconstruct_roll_equity(equity, week_realised_pnls)
+            peak = max(peak, week_base)
+            changes |= {"week_start": week, "week_start_equity": week_base}
+        changes["peak_equity"] = peak
         return type(self).model_validate(dict(self) | changes)
 
     def daily_limit_hit(self, policy: RiskPolicy, equity: Money) -> bool:

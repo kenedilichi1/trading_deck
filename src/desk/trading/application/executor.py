@@ -26,6 +26,7 @@ from desk.trading.domain.order import OrderRequest
 from desk.trading.domain.position import Position
 
 StopRule = Callable[[Decimal], Decimal]
+RiskLimitCheck = Callable[[Position], str | None]
 
 
 class Executor:
@@ -36,11 +37,15 @@ class Executor:
         intents: OrderIntentRepository,
         events: EventRecorder,
         now: Callable[[], datetime],
+        risk_limit_check: RiskLimitCheck | None = None,
+        never_seen_grace_seconds: float = 0.0,
     ) -> None:
         self._broker = broker
         self._intents = intents
         self._events = events
         self._now = now
+        self._risk_limit_check = risk_limit_check
+        self._never_seen_grace_seconds = never_seen_grace_seconds
 
     # --- entries -----------------------------------------------------------
 
@@ -113,6 +118,20 @@ class Executor:
         """Settle a pending or unknown intent from what the broker says about its client_id."""
         status = self._broker.order_status(intent.client_id)
         if status == "never_seen":
+            age = (self._now() - intent.created_at).total_seconds()
+            if self._never_seen_grace_seconds > 0 and age < self._never_seen_grace_seconds:
+                deferred = (
+                    self._move(intent, "unknown", reason="never_seen_grace")
+                    if intent.status == "pending"
+                    else intent
+                )
+                self._events.record(
+                    "reconciled_deferred",
+                    intent.account_id,
+                    self._now(),
+                    f"{intent.client_id}: never_seen within grace ({age:.1f}s)",
+                )
+                return deferred
             resolved = self._move(intent, "rejected_by_broker", reason="never_seen")
         elif status == "open":
             position = self._broker.position_for_client(intent.client_id)
@@ -174,9 +193,25 @@ class Executor:
             return filled  # already gone (stopped out); reconcile will close the intent
         if not _has_initial_stop(held):
             return self._close_unprotected(filled, held)
+        if self._risk_limit_check is not None:
+            breach = self._risk_limit_check(held)
+            if breach is not None:
+                return self._close_risk_breach(filled, held, breach)
         if stop_for is not None:
             self._tighten(held, stop_for(held.entry_price))
         return filled
+
+    def _close_risk_breach(
+        self, intent: OrderIntent, position: Position, detail: str
+    ) -> OrderIntent:
+        self._broker.close_position(position.id)
+        self._events.record(
+            "realised_risk_breached_closed",
+            intent.account_id,
+            self._now(),
+            f"{position.id} ({intent.client_id}) closed: {detail}",
+        )
+        return self._move(intent, "closed", reason="realised_risk_breached_closed")
 
     def _close_unprotected(self, intent: OrderIntent, position: Position) -> OrderIntent:
         self._broker.close_position(position.id)
