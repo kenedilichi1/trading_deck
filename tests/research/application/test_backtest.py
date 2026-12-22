@@ -20,6 +20,7 @@ from desk.research.application.backtest import (
 from desk.research.domain.config import BacktestConfig
 from desk.research.domain.engine import run_backtest
 from desk.research.domain.fingerprint import bars_hash
+from desk.research.domain.split import ResearchSplit
 from desk.risk.domain.policy import RiskPolicy
 from desk.strategies.domain.spec import InvalidSpec, StrategySpec, build_strategy
 from tests.bar_fixtures import random_walk_bars
@@ -327,6 +328,27 @@ def test_assumed_or_unknown_costs_are_warned_about(source: str) -> None:
     run = _run_with_sources({"dukascopy", source})
     assert run.data_warning is not None
     assert "costs" in run.data_warning and source in run.data_warning
+
+
+def test_locked_test_overlap_is_warned_about() -> None:
+    split = ResearchSplit(
+        data_start=date(2015, 1, 1),
+        train_start=date(2016, 1, 1),
+        train_end=date(2023, 12, 31),
+        locked_test_start=date(2024, 1, 1),
+        locked_test_end=date(2025, 12, 31),
+    )
+    run = backtest_bars(
+        make_spec(),
+        BARS,
+        "EURUSD",
+        FAKE_REGISTRY,
+        BacktestConfig(),
+        policy=POLICY,
+        research_split=split,
+    )
+    assert run.data_warning is not None
+    assert "locked test" in run.data_warning and "2024-01-01" in run.data_warning
 
 
 # --- the policy's loss limits ---------------------------------------------------------------
