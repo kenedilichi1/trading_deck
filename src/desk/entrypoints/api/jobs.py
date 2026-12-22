@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import tempfile
 import threading
 import uuid
@@ -25,12 +26,16 @@ from pydantic import BaseModel, Field, JsonValue, ValidationError, model_validat
 
 from desk.entrypoints.runners.progress import Cancelled, Reporter, RunFailed
 from desk.market_data.domain.instrument import INSTRUMENTS
+from desk.market_data.infrastructure.csv_source import CsvFormat
 from desk.research.domain.result import Metrics
 
 LOG_LINES: Final = 200
 INTERRUPTED: Final = "interrupted: the dashboard stopped while this job was queued or running"
+_SAFE_BATCH_ID: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-JobKind = Literal["data_fetch", "rebuild_bars", "strategy_validate", "backtest", "replay"]
+JobKind = Literal[
+    "data_fetch", "data_import", "rebuild_bars", "strategy_validate", "backtest", "replay"
+]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 _ACTIVE: Final = ("queued", "running")
 
@@ -104,9 +109,30 @@ class ReplayParams(BaseModel):
         return self
 
 
+class DataImportParams(BaseModel):
+    symbol: str
+    csv_format: CsvFormat = "histdata"
+    batch_id: str
+    utc_offset_hours: float | None = None
+    spread: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _valid(self) -> "DataImportParams":
+        if self.symbol not in INSTRUMENTS:
+            raise ValueError(f"unknown symbol {self.symbol!r}")
+        if not _SAFE_BATCH_ID.match(self.batch_id):
+            raise ValueError("invalid batch_id")
+        return self
+
+
 class DataFetchJob(BaseModel):
     kind: Literal["data_fetch"]
     params: DataFetchParams
+
+
+class DataImportJob(BaseModel):
+    kind: Literal["data_import"]
+    params: DataImportParams
 
 
 class RebuildBarsJob(BaseModel):
@@ -130,7 +156,7 @@ class ReplayJob(BaseModel):
 
 
 JobRequest = Annotated[
-    DataFetchJob | RebuildBarsJob | StrategyValidateJob | BacktestJob | ReplayJob,
+    DataFetchJob | DataImportJob | RebuildBarsJob | StrategyValidateJob | BacktestJob | ReplayJob,
     Field(discriminator="kind"),
 ]
 
@@ -153,6 +179,16 @@ class DataFetchResult(BaseModel):
     empty: list[date]
     failed: list[DayFailureView]
     skipped: int
+
+
+class DataImportResult(BaseModel):
+    kind: Literal["data_import"]
+    symbol: str
+    start: date
+    end: date
+    days_imported: int
+    assumed_spread: bool
+    source: str
 
 
 class RebuildBarsResult(BaseModel):
@@ -225,7 +261,12 @@ class ReplayResult(BaseModel):
 
 
 JobResult = Annotated[
-    DataFetchResult | RebuildBarsResult | StrategyValidateResult | BacktestResult | ReplayResult,
+    DataFetchResult
+    | DataImportResult
+    | RebuildBarsResult
+    | StrategyValidateResult
+    | BacktestResult
+    | ReplayResult,
     Field(discriminator="kind"),
 ]
 
@@ -233,7 +274,12 @@ JobResult = Annotated[
 @dataclass(frozen=True)
 class JobOutcome:
     result: (
-        DataFetchResult | RebuildBarsResult | StrategyValidateResult | BacktestResult | ReplayResult
+        DataFetchResult
+        | DataImportResult
+        | RebuildBarsResult
+        | StrategyValidateResult
+        | BacktestResult
+        | ReplayResult
     )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 

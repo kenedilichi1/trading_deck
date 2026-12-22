@@ -16,6 +16,7 @@ from desk.research.domain.config import BacktestConfig
 from desk.research.domain.engine import run_backtest
 from desk.research.domain.fingerprint import bars_hash
 from desk.research.domain.result import BacktestResult
+from desk.research.domain.split import ResearchSplit
 from desk.risk.domain.policy import RiskPolicy
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.spec import StrategySpec, build_strategy, check_spec
@@ -69,12 +70,26 @@ class BacktestRun:
     # Weekday FX trade dates in the range with no bars at all (see market_data calendar).
     missing_days: tuple[date, ...] = ()
     data_source: str | None = None  # where the bars came from, when known
+    research_split: ResearchSplit | None = None
 
     @property
     def data_warning(self) -> str | None:
-        """Plain warnings about missing trade dates and assumed costs, or None."""
-        warnings = [w for w in (self._missing_days_warning(), self._cost_warning()) if w]
+        """Plain warnings about missing trade dates, assumed costs, and locked test overlap."""
+        warnings = [
+            w
+            for w in (
+                self._missing_days_warning(),
+                self._cost_warning(),
+                self._locked_test_warning(),
+            )
+            if w
+        ]
         return "; ".join(warnings) or None
+
+    def _locked_test_warning(self) -> str | None:
+        if self.research_split is None:
+            return None
+        return self.research_split.locked_test_warning(self.first_bar.date(), self.last_bar.date())
 
     @property
     def limit_warning(self) -> str | None:
@@ -157,6 +172,7 @@ def backtest_bars(
     end: datetime | None = None,
     data_source: str | None = None,
     policy: RiskPolicy,
+    research_split: ResearchSplit | None = None,
 ) -> BacktestRun:
     """Run `spec` on a validated bar frame of `pair` at the spec's timeframe. A config
     risking more per trade than the policy's max_risk_pct is refused (RiskAbovePolicy)."""
@@ -187,6 +203,7 @@ def backtest_bars(
         result=run_backtest(strategy, bars, instrument, config, policy=policy),
         missing_days=tuple(missing_trade_days(index, window_start, window_end)),
         data_source=data_source,
+        research_split=research_split,
     )
 
 
@@ -232,6 +249,7 @@ def backtest_spec(
     end: datetime | None = None,
     data_source: str | None = None,
     policy: RiskPolicy,
+    research_split: ResearchSplit | None = None,
 ) -> BacktestRun:
     check_risk(config, policy)  # before any data is read
     bars = read_bars(store, pair, spec, start, end)
@@ -247,6 +265,7 @@ def backtest_spec(
         end=end,
         data_source=data_source,
         policy=policy,
+        research_split=research_split,
     )
 
 

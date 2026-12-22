@@ -26,7 +26,9 @@ from desk.research.application.backtest import (
     stored_sources,
 )
 from desk.research.application.ports import BarReader
+from desk.research.domain.split import ResearchSplit
 from desk.research.infrastructure.report import write_report
+from desk.research.infrastructure.split_file import load_research_split
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import RiskPolicyError
 from desk.strategies.application.ports import SpecFileError, SpecFiles
@@ -211,6 +213,7 @@ class BacktestRunner:
                 end=end,
                 data_source=self._data_source or stored_sources(store, pair, start, end),
                 policy=policy,
+                research_split=self._research_split(),
             )
             comparison = (
                 None
@@ -223,6 +226,9 @@ class BacktestRunner:
             return [Problem(f"{spec.name} {pair}: {e}")]
         md, js = write_report(run, comparison, self._reports_dir, self._clock())
         return [BacktestEntry(run, comparison, md, js)]
+
+    def _research_split(self) -> ResearchSplit | None:
+        return load_research_split()
 
     def _load(self, path: Path, registry: Registry) -> tuple[SpecReport | None, list[Problem]]:
         """The validation report of a spec file, or None and the problems if it can't be read

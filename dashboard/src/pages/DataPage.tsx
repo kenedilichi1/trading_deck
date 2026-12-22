@@ -13,8 +13,16 @@ import {
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconCheck, IconClock, IconDownload, IconRefresh, IconAlertTriangle } from "@tabler/icons-react";
-import { useState } from "react";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconClock,
+  IconDownload,
+  IconLock,
+  IconRefresh,
+  IconUpload,
+} from "@tabler/icons-react";
+import { useRef, useState } from "react";
 import { api } from "../api/client";
 import type { DataStatus, Job } from "../api/types";
 import { isJobActive } from "../components/ActivityMonitor";
@@ -49,6 +57,7 @@ function PairRow({
   const { active: hasSession } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const { state } = useApi(() => api.dataStatus(symbol), `market-data:${symbol}:${activeJob?.id ?? "idle"}`, activeJob ? 4000 : undefined);
 
@@ -100,6 +109,33 @@ function PairRow({
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const importFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    const batchId = `${symbol.toLowerCase()}_${Date.now().toString(36)}`;
+    try {
+      for (const file of Array.from(files)) {
+        await api.stageImportFile(batchId, file);
+      }
+      await api.startJob({
+        kind: "data_import",
+        params: { symbol, csv_format: "histdata", batch_id: batchId },
+      });
+      notifications.show({
+        color: "indigo",
+        title: `Importing ${pairLabel(symbol)}`,
+        message: `Importing ${files.length} file${files.length === 1 ? "" : "s"} and building bars automatically.`,
+      });
+      onStarted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
@@ -163,6 +199,16 @@ function PairRow({
           </Stack>
 
           <Group gap="xs">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".zip,.csv"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                void importFiles(e.target.files);
+              }}
+            />
             {state.status === "ready" && state.data.days_needing_rebuild.length > 0 && (
               <Button
                 variant="light"
@@ -178,6 +224,18 @@ function PairRow({
                 Repair
               </Button>
             )}
+            <Button
+              variant="light"
+              size="sm"
+              leftSection={<IconUpload size={16} />}
+              loading={busy}
+              disabled={!hasSession || isThisRunning}
+              onClick={() => {
+                fileInputRef.current?.click();
+              }}
+            >
+              Import ZIP / CSV
+            </Button>
             <Button
               size="sm"
               leftSection={<IconDownload size={16} />}
@@ -217,6 +275,7 @@ export function DataPage() {
   const [customEnd, setCustomEnd] = useState("");
 
   const settingsApi = useApi(api.riskSettings, "data-settings");
+  const splitApi = useApi(api.researchSplit, "research-split");
   const jobsApi = useApi(
     () => api.jobs(10),
     `market-data-jobs:${version}`,
@@ -243,15 +302,30 @@ export function DataPage() {
       <SessionNotice />
 
       <Alert color="indigo" variant="light" icon={<IconClock size={18} />}>
-        A large download takes about an hour for 10 years of prices. You can stop it at any time from
-        Results → Activity and it picks up where it left off next time.
+        Need 10 years of prices fast? Download yearly M1 ZIP files from HistData.com and press
+        Import ZIP / CSV below. You can select multiple ZIP files at once.
       </Alert>
+
+      {splitApi.state.status === "ready" && splitApi.state.data && (
+        <Alert color="teal" variant="light" icon={<IconLock size={18} />}>
+          Research split (config/research.yaml): Warm-up from{" "}
+          <strong>{splitApi.state.data.data_start}</strong>, Training{" "}
+          <strong>
+            {splitApi.state.data.train_start} to {splitApi.state.data.train_end}
+          </strong>
+          , Locked test{" "}
+          <strong>
+            {splitApi.state.data.locked_test_start} to {splitApi.state.data.locked_test_end}
+          </strong>
+          . Backtests warn automatically if they touch the locked test window.
+        </Alert>
+      )}
 
       <Stack gap="sm">
         {pairs.map((symbol) => {
           const matching = activeJobs.find(
             (j) =>
-              (j.kind === "data_fetch" || j.kind === "rebuild_bars") &&
+              (j.kind === "data_fetch" || j.kind === "data_import" || j.kind === "rebuild_bars") &&
               JSON.stringify(j.params).includes(symbol),
           );
           return (

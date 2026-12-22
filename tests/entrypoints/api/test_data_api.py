@@ -1,5 +1,6 @@
 """GET /api/data/status and the rebuild_bars job."""
 
+import zipfile
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -122,3 +123,66 @@ def test_a_rebuild_with_no_stored_minutes_fails_and_points_to_the_dashboard(
     job = finished(client, response.json()["id"])
     assert job["status"] == "failed"
     assert "Run" in job["error"] and "desk " not in job["error"]
+
+
+def test_stage_and_import_histdata_zip_via_job(runtime: Runtime, tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    client = make_client(runtime, require_sign_in=False, data_root=data_root)
+    archive = tmp_path / "EURUSD_2024.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(
+            "DAT_ASCII_EURUSD_M1_2024.csv",
+            "20240102 000000;1.10372;1.10380;1.10360;1.10375;0\n"
+            "20240102 000100;1.10375;1.10390;1.10370;1.10385;0\n",
+        )
+
+    batch_id = "batch2024"
+    staged = client.post(
+        "/api/data/import-stage",
+        params={"batch_id": batch_id, "filename": "EURUSD_2024.zip"},
+        content=archive.read_bytes(),
+    )
+    assert staged.status_code == 200, staged.text
+    assert staged.json()["batch_id"] == batch_id
+
+    started = client.post(
+        "/api/jobs",
+        json={
+            "kind": "data_import",
+            "params": {"symbol": "EURUSD", "csv_format": "histdata", "batch_id": batch_id},
+        },
+    )
+    assert started.status_code == 200, started.text
+    job = finished(client, started.json()["id"])
+    assert job["status"] == "done", job
+    assert job["result"]["kind"] == "data_import"
+    assert job["result"]["symbol"] == "EURUSD"
+    assert job["result"]["assumed_spread"] is True
+    assert job["result"]["days_imported"] == 1
+
+    after = status(client, "EURUSD")
+    assert after["sources"] == ["csv with assumed spread"]
+    assert {r["timeframe"]: r["bars"] for r in after["timeframes"]}["M1"] == 2
+    assert not (data_root / "imports" / batch_id).exists()  # cleaned up
+
+
+def test_import_stage_rejects_bad_batch_id_or_extension(client: TestClient) -> None:
+    bad_batch = client.post(
+        "/api/data/import-stage",
+        params={"batch_id": "../escape", "filename": "a.zip"},
+        content=b"x",
+    )
+    assert bad_batch.status_code == 422
+    bad_ext = client.post(
+        "/api/data/import-stage",
+        params={"batch_id": "ok123", "filename": "script.sh"},
+        content=b"x",
+    )
+    assert bad_ext.status_code == 422
+
+
+def test_research_split_endpoint_returns_configured_dates(client: TestClient) -> None:
+    response = client.get("/api/research-split")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["data_start"] < body["train_start"] <= body["train_end"] < body["locked_test_start"]

@@ -8,6 +8,7 @@ checks of security.py always apply.
 """
 
 import json
+import re
 import secrets
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
@@ -15,7 +16,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -64,7 +65,13 @@ from desk.operations.infrastructure.read_models import (
     overview,
     system_view,
 )
+from desk.research.domain.split import ResearchSplit
 from desk.research.infrastructure.report import REPORTS_DIR
+from desk.research.infrastructure.split_file import (
+    DEFAULT_RESEARCH_SPLIT_PATH,
+    ResearchSplitError,
+    load_research_split,
+)
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.kill_switch import (
     FlagFileKillSwitch,
@@ -86,6 +93,14 @@ DEFAULT_FRONTEND: Final = REPO_ROOT / "dashboard" / "dist"
 DEFAULT_STRATEGIES: Final = REPO_ROOT / "strategies"
 DEFAULT_RISK_BACKUPS: Final = REPO_ROOT / "config" / "backups"
 DEFAULT_REASON: Final = "engaged from the dashboard"
+_SAFE_BATCH_ID: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_MAX_IMPORT_BYTES: Final = 200 * 1024 * 1024  # 200 MB per uploaded file
+
+
+class StagedFileResponse(BaseModel):
+    batch_id: str
+    filename: str
+    size: int
 
 
 class KillSwitchRequest(BaseModel):
@@ -297,6 +312,35 @@ def create_app(
         if symbol not in INSTRUMENTS:
             raise HTTPException(status_code=422, detail=f"unknown symbol {symbol!r}")
         return data_status(store, symbol)
+
+    @app.post("/api/data/import-stage", dependencies=[Depends(write)])
+    async def stage_import_file(
+        request: Request,
+        batch_id: Annotated[str, Query(min_length=1, max_length=64)],
+        filename: Annotated[str, Query(min_length=1, max_length=200)],
+    ) -> StagedFileResponse:
+        """Stage a raw CSV or ZIP file for a subsequent data_import job."""
+        if not _SAFE_BATCH_ID.match(batch_id):
+            raise HTTPException(status_code=422, detail="invalid batch_id")
+        clean_name = Path(filename).name
+        if clean_name != filename or Path(clean_name).suffix.lower() not in {".csv", ".zip"}:
+            raise HTTPException(status_code=422, detail="filename must be a .csv or .zip file")
+        body = await request.body()
+        if not body:
+            raise HTTPException(status_code=422, detail="file is empty")
+        if len(body) > _MAX_IMPORT_BYTES:
+            raise HTTPException(status_code=413, detail="file exceeds 200 MB limit")
+        target_dir = data_root / "imports" / batch_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / clean_name).write_bytes(body)
+        return StagedFileResponse(batch_id=batch_id, filename=clean_name, size=len(body))
+
+    @app.get("/api/research-split")
+    def get_research_split() -> ResearchSplit | None:
+        try:
+            return load_research_split(DEFAULT_RESEARCH_SPLIT_PATH)
+        except ResearchSplitError as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e
 
     @app.get("/api/system")
     def get_system(run: Run) -> SystemView:

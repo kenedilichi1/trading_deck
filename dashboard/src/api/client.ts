@@ -14,11 +14,13 @@ import type {
   Overview,
   ReportDetail,
   ReportSummary,
+  ResearchSplit,
   RiskChanges,
   RiskPreview,
   RiskSaved,
   RiskSettingsView,
   SessionStatus,
+  StagedFileResponse,
   StrategiesView,
   SystemView,
   TradesView,
@@ -149,6 +151,15 @@ export const api = {
     request<BarsView>(withQuery("/api/bars", { run, ...query })),
   dataStatus: (symbol: string) =>
     request<DataStatus>(withQuery("/api/data/status", { symbol })),
+  stageImportFile: (batchId: string, file: File) => {
+    const headers: Record<string, string> = { "content-type": "application/octet-stream" };
+    if (csrf !== null) headers["X-Desk-CSRF"] = csrf;
+    return request<StagedFileResponse>(
+      withQuery("/api/data/import-stage", { batch_id: batchId, filename: file.name }),
+      { method: "POST", headers, body: file },
+    );
+  },
+  researchSplit: () => request<ResearchSplit | null>("/api/research-split"),
   system: (run: string) => request<SystemView>(withQuery("/api/system", { run })),
   engageKillSwitch: (run: string, reason: string) =>
     request<KillSwitchState>(withQuery("/api/kill-switch", { run }), {

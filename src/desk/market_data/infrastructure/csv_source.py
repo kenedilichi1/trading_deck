@@ -12,10 +12,12 @@ real, and the source is named "csv with assumed spread" instead of "csv" so a ba
 report can say so. All files are loaded up front; on the same time a later file wins.
 """
 
+import zipfile
 from collections.abc import Sequence
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
-from typing import Final, Literal
+from typing import IO, Final, Literal
 
 import pandas as pd
 
@@ -48,7 +50,9 @@ class CsvMinuteSource:
         self._utc_offset = pd.Timedelta(hours=utc_offset_hours)
         self._spread = spread
         self.assumed_spread = False  # set by _to_bars when any file has no ask prices
-        frames = [self._load(path) for path in paths]
+        frames: list[pd.DataFrame] = []
+        for file_path in _expand_paths(paths):
+            frames.extend(self._load_file(file_path))
         merged = pd.concat(frames) if frames else empty_bars()
         self._bars = validate_bars(merged[~merged.index.duplicated(keep="last")].sort_index())
 
@@ -69,22 +73,52 @@ class CsvMinuteSource:
         end = pd.Timestamp(day + timedelta(days=1), tz="UTC")
         return self._bars[(self._bars.index >= start) & (self._bars.index < end)]
 
-    def _load(self, path: Path) -> pd.DataFrame:
+    def _load_file(self, path: Path) -> list[pd.DataFrame]:
+        if path.suffix.lower() == ".zip":
+            return self._load_zip(path)
+        return [self._load_stream(path, str(path))]
+
+    def _load_zip(self, path: Path) -> list[pd.DataFrame]:
+        try:
+            with zipfile.ZipFile(path) as archive:
+                members = sorted(
+                    name
+                    for name in archive.namelist()
+                    if not name.endswith("/")
+                    and not name.startswith("__MACOSX/")
+                    and not Path(name).name.startswith("._")
+                    and name.lower().endswith(".csv")
+                )
+                if not members:
+                    raise ValueError(f"{path}: archive contains no CSV files")
+                return [
+                    self._load_stream(BytesIO(archive.read(member)), f"{path}:{member}")
+                    for member in members
+                ]
+        except zipfile.BadZipFile as e:
+            raise ValueError(f"{path}: not a valid zip archive ({e})") from e
+
+    def _load_stream(self, source: Path | IO[bytes], label: str) -> pd.DataFrame:
         try:
             if self._format == "histdata":
                 raw = pd.read_csv(
-                    path, sep=";", header=None, names=list(_HISTDATA_COLUMNS), dtype={"time": str}
+                    source,
+                    sep=";",
+                    header=None,
+                    names=list(_HISTDATA_COLUMNS),
+                    dtype={"time": str},
                 )
                 times = pd.to_datetime(raw["time"], format="%Y%m%d %H%M%S")
             else:
-                raw = pd.read_csv(path)
+                raw = pd.read_csv(source)
                 missing = [c for c in ("time", *_BID) if c not in raw.columns]
                 if missing:
                     raise ValueError(f"missing columns {missing}")
                 times = pd.to_datetime(raw["time"], format="ISO8601")
-            return validate_bars(self._to_bars(raw, pd.DatetimeIndex(times)))
+            bars = self._to_bars(raw, pd.DatetimeIndex(times))
+            return validate_bars(bars[~bars.index.duplicated(keep="last")].sort_index())
         except ValueError as e:
-            raise ValueError(f"{path}: {e}") from e
+            raise ValueError(f"{label}: {e}") from e
 
     def _to_bars(self, raw: pd.DataFrame, times: pd.DatetimeIndex) -> pd.DataFrame:
         if times.tz is None:
@@ -104,3 +138,19 @@ class CsvMinuteSource:
                 bars[ask] = bars[bid] + self._spread
         bars["volume"] = raw["volume"].astype(float).to_numpy() if "volume" in raw else 0.0
         return bars
+
+
+def _expand_paths(paths: Sequence[Path]) -> list[Path]:
+    expanded: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            expanded.extend(
+                sorted(
+                    child
+                    for child in path.iterdir()
+                    if child.is_file() and child.suffix.lower() in {".csv", ".zip"}
+                )
+            )
+        else:
+            expanded.append(path)
+    return expanded

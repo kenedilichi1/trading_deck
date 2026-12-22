@@ -62,7 +62,7 @@ class ParquetBarStore:
         paths = self._year_files(symbol, timeframe, None, None)
         if not paths:
             return None
-        times = pd.DatetimeIndex(pd.read_parquet(paths[-1], engine=_ENGINE, columns=[]).index)
+        times = _read_index(paths[-1])
         return None if times.empty else times.max().to_pydatetime()
 
     def bar_stats(
@@ -74,7 +74,7 @@ class ParquetBarStore:
         first: pd.Timestamp | None = None
         last: pd.Timestamp | None = None
         for path in self._year_files(symbol, timeframe, None, None):
-            times = pd.DatetimeIndex(pd.read_parquet(path, engine=_ENGINE, columns=[]).index)
+            times = _read_index(path)
             if times.empty:
                 continue
             count += len(times)
@@ -123,7 +123,7 @@ class ParquetBarStore:
         """UTC days with M1 bars in [start, end), reading only the time index."""
         days: set[date] = set()
         for path in self._year_files(symbol, "M1", start, end):
-            times = pd.DatetimeIndex(pd.read_parquet(path, engine=_ENGINE, columns=[]).index)
+            times = _read_index(path)
             if start is not None:
                 times = times[times >= pd.Timestamp(start)]
             if end is not None:
@@ -156,7 +156,14 @@ def _normalised(bars: pd.DataFrame) -> pd.DataFrame:
 
 
 def _read_file(path: Path) -> pd.DataFrame:
-    return pd.read_parquet(path, engine=_ENGINE)
+    # Open the file once so concurrent os.replace() swaps cannot mix old and new inodes.
+    with path.open("rb") as f:
+        return pd.read_parquet(f, engine=_ENGINE)
+
+
+def _read_index(path: Path) -> pd.DatetimeIndex:
+    with path.open("rb") as f:
+        return pd.DatetimeIndex(pd.read_parquet(f, engine=_ENGINE, columns=[]).index)
 
 
 def _write_file(path: Path, bars: pd.DataFrame) -> None:
