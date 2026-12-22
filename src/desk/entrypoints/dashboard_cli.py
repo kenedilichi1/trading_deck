@@ -14,13 +14,14 @@ types) and exits without serving.
 import argparse
 import json
 import secrets
+import sys
 import threading
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from desk.entrypoints.api.app import DEFAULT_PORT, DEFAULT_RUNTIME, create_app
+from desk.entrypoints.api.app import DEFAULT_PORT, DEFAULT_RUNTIME, AppConfig, create_app
 from desk.risk.infrastructure.policy_file import (
     RISK_POLICY_PATH,
     RiskPolicyError,
@@ -69,7 +70,9 @@ def register(
 ) -> None:
     """Add `dashboard` to the desk's subcommands. `serve` and `open_browser` are test hooks."""
     dashboard = subparsers.add_parser(
-        "dashboard", help=f"serve the dashboard on http://{LOOPBACK}:{DEFAULT_PORT}"
+        "dashboard",
+        # Loopback only: the server binds 127.0.0.1 and has no TLS, so plain http is intended.
+        help=f"serve the dashboard on http://{LOOPBACK}:{DEFAULT_PORT}",  # NOSONAR
     )
     dashboard.add_argument("--port", type=int, default=DEFAULT_PORT)
     dashboard.add_argument(
@@ -90,7 +93,23 @@ def register(
     dashboard.add_argument(
         "--openapi", type=Path, metavar="PATH", help="write the OpenAPI schema there and exit"
     )
-    dashboard.set_defaults(handler=lambda args: _run(args, runtime_dir, serve, open_browser))
+
+    def handler(args: argparse.Namespace) -> int:
+        return _run(args, runtime_dir, serve, open_browser)
+
+    dashboard.set_defaults(handler=handler)
+
+
+def _write_openapi(app: Any, target: Path) -> int:
+    """Write the schema; 1 (and a message) when the file can't be written."""
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")
+    except OSError as e:
+        print(f"could not write the OpenAPI schema to {target}: {e}", file=sys.stderr)
+        return 1
+    print(f"OpenAPI schema written to {target}")
+    return 0
 
 
 def _run(
@@ -98,20 +117,20 @@ def _run(
 ) -> int:
     token = secrets.token_urlsafe(32)
     app = create_app(
-        session_token=token,
-        # the schema is exported with the sign-in headers so it does not depend on the flag
-        require_sign_in=args.require_sign_in or args.openapi is not None,
-        runtime_dir=runtime_dir,
-        port=args.port,
-        extra_origins=args.dev_origin,
-        desk_flag=desk_flag_from_policy(RISK_POLICY_PATH, runtime_dir),
+        AppConfig(
+            session_token=token,
+            # the schema is exported with the sign-in headers so it does not depend on the flag
+            require_sign_in=args.require_sign_in or args.openapi is not None,
+            runtime_dir=runtime_dir,
+            port=args.port,
+            extra_origins=args.dev_origin,
+            desk_flag=desk_flag_from_policy(RISK_POLICY_PATH, runtime_dir),
+        )
     )
     if args.openapi is not None:
-        args.openapi.parent.mkdir(parents=True, exist_ok=True)
-        args.openapi.write_text(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")
-        print(f"OpenAPI schema written to {args.openapi}")
-        return 0
-    address = f"http://{LOOPBACK}:{args.port}/"
+        return _write_openapi(app, args.openapi)
+    # Loopback only: the server binds 127.0.0.1 and has no TLS, so plain http is intended.
+    address = f"http://{LOOPBACK}:{args.port}/"  # NOSONAR
     link = f"{address}?token={token}" if args.require_sign_in else address
     print(f"dashboard on {address}  (Ctrl-C to stop)")
     if args.require_sign_in:

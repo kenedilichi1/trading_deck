@@ -2,7 +2,7 @@
 stores, the risk policy and the report folders."""
 
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
 
@@ -15,6 +15,8 @@ from desk.entrypoints.api.jobs import (
     DataImportJob,
     DataImportResult,
     DayFailureView,
+    IntelligenceRefreshJob,
+    IntelligenceRefreshResult,
     JobOutcome,
     JobRequest,
     RebuildBarsJob,
@@ -36,12 +38,36 @@ from desk.entrypoints.runners.research import (
     Skipped,
     validate_specs,
 )
+from desk.intelligence.application.ingest import refresh_intelligence
+from desk.intelligence.application.ports import CotFeed, NewsFeed, RateFeed
+from desk.intelligence.infrastructure.cot_feed import CFTC_FIN_FUT_URL, HttpCftcCotFeed
+from desk.intelligence.infrastructure.rate_feeds import FredRateFeed
+from desk.intelligence.infrastructure.rss_feeds import ecb_press_feed, fed_press_feed
+from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.risk.domain.policy import RiskPolicy
+from desk.shared.infrastructure.database import connect, migrate
 from desk.strategies.domain.blocks.base import BlockDefinition
 
 FETCH_CHUNK_DAYS = 7  # a fetch is checked for cancelling, and reports progress, every week
+
+IntelligenceFeedsFactory = Callable[
+    [], tuple[Sequence[NewsFeed], Sequence[RateFeed], Sequence[CotFeed]]
+]
+
+
+def default_intelligence_feeds() -> tuple[
+    tuple[NewsFeed, ...], tuple[RateFeed, ...], tuple[CotFeed, ...]
+]:
+    return (
+        (fed_press_feed(), ecb_press_feed()),
+        (
+            FredRateFeed(currency="USD", series_id="DFF"),
+            FredRateFeed(currency="EUR", series_id="ECBDFR"),
+        ),
+        (HttpCftcCotFeed(url=CFTC_FIN_FUT_URL),),
+    )
 
 
 class DeskJobRunner:
@@ -57,12 +83,17 @@ class DeskJobRunner:
         source_factory: Callable[[Path], MinuteBarSource],
         today: Callable[[], date],
         clock: Callable[[], datetime],
+        desk_db_path: Path | None = None,
+        intelligence_feeds_factory: IntelligenceFeedsFactory | None = None,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
         self._registry_factory = registry_factory
         self._source_factory = source_factory
         self._today = today
+        self._clock = clock
+        self._desk_db_path = desk_db_path or (replays_dir.parent / "desk.db")
+        self._intelligence_feeds_factory = intelligence_feeds_factory or default_intelligence_feeds
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -104,6 +135,8 @@ class DeskJobRunner:
                 return self._backtest(request, reporter)
             case ReplayJob():
                 return self._replay(request, reporter)
+            case IntelligenceRefreshJob():
+                return self._intelligence_refresh(reporter)
 
     def _import(self, request: DataImportJob, reporter: Reporter) -> JobOutcome:
         p = request.params
@@ -241,6 +274,38 @@ class DeskJobRunner:
             open_positions=s.open_positions,
             decisions=dict(s.decisions),
             events=dict(s.events),
+        )
+        return JobOutcome(result, None)
+
+    def _intelligence_refresh(self, reporter: Reporter) -> JobOutcome:
+        reporter.log("fetching official news, policy rate, and positioning feeds")
+        reporter.checkpoint()
+        news_feeds, rate_feeds, cot_feeds = self._intelligence_feeds_factory()
+        conn = connect(self._desk_db_path)
+        try:
+            migrate(conn)
+            store = SqliteIntelligenceStore(conn)
+            summary = refresh_intelligence(
+                store,
+                news_feeds=news_feeds,
+                rate_feeds=rate_feeds,
+                cot_feeds=cot_feeds,
+                now=self._clock(),
+            )
+        finally:
+            conn.close()
+        reporter.log(
+            f"saved {summary.news_saved} news, {summary.rates_saved} rates, {summary.cot_saved} COT"
+        )
+        for err in summary.errors:
+            reporter.log(f"source warning: {err}")
+        reporter.progress(1.0)
+        result = IntelligenceRefreshResult(
+            kind="intelligence_refresh",
+            news_saved=summary.news_saved,
+            rates_saved=summary.rates_saved,
+            cot_saved=summary.cot_saved,
+            errors=list(summary.errors),
         )
         return JobOutcome(result, None)
 

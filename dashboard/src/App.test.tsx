@@ -89,7 +89,7 @@ function baseRoutes(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Redesigned dashboard", () => {
-  it("shows the 7 plain-English navigation links, status light, and Home cards", async () => {
+  it("shows the 8 plain-English navigation links, status light, and Home cards", async () => {
     mockApi(baseRoutes());
     renderAt(<App />, "/");
 
@@ -104,6 +104,7 @@ describe("Redesigned dashboard", () => {
       "My money & risk",
       "Strategies",
       "Results",
+      "News",
       "Market data",
       "Safety",
     ]) {

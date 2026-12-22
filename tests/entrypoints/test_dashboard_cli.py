@@ -140,3 +140,14 @@ def test_openapi_mode_prints_no_token_and_opens_nothing(
     browser = Browser()
     parse(Served(), tmp_path, "--openapi", str(tmp_path / "o.json"), browser=browser)
     assert "token" not in capsys.readouterr().out and browser.opened == []
+
+
+def test_an_unwritable_openapi_path_fails_with_a_message_instead_of_a_traceback(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("a file where a folder is needed")
+    served = Served()
+    assert parse(served, tmp_path, "--openapi", str(blocker / "o.json")) == 1
+    assert served.calls == []
+    assert "could not write the OpenAPI schema" in capsys.readouterr().err

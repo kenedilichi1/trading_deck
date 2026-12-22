@@ -12,7 +12,8 @@ LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 
 
 def own_origins(port: int, extra: Iterable[str] = ()) -> frozenset[str]:
-    return frozenset({f"http://{host}:{port}" for host in LOOPBACK_HOSTS} | set(extra))
+    # Loopback origins only: the dashboard has no TLS, so browsers send plain http origins.
+    return frozenset({f"http://{host}:{port}" for host in LOOPBACK_HOSTS} | set(extra))  # NOSONAR
 
 
 def _hostname(host_header: str) -> str:

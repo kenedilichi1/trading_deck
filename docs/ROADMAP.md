@@ -91,10 +91,24 @@ Design contract: [M4-DESIGN.md](M4-DESIGN.md). Three sequential phases: M4a (`m4
 
 ### M4c — Dashboard News page & Alerts (`m4c-news-ui-alerts`)
 
-- [ ] **A. AlertSink + Telegram adapter & Intelligence API** (backend / desk-engineer): `AlertSink` port, Telegram bot adapter, `/api/intelligence/*` endpoints + background refresh job
-- [ ] **B. Dashboard News page** (frontend): shock status cards, macro bias gauges, upcoming calendar blackouts, filterable headlines, Refresh & Import Calendar actions
-- [ ] QA, reviewer, and risk-officer sign-off for M4c
+- [x] **A. AlertSink + Telegram adapter & Intelligence API** (backend / desk-engineer): `AlertSink` port, Telegram bot adapter, `/api/intelligence/*` endpoints + background refresh job
+- [x] **B. Dashboard News page** (frontend): shock status cards, macro bias gauges, upcoming calendar blackouts, filterable headlines, Refresh & Import Calendar actions
+- [x] QA, reviewer, and risk-officer sign-off for M4c (risk-officer APPROVE, reviewer APPROVE after test-first fixes)
 - [ ] Owner demo + go/no-go for M5
+
+### M4 demo (for the owner, about 15 minutes)
+
+1. `make check` and `pnpm --dir dashboard run lint && pnpm --dir dashboard run typecheck && pnpm --dir dashboard run test && pnpm --dir dashboard run build` — all green (1682 Python tests, 32 dashboard tests, 4/4 import contracts).
+2. `make dashboard` and open **News** (`/#/news`):
+   - Press **Refresh feeds** (needs network) to pull Fed/ECB press releases, FRED USD/EUR policy rates, and CFTC COT positioning. Watch the job complete in Activity / Results.
+   - Press **Import calendar** and upload or paste a CSV/JSON release schedule (e.g. an upcoming high-impact CPI/FOMC event). Verify the event appears in the Economic Calendar table with a **BLACKOUT** badge when inside your `config/risk.yaml` window.
+   - Filter headlines by currency (`USD`, `EUR`) and severity (`elevated`, `severe`), and check the **Shock & Blackout** cards and **Macro Bias** gauges.
+3. Optional (Telegram shock alerts): add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to `.env` when ready (`TelegramAlertSink.from_env()` picks them up automatically; never commit `.env`).
+4. Optional (developer CLI verification):
+   - `uv run desk strategy validate` and `uv run desk backtest strategies/baselines/daily_trend_carry.yaml --intelligence-db runtime/desk.db` — runs `daily_trend_carry` using stored policy rates.
+   - `uv run desk replay strategies/baselines/london_breakout.yaml --start 2024-01-01 --end 2024-03-31 --intelligence-db runtime/desk.db --assessment-config config/assessment.yaml` — journals bull/bear cases and applies calendar blackouts & shock rules.
+
+Not in M4 by design: all 10 counter-case checks start disabled in `config/assessment.yaml` until proven by ablation on your real historical data; live cTrader broker connection and unattended Linux deployment come in M5.
 
 ## M3c — Dashboard only
 

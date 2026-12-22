@@ -4,6 +4,7 @@ import email.utils
 import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,6 +33,17 @@ def _child_text(elem: ET.Element, *names: str) -> str:
     for child in elem:
         if _local_tag(child.tag) in names:
             return (child.text or "").strip()
+    return ""
+
+
+def _sanitize_url(raw: str) -> str:
+    """Keep only http:// or https:// URLs with a host; strip unsafe schemes to empty."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+        return cleaned
     return ""
 
 
@@ -92,15 +104,17 @@ def parse_rss_xml(xml_text: str, source: str, fetched_at: datetime) -> tuple[New
         if not title:
             continue
         if is_atom:
-            url = _atom_link(entry)
+            raw_url = _atom_link(entry)
+            url = _sanitize_url(raw_url)
             summary = _strip_html(_child_text(entry, "summary", "content"))
             raw_date = _child_text(entry, "published", "updated")
-            external_key = _child_text(entry, "id") or url or title
+            external_key = _child_text(entry, "id") or raw_url or title
         else:
-            url = _child_text(entry, "link")
+            raw_url = _child_text(entry, "link")
+            url = _sanitize_url(raw_url)
             summary = _strip_html(_child_text(entry, "description", "summary"))
             raw_date = _child_text(entry, "pubDate", "date", "updated")
-            external_key = _child_text(entry, "guid") or url or title
+            external_key = _child_text(entry, "guid") or raw_url or title
 
         published_at = _parse_feed_datetime(raw_date, fetched_utc)
         items.append(

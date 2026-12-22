@@ -34,7 +34,13 @@ INTERRUPTED: Final = "interrupted: the dashboard stopped while this job was queu
 _SAFE_BATCH_ID: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 JobKind = Literal[
-    "data_fetch", "data_import", "rebuild_bars", "strategy_validate", "backtest", "replay"
+    "data_fetch",
+    "data_import",
+    "rebuild_bars",
+    "strategy_validate",
+    "backtest",
+    "replay",
+    "intelligence_refresh",
 ]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 _ACTIVE: Final = ("queued", "running")
@@ -155,8 +161,23 @@ class ReplayJob(BaseModel):
     params: ReplayParams
 
 
+class IntelligenceRefreshParams(BaseModel):
+    pass
+
+
+class IntelligenceRefreshJob(BaseModel):
+    kind: Literal["intelligence_refresh"]
+    params: IntelligenceRefreshParams = IntelligenceRefreshParams()
+
+
 JobRequest = Annotated[
-    DataFetchJob | DataImportJob | RebuildBarsJob | StrategyValidateJob | BacktestJob | ReplayJob,
+    DataFetchJob
+    | DataImportJob
+    | RebuildBarsJob
+    | StrategyValidateJob
+    | BacktestJob
+    | ReplayJob
+    | IntelligenceRefreshJob,
     Field(discriminator="kind"),
 ]
 
@@ -260,13 +281,22 @@ class ReplayResult(BaseModel):
     events: dict[str, int]
 
 
+class IntelligenceRefreshResult(BaseModel):
+    kind: Literal["intelligence_refresh"]
+    news_saved: int
+    rates_saved: int
+    cot_saved: int
+    errors: list[str]
+
+
 JobResult = Annotated[
     DataFetchResult
     | DataImportResult
     | RebuildBarsResult
     | StrategyValidateResult
     | BacktestResult
-    | ReplayResult,
+    | ReplayResult
+    | IntelligenceRefreshResult,
     Field(discriminator="kind"),
 ]
 
@@ -280,6 +310,7 @@ class JobOutcome:
         | StrategyValidateResult
         | BacktestResult
         | ReplayResult
+        | IntelligenceRefreshResult
     )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 

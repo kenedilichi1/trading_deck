@@ -117,6 +117,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/intelligence/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Summary */
+        get: operations["get_summary_api_intelligence_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get News */
+        get: operations["get_news_api_intelligence_news_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Calendar */
+        get: operations["get_calendar_api_intelligence_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/calendar/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Calendar */
+        post: operations["import_calendar_api_intelligence_calendar_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/intelligence-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Intelligence Refresh
+         * @description Queue a background job to refresh official news, rate, and COT feeds.
+         */
+        post: operations["start_intelligence_refresh_api_jobs_intelligence_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies": {
         parameters: {
             query?: never;
@@ -553,6 +641,62 @@ export interface components {
             /** Bars */
             bars: components["schemas"]["BarView"][];
         };
+        /** CalendarEventView */
+        CalendarEventView: {
+            /** Event Id */
+            event_id: string;
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /** Title */
+            title: string;
+            /**
+             * Impact
+             * @enum {string}
+             */
+            impact: "low" | "medium" | "high";
+            /**
+             * Scheduled At
+             * Format: date-time
+             */
+            scheduled_at: string;
+            /** Actual */
+            actual: number | null;
+            /** Forecast */
+            forecast: number | null;
+            /** Previous */
+            previous: number | null;
+            /** Unit */
+            unit: string;
+            /** In Blackout */
+            in_blackout: boolean;
+        };
+        /** CalendarImportRequest */
+        CalendarImportRequest: {
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "csv" | "json";
+            /** Content */
+            content: string;
+            /**
+             * Source
+             * @default calendar_upload
+             */
+            source: string;
+        };
+        /** CalendarImportResponse */
+        CalendarImportResponse: {
+            /** Saved */
+            saved: number;
+        };
+        /** CalendarListResponse */
+        CalendarListResponse: {
+            /** Events */
+            events: components["schemas"]["CalendarEventView"][];
+        };
         /**
          * ClearKillSwitchRequest
          * @description Clearing is deliberate: the word CLEAR typed exactly, and why.
@@ -867,6 +1011,51 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** IntelligenceRefreshJob */
+        IntelligenceRefreshJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "intelligence_refresh";
+            /** @default {} */
+            params: components["schemas"]["IntelligenceRefreshParams"];
+        };
+        /** IntelligenceRefreshParams */
+        IntelligenceRefreshParams: Record<string, never>;
+        /** IntelligenceRefreshResult */
+        IntelligenceRefreshResult: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "intelligence_refresh";
+            /** News Saved */
+            news_saved: number;
+            /** Rates Saved */
+            rates_saved: number;
+            /** Cot Saved */
+            cot_saved: number;
+            /** Errors */
+            errors: string[];
+        };
+        /** IntelligenceSummaryResponse */
+        IntelligenceSummaryResponse: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            snapshot: components["schemas"]["SnapshotView"];
+            /** Recent Alerts */
+            recent_alerts: components["schemas"]["ShockAlertView"][];
+        };
         /** IntentView */
         IntentView: {
             /** Client Id */
@@ -902,7 +1091,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay";
+            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh";
             /** Params */
             params: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -917,7 +1106,7 @@ export interface components {
             /** Log */
             log?: string[];
             /** Result */
-            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"]) | null;
+            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"]) | null;
             /** Error */
             error?: string | null;
             /**
@@ -1004,6 +1193,45 @@ export interface components {
             average_r: number;
             /** Exposure Pct */
             exposure_pct: number;
+        };
+        /** NewsItemView */
+        NewsItemView: {
+            /** Item Id */
+            item_id: string;
+            /** Source */
+            source: string;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /**
+             * Fetched At
+             * Format: date-time
+             */
+            fetched_at: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Url */
+            url: string;
+            /** Currencies */
+            currencies: string[];
+            /** Event Tags */
+            event_tags: string[];
+            /** Tone Score */
+            tone_score: number;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "normal" | "elevated" | "severe";
+        };
+        /** NewsListResponse */
+        NewsListResponse: {
+            /** Items */
+            items: components["schemas"]["NewsItemView"][];
         };
         /** Overview */
         Overview: {
@@ -1442,6 +1670,44 @@ export interface components {
             /** Choices */
             choices?: string[];
         };
+        /** ShockAlertView */
+        ShockAlertView: {
+            /** Alert Id */
+            alert_id: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "none" | "elevated" | "severe";
+            /** Reasons */
+            reasons: string[];
+            /**
+             * Triggered At
+             * Format: date-time
+             */
+            triggered_at: string;
+            /** Dispatched At */
+            dispatched_at: string | null;
+        };
+        /** ShockView */
+        ShockView: {
+            /** Currency */
+            currency: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "none" | "elevated" | "severe";
+            /** Reasons */
+            reasons: string[];
+            /**
+             * Evaluated At
+             * Format: date-time
+             */
+            evaluated_at: string;
+        };
         /** SignalView */
         SignalView: {
             /** Timeframe */
@@ -1454,6 +1720,29 @@ export interface components {
             stop_price: string;
             /** Take Profit Price */
             take_profit_price: string | null;
+        };
+        /** SnapshotView */
+        SnapshotView: {
+            base_shock: components["schemas"]["ShockView"];
+            quote_shock: components["schemas"]["ShockView"];
+            /** Base Blackout */
+            base_blackout: boolean;
+            /** Quote Blackout */
+            quote_blackout: boolean;
+            /** Rate Diff Pct */
+            rate_diff_pct: number | null;
+            /** Rate Score */
+            rate_score: number;
+            /** Calendar Score */
+            calendar_score: number;
+            /** News Score */
+            news_score: number;
+            /** Positioning Score */
+            positioning_score: number;
+            /** Risk Mood Score */
+            risk_mood_score: number;
+            /** Headline Count */
+            headline_count: number;
         };
         /**
          * SpecFileView
@@ -1833,7 +2122,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"];
+                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"];
             };
         };
         responses: {
@@ -1915,6 +2204,157 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_summary_api_intelligence_summary_get: {
+        parameters: {
+            query?: {
+                symbol?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntelligenceSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_news_api_intelligence_news_get: {
+        parameters: {
+            query?: {
+                currency?: string | null;
+                severity?: string | null;
+                days?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar_api_intelligence_calendar_get: {
+        parameters: {
+            query?: {
+                currency?: string | null;
+                days_ahead?: number;
+                days_back?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_calendar_api_intelligence_calendar_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarImportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_intelligence_refresh_api_jobs_intelligence_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
         };

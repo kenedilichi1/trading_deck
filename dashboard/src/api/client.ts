@@ -1,15 +1,20 @@
 import type {
   AuditEntry,
   BarsView,
+  CalendarImportRequest,
+  CalendarImportResponse,
+  CalendarListResponse,
   DashboardPreferences,
+  DataStatus,
   DecisionDetail,
   DecisionsPage,
   EquityCurve,
   GetResponse,
-  DataStatus,
+  IntelligenceSummaryResponse,
   Job,
   JobRequest,
   KillSwitchState,
+  NewsListResponse,
   Outcome,
   Overview,
   ReportDetail,
@@ -107,6 +112,18 @@ export interface BarsQuery {
   end?: string;
 }
 
+export interface NewsFilters {
+  currency?: string;
+  severity?: string;
+  limit?: number;
+}
+
+export interface CalendarFilters {
+  currency?: string;
+  days_ahead?: number;
+  days_back?: number;
+}
+
 const JSON_HEADERS = { "content-type": "application/json" };
 
 /** A write that needs the session: the cookie goes along by itself, the CSRF value is added. */
@@ -169,4 +186,13 @@ export const api = {
     }),
   clearKillSwitch: (run: string, confirmation: string, reason: string) =>
     write<KillSwitchState>(withQuery("/api/kill-switch/clear", { run }), { confirmation, reason }),
+  intelligenceSummary: (symbol = "EURUSD") =>
+    request<IntelligenceSummaryResponse>(withQuery("/api/intelligence/summary", { symbol })),
+  intelligenceNews: (filters: NewsFilters = {}) =>
+    request<NewsListResponse>(withQuery("/api/intelligence/news", { ...filters })),
+  intelligenceCalendar: (filters: CalendarFilters = {}) =>
+    request<CalendarListResponse>(withQuery("/api/intelligence/calendar", { ...filters })),
+  importCalendar: (body: CalendarImportRequest) =>
+    write<CalendarImportResponse>("/api/intelligence/calendar/import", body),
+  refreshIntelligence: () => write<Job>("/api/jobs/intelligence-refresh", {}),
 };
