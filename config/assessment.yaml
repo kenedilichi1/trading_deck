@@ -1,0 +1,81 @@
+# Desk assessment configuration (confluence + 10 counter-case checks + desk head thresholds).
+# Separate from owner-only config/risk.yaml. The desk head can only reduce size (multiplier in [0, 1]).
+#
+# Overfitting defence (CLAUDE.md rule 9):
+# Every counter-case check starts DISABLED (enabled: false) until an ablation backtest
+# demonstrates that enabling it improves out-of-sample risk-adjusted performance.
+
+full_threshold: 0.0
+half_threshold: -0.5
+
+confluence:
+  rate_diff: 0.25
+  news_bias: 0.20
+  calendar: 0.15
+  positioning: 0.15
+  htf_trend: 0.25
+
+counter_case:
+  trend_against:
+    enabled: false
+    veto: false
+    penalty: 0.25
+
+  too_close_to_level:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    min_atr_multiple: 0.5
+
+  overextended:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    max_atr_multiple: 2.5
+
+  wrong_regime:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    trend_min_adx: 20.0
+    mean_reversion_max_adx: 30.0
+
+  news_due:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    caution_minutes: 60.0
+
+  fundamentals_against:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    opposing_threshold: 0.4
+
+  correlated_exposure:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    max_same_direction_currency_positions: 1
+
+  poor_liquidity:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    max_spread_multiple: 2.0
+    thin_hours_utc: [21, 22, 23, 0, 1]
+
+  strategy_gone_cold:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    min_trades: 10
+    min_win_rate: 0.35
+    min_expectancy_r: -0.1
+
+  historical_base_rate:
+    enabled: false
+    veto: false
+    penalty: 0.25
+    min_samples: 20
+    min_expectancy_r: 0.0

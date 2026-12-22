@@ -17,7 +17,14 @@ from pathlib import Path
 
 import pandas as pd
 
+from desk.assessment.application.ports import Assessor, RuleBasedAssessor
+from desk.assessment.domain.context import AssessmentContext
+from desk.assessment.infrastructure.config_file import (
+    AssessmentConfigError,
+    load_assessment_config,
+)
 from desk.entrypoints.runners.progress import SILENT, Cancelled, Reporter, RunFailed
+from desk.intelligence.application.ingest import snapshot_for_pair
 from desk.intelligence.application.market_events import IntelligenceMarketEvents
 from desk.intelligence.application.rate_series import align_rate_differential
 from desk.intelligence.domain.macro import RateObservation
@@ -25,6 +32,7 @@ from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStor
 from desk.journal.infrastructure.sqlite_journal import SqliteJournal
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.instrument import get_instrument
+from desk.operations.application.desk_loop import ContextBuilder
 from desk.operations.application.replay import Replay, ReplayEnvironment, ReplaySummary
 from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
@@ -41,9 +49,11 @@ from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition, FloatArray
 from desk.strategies.domain.session import StrategySession
+from desk.strategies.domain.signal import Signal
 from desk.strategies.domain.spec import SpecReport, build_strategy, validate_spec
 from desk.strategies.infrastructure.spec_file import YamlSpecFiles
 from desk.trading.application.executor import Executor
+from desk.trading.domain.position import Position
 from desk.trading.infrastructure.paper_broker import PaperBroker
 from desk.trading.infrastructure.sqlite_intents import SqliteEventRecorder, SqliteIntentRepository
 
@@ -147,6 +157,7 @@ class ReplayRunner:
         account_id: str | None = None,
         balance: Decimal = Decimal(10_000),
         intelligence_db: Path | None = None,
+        assessment_config: Path | None = None,
         reporter: Reporter = SILENT,
     ) -> ReplayOutcome:
         """Replay `spec_path` over the UTC days [start, end]. Raises RunFailed when it cannot
@@ -157,7 +168,17 @@ class ReplayRunner:
             raise RunFailed(f"cannot replay without a valid risk policy: {e}") from e
         registry = self._registry_factory()
 
+        assessor: Assessor | None = None
+        if assessment_config is not None:
+            if not assessment_config.is_file():
+                raise RunFailed(f"assessment config not found: {assessment_config}")
+            try:
+                assessor = RuleBasedAssessor(load_assessment_config(assessment_config))
+            except AssessmentConfigError as e:
+                raise RunFailed(f"invalid assessment config: {e}") from e
+
         intel_conn = None
+        intel_store: SqliteIntelligenceStore | None = None
         open_env = self.environments
         rate_fn: Callable[[pd.DatetimeIndex], FloatArray] | None = None
         end_utc = _day_start(end + timedelta(days=1))
@@ -183,6 +204,33 @@ class ReplayRunner:
                         minutes_after=policy.news_blackout.minutes_after,
                     )
                 )
+
+            context_builder: ContextBuilder | None = None
+            if assessor is not None:
+                store_ref = intel_store
+
+                def _build_context(
+                    sig: Signal,
+                    window: pd.DataFrame,
+                    positions: tuple[Position, ...],
+                    now: datetime,
+                ) -> AssessmentContext:
+                    del window
+                    snap = (
+                        None
+                        if store_ref is None
+                        else snapshot_for_pair(
+                            store_ref,
+                            sig.symbol,
+                            now,
+                            min_impact=policy.news_blackout.impact,
+                            minutes_before=policy.news_blackout.minutes_before,
+                            minutes_after=policy.news_blackout.minutes_after,
+                        )
+                    )
+                    return AssessmentContext(now=now, snapshot=snap, open_positions=positions)
+
+                context_builder = _build_context
 
             report = _load_spec_report(spec_path, registry)
             spec = report.spec
@@ -225,6 +273,8 @@ class ReplayRunner:
                 store=self._store_factory(),
                 open_environment=open_env,
                 rate_differential=rate_fn,
+                assessor=assessor,
+                context_builder=context_builder,
             )
 
             def tick(fraction: float) -> None:

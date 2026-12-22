@@ -58,6 +58,12 @@ def register(
         default=None,
         help="SQLite database with news, calendar, and policy-rate observations",
     )
+    replay.add_argument(
+        "--assessment-config",
+        type=Path,
+        default=None,
+        help="YAML config for the desk-head assessor (default: pass-through)",
+    )
 
     def _handler(args: argparse.Namespace) -> int:
         return _run(runner, args)
@@ -75,6 +81,7 @@ def _run(runner: ReplayRunner, args: argparse.Namespace) -> int:
             account_id=args.account_id,
             balance=args.balance,
             intelligence_db=args.intelligence_db,
+            assessment_config=args.assessment_config,
         )
     except RunFailed as e:
         for line in e.lines:

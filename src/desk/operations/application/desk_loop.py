@@ -15,13 +15,16 @@ sent only if it is still approved (otherwise a `resume_blocked` event says why).
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
 import pandas as pd
 
+from desk.assessment.application.ports import Assessor, PassThroughAssessor
 from desk.assessment.domain.assessment import Assessment
+from desk.assessment.domain.context import AssessmentContext
 from desk.journal.application.ports import Journal
 from desk.journal.domain.decision import Decision
 from desk.market_data.domain.instrument import Instrument
@@ -34,6 +37,7 @@ from desk.risk.application.ports import KillSwitch, MarketEvents, RiskBookReposi
 from desk.risk.domain.book import RiskBook
 from desk.risk.domain.manager import Evaluation, RiskSettings, TradeProposal, evaluate
 from desk.risk.domain.policy import RiskPolicy
+from desk.risk.domain.verdict import RiskVerdict
 from desk.shared.domain.primitives import Side
 from desk.strategies.domain.blocks.base import FloatArray, TradeState
 from desk.strategies.domain.session import BarDecision, EntryIntent, StrategySession
@@ -52,7 +56,8 @@ from desk.trading.domain.intent import OrderIntent, client_id_for
 from desk.trading.domain.position import Position
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-_PASS_THROUGH = Assessment(size_multiplier=Decimal(1))
+
+ContextBuilder = Callable[[Signal, pd.DataFrame, tuple[Position, ...], datetime], AssessmentContext]
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,8 @@ class DeskLoop:
         events: EventRecorder,
         loop_states: LoopStateRepository,
         equity_marks: EquityMarks,
+        assessor: Assessor | None = None,
+        context_builder: ContextBuilder | None = None,
     ) -> None:
         self._account_id = account_id
         self._session = session
@@ -99,6 +106,8 @@ class DeskLoop:
         self._events = events
         self._states = loop_states
         self._marks = equity_marks
+        self._assessor: Assessor = assessor if assessor is not None else PassThroughAssessor()
+        self._context_builder = context_builder
         self._strategy = session.strategy.spec.name
         self._instrument: Instrument = session.instrument
         self._symbol = session.instrument.symbol
@@ -312,14 +321,14 @@ class DeskLoop:
         if isinstance(assessed, str):
             self._skip(now, entry, assessed)
             return []
-        signal, evaluation = assessed
+        signal, assessment, evaluation = assessed
         verdict = evaluation.verdict
         self._apply(evaluation, now)
         decision = Decision(
             id=cid,
             time=bar_close,
             signal=signal,
-            assessment=_PASS_THROUGH,
+            assessment=assessment,
             risk=verdict,
             order_client_id=cid if verdict.approved else None,
         )
@@ -336,9 +345,9 @@ class DeskLoop:
         cid: str,
         now: datetime,
         book: RiskBook,
-    ) -> tuple[Signal, Evaluation] | str:
-        """The signal and the risk manager's evaluation of it against the current state
-        (kill switch, quote, book, positions, limits, sizing), or why it can't be assessed."""
+    ) -> tuple[Signal, Assessment, Evaluation] | str:
+        """The signal, desk-head assessment, and risk manager's evaluation against the current
+        state (kill switch, quote, book, positions, limits, sizing), or why it can't be assessed."""
         side = entry.side
         if any(
             i.client_id.startswith(self._prefix)
@@ -361,12 +370,29 @@ class DeskLoop:
             return f"invalid_stop: {stop} is not beyond {exit_side_price}"
 
         signal = self._signal(entry, window, bar_close, cid, expected, stop)
+        positions = tuple(self._broker.positions())
+        ctx = (
+            AssessmentContext(now=now, open_positions=positions)
+            if self._context_builder is None
+            else self._context_builder(signal, window, positions, now)
+        )
+        assessment = self._assessor.assess(signal, ctx)
+        if assessment.size_multiplier == 0:
+            reasons = tuple(v.text or v.source for v in assessment.vetoes) or (
+                "skipped by desk head",
+            )
+            return (
+                signal,
+                assessment,
+                Evaluation(verdict=RiskVerdict(approved=False, units=0, reasons=reasons)),
+            )
+
         proposal = TradeProposal(
             symbol=self._symbol,
             side=side,
             entry_price=expected,
             stop_price=stop,
-            size_multiplier=Decimal(1),
+            size_multiplier=assessment.size_multiplier,
             strategy=self._strategy,
             signal_time=bar_close,
         )
@@ -375,14 +401,14 @@ class DeskLoop:
             self._policy,
             book,
             self._broker.account(),
-            self._broker.positions(),
+            positions,
             {self._symbol: quote},
             now,
             read_market_events(self._market_events, self._symbol, now),
             self._settings,
             kill_switch_engaged=self._kill.is_engaged(),
         )
-        return signal, evaluation
+        return signal, assessment, evaluation
 
     def _apply(self, evaluation: Evaluation, now: datetime) -> None:
         """Engage the kill switch if the evaluation asks, and record the loss limit hit."""
@@ -419,7 +445,7 @@ class DeskLoop:
         if isinstance(assessed, str):
             self._resume_blocked(now, decision, assessed)
             return
-        signal, evaluation = assessed
+        signal, _assessment, evaluation = assessed
         self._apply(evaluation, now)
         if not evaluation.verdict.approved:
             self._resume_blocked(now, decision, "; ".join(evaluation.verdict.reasons))

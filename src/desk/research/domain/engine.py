@@ -83,6 +83,7 @@ def run_backtest(
     trace: list[CloseDecision] | None = None,
     policy: RiskPolicy | None = None,
     rate_differential: FloatArray | None = None,
+    entry_multiplier: Callable[[EntryIntent], Decimal] | None = None,
 ) -> BacktestResult:
     """Simulate `strategy` on a validated bar frame. Results are net of all costs. Every
     close decision is appended to `trace`, if given. With a `policy`, its loss limits block
@@ -100,6 +101,7 @@ def run_backtest(
         trace=trace,
         guard=_guard(policy, config, bars),
         duration=strategy.spec.timeframe.duration,
+        entry_multiplier=entry_multiplier,
     )
     for i in range(len(bars)):
         sim.step(i)
@@ -148,6 +150,7 @@ class _Simulation:
         trace: list[CloseDecision] | None,
         guard: LossLimitGuard | None,
         duration: timedelta,
+        entry_multiplier: Callable[[EntryIntent], Decimal] | None = None,
     ) -> None:
         self.times = prepared.times
         self.col = {name: bars[name].to_numpy(dtype=np.float64) for name in bars.columns}
@@ -162,10 +165,12 @@ class _Simulation:
         self.trace = trace
         self.guard = guard
         self.duration = duration
+        self.entry_multiplier = entry_multiplier
 
         self.balance = float(config.start_equity)
         self.position: OpenPosition | None = None
         self.pending_entry: EntryIntent | None = None
+        self.pending_multiplier: Decimal = Decimal(1)
         self.pending_close: str | None = None
         self.trades: list[Trade] = []
         self.skipped: list[SkippedSignal] = []
@@ -203,8 +208,10 @@ class _Simulation:
             reason, self.pending_close = self.pending_close, None
             self._exit(i, self._market_exit_price(i, self.position.is_long), reason)
         if self.pending_entry is not None:
-            intent, self.pending_entry = self.pending_entry, None
-            self._enter(i, intent)
+            intent, multiplier = self.pending_entry, self.pending_multiplier
+            self.pending_entry = None
+            self.pending_multiplier = Decimal(1)
+            self._enter(i, intent, multiplier)
 
     def _market_exit_price(self, i: int, long: bool, at: str = "open") -> float:
         """A market exit at the bar's `at` price ("open" or "close"), slippage against us."""
@@ -212,7 +219,7 @@ class _Simulation:
             return float(self.col[f"bid_{at}"][i]) - self.slippage
         return float(self.col[f"ask_{at}"][i]) + self.slippage
 
-    def _enter(self, i: int, intent: EntryIntent) -> None:
+    def _enter(self, i: int, intent: EntryIntent, multiplier: Decimal = Decimal(1)) -> None:
         side, signal_index = intent.side, intent.signal_index
         long = side is Side.BUY
         if long:
@@ -237,7 +244,7 @@ class _Simulation:
             stop=_decimal(stop),
             equity=Money(amount=_decimal(self.balance), currency=self.config.account_currency),
             risk_pct=Decimal(str(self.config.risk_pct)),
-            multiplier=Decimal(1),
+            multiplier=multiplier,
             max_leverage=Decimal(str(self.config.max_leverage)),
             slippage_pips=Decimal(str(costs.slippage_pips)),
             commission_per_lot=Decimal(str(costs.commission_per_lot)),
@@ -303,10 +310,19 @@ class _Simulation:
         if entry is None:
             return
         blocked = self.guard.block_reason() if self.guard is not None else None
-        if blocked is None:
-            self.pending_entry = entry
-        else:
+        if blocked is not None:
             self._skip(entry.signal_index, entry.side, blocked)
+            return
+        multiplier = Decimal(1)
+        if self.entry_multiplier is not None:
+            multiplier = self.entry_multiplier(entry)
+            if multiplier < Decimal(0) or multiplier > Decimal(1):
+                raise ValueError(f"entry_multiplier must be in [0, 1], got {multiplier}")
+            if multiplier == Decimal(0):
+                self._skip(entry.signal_index, entry.side, "assessment_skip")
+                return
+        self.pending_entry = entry
+        self.pending_multiplier = multiplier
 
     # --- bookkeeping ----------------------------------------------------------------------
 
