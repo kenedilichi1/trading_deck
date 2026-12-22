@@ -41,6 +41,12 @@ def without_stop(position: Position) -> Position:
     return Position.model_construct(**fields)
 
 
+def with_raw_stop(position: Position, stop_price: Decimal) -> Position:
+    """A position as a faulty broker might report it: an arbitrary stop price."""
+    fields: dict[str, Any] = position.model_dump() | {"stop_price": stop_price}
+    return Position.model_construct(**fields)
+
+
 class ScriptedBroker(PaperBroker):
     """A paper broker whose next order attempt can fail, with or without being accepted."""
 
@@ -49,7 +55,15 @@ class ScriptedBroker(PaperBroker):
         self.fail_with: Exception | None = None
         self.accept_first = False
         self.drop_stop = False
+        self.override_stop: Decimal | None = None
         self.attempts = 0
+
+    def _corrupt(self, position: Position) -> Position:
+        if self.drop_stop:
+            return without_stop(position)
+        if self.override_stop is not None:
+            return with_raw_stop(position, self.override_stop)
+        return position
 
     def place_market_order(self, request: OrderRequest) -> Position:
         self.attempts += 1
@@ -58,15 +72,12 @@ class ScriptedBroker(PaperBroker):
             if self.accept_first:
                 super().place_market_order(request)
             raise failure
-        position = super().place_market_order(request)
-        if self.drop_stop:
-            return without_stop(position)
-        return position
+        return self._corrupt(super().place_market_order(request))
 
     def position_for_client(self, client_id: str) -> Position | None:
         position = super().position_for_client(client_id)
-        if position is not None and self.drop_stop:
-            return without_stop(position)
+        if position is not None:
+            return self._corrupt(position)
         return position
 
 
@@ -186,6 +197,37 @@ def test_missing_stop_closes_at_once(
     assert broker.fills_since(at(0))[-1].reason == "close"
 
 
+@pytest.mark.parametrize(
+    ("side", "stop_price", "take_profit", "bad_stop"),
+    [
+        (Side.BUY, D("1.09500"), D("1.11000"), D("1.11000")),
+        (Side.SELL, D("1.10500"), D("1.09000"), D("1.09000")),
+    ],
+)
+def test_wrong_side_stop_on_initial_fill_closes_at_once(
+    executor: Executor,
+    broker: ScriptedBroker,
+    repo: SqliteIntentRepository,
+    events: Events,
+    side: Side,
+    stop_price: Decimal,
+    take_profit: Decimal,
+    bad_stop: Decimal,
+) -> None:
+    broker.override_stop = bad_stop
+    order = intent(
+        side=side,
+        stop_price=stop_price,
+        take_profit_price=take_profit,
+        client_id=f"bad-{side}",
+    )
+    result = executor.execute(order, lambda fill: stop_price)
+    assert broker.positions() == ()
+    assert (result.status, result.reason) == ("closed", "stop_missing_closed")
+    assert stored(repo, f"bad-{side}") == result
+    assert events.kinds() == ["stop_missing_closed"]
+
+
 def test_rejection_is_recorded(
     executor: Executor, broker: ScriptedBroker, repo: SqliteIntentRepository
 ) -> None:
@@ -286,6 +328,48 @@ def test_reconcile_leaves_live_positions_alone(executor: Executor) -> None:
     assert executor.reconcile("acct") == ()
 
 
+@pytest.mark.parametrize("new_stop", [D("1.10010"), D("1.10500")])
+def test_reconcile_keeps_long_position_with_breakeven_or_profit_stop(
+    executor: Executor,
+    broker: ScriptedBroker,
+    repo: SqliteIntentRepository,
+    events: Events,
+    new_stop: Decimal,
+) -> None:
+    executor.execute(intent(take_profit_price=None), wider)
+    broker.on_quote(quote("1.11000", "1.11010", minutes=1))
+    position = broker.positions()[0]
+    assert executor.manage(position, instruct(stop=new_stop)) is None
+    assert executor.reconcile("acct") == ()
+    assert broker.positions()[0].stop_price == new_stop
+    assert stored(repo).status == "filled"
+    assert "stop_missing_closed" not in events.kinds()
+
+
+@pytest.mark.parametrize("new_stop", [D("1.10000"), D("1.09500")])
+def test_reconcile_keeps_short_position_with_breakeven_or_profit_stop(
+    executor: Executor,
+    broker: ScriptedBroker,
+    repo: SqliteIntentRepository,
+    events: Events,
+    new_stop: Decimal,
+) -> None:
+    short = intent(
+        side=Side.SELL,
+        stop_price=D("1.10500"),
+        take_profit_price=D("1.08000"),
+        client_id="s-profit",
+    )
+    executor.execute(short, lambda fill: fill + D("0.01000"))
+    broker.on_quote(quote("1.09000", "1.09010", minutes=1))
+    position = broker.positions()[0]
+    assert executor.manage(position, instruct(stop=new_stop)) is None
+    assert executor.reconcile("acct") == ()
+    assert broker.positions()[0].stop_price == new_stop
+    assert stored(repo, "s-profit").status == "filled"
+    assert "stop_missing_closed" not in events.kinds()
+
+
 def test_reconcile_ignores_other_accounts(executor: Executor, repo: SqliteIntentRepository) -> None:
     repo.save(intent(account_id="other"))
     assert executor.reconcile("acct") == ()
@@ -298,6 +382,37 @@ def test_reconcile_closes_an_accepted_position_with_no_stop(
     repo.save(i)
     broker.place_market_order(request_for(i))
     broker.drop_stop = True
+    (resolved,) = executor.reconcile("acct")
+    assert (resolved.status, resolved.reason) == ("closed", "stop_missing_closed")
+    assert broker.positions() == ()
+    assert "stop_missing_closed" in events.kinds()
+
+
+@pytest.mark.parametrize(
+    ("side", "stop_price", "take_profit", "bad_stop"),
+    [
+        (Side.BUY, D("1.09500"), None, D("1.10000")),
+        (Side.SELL, D("1.10500"), None, D("1.10010")),
+    ],
+)
+def test_reconcile_closes_filled_position_with_wrong_side_stop(
+    executor: Executor,
+    broker: ScriptedBroker,
+    repo: SqliteIntentRepository,
+    events: Events,
+    side: Side,
+    stop_price: Decimal,
+    take_profit: Decimal | None,
+    bad_stop: Decimal,
+) -> None:
+    order = intent(
+        side=side,
+        stop_price=stop_price,
+        take_profit_price=take_profit,
+        client_id=f"rec-bad-{side}",
+    )
+    executor.execute(order, lambda fill: stop_price)
+    broker.override_stop = bad_stop
     (resolved,) = executor.reconcile("acct")
     assert (resolved.status, resolved.reason) == ("closed", "stop_missing_closed")
     assert broker.positions() == ()

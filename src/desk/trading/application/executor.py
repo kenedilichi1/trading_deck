@@ -134,7 +134,7 @@ class Executor:
         position = self._broker.position_for_client(intent.client_id)
         if position is None:
             resolved = self._move(intent, "closed", reason="position_gone")
-        elif not _has_stop(position):
+        elif not self._has_live_stop(position):
             resolved = self._close_unprotected(intent, position)
         else:
             return intent
@@ -145,6 +145,20 @@ class Executor:
             f"{intent.client_id}: filled -> closed ({resolved.reason})",
         )
         return resolved
+
+    def _has_live_stop(self, position: Position) -> bool:
+        """An open position's stop is finite, positive, and on the losing side of the current
+        exit price (allowing breakeven and profit-locked stops). Without a live quote, falls
+        back conservatively to the initial-stop check."""
+        stop = _finite_positive_stop(position)
+        if stop is None:
+            return False
+        try:
+            quote = self._broker.quote(position.symbol)
+        except OrderRejected:
+            return _has_initial_stop(position)
+        exit_price = quote.bid if position.side.sign > 0 else quote.ask
+        return position.side.sign * (exit_price - stop) > 0
 
     def _settle_fill(
         self, intent: OrderIntent, position: Position, stop_for: StopRule | None
@@ -158,7 +172,7 @@ class Executor:
         held = self._broker.position_for_client(intent.client_id)
         if held is None:
             return filled  # already gone (stopped out); reconcile will close the intent
-        if not _has_stop(held):
+        if not _has_initial_stop(held):
             return self._close_unprotected(filled, held)
         if stop_for is not None:
             self._tighten(held, stop_for(held.entry_price))
@@ -238,7 +252,14 @@ class Executor:
         return stored.account_id if stored is not None else self._broker.account().account_id
 
 
-def _has_stop(position: Position) -> bool:
-    """A stop exists and sits on the losing side of the entry (a protective stop)."""
+def _finite_positive_stop(position: Position) -> Decimal | None:
     stop: Decimal | None = getattr(position, "stop_price", None)
+    if isinstance(stop, Decimal) and stop.is_finite() and stop > 0:
+        return stop
+    return None
+
+
+def _has_initial_stop(position: Position) -> bool:
+    """A finite, positive stop exists on the losing side of the entry price."""
+    stop = _finite_positive_stop(position)
     return stop is not None and position.side.sign * (position.entry_price - stop) > 0

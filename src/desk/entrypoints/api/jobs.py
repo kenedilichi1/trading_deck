@@ -339,6 +339,7 @@ class JobManager:
             if job.status == "queued":
                 job.status = "cancelled"
                 job.finished_at = self._clock()
+                self._requests.pop(job_id, None)
             self._save(job)
             return job.model_copy(deep=True)
 
@@ -378,9 +379,9 @@ class JobManager:
         while (job_id := self._queue.get()) is not None:
             with self._lock:
                 job = self._jobs[job_id]
-                request = self._requests[job_id]
                 if job.status != "queued":  # cancelled while it waited
                     continue
+                request = self._requests[job_id]
                 job.status, job.started_at = "running", self._clock()
                 self._save(job)
             self._run(job_id, request)

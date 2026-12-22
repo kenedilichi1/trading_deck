@@ -108,6 +108,8 @@ def test_failed_days_show_in_the_log_and_a_week_of_them_stops_the_fetch(tmp_path
             chunk_days=7,
         )
     assert "not known" in str(stopped.value) and "Market data → Update" in str(stopped.value)
+    assert "rate limit" in str(stopped.value)
+    assert "can't be reached" not in str(stopped.value)
     assert len(source.days) == 7
     assert reporter.lines == [
         "EURUSD 2024-01-01 to 2024-01-07: 0 fetched, 7 failed"
