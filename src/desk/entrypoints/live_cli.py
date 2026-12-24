@@ -37,6 +37,7 @@ from desk.trading.infrastructure.ctrader.oauth import (
     exchange_code,
     write_tokens_to_env,
 )
+from desk.trading.infrastructure.dry_run_broker import DryRunBroker
 
 
 def _print_auth_url(env: Mapping[str, str]) -> int:
@@ -121,7 +122,7 @@ def _list_accounts(env: Mapping[str, str], risk_config: Path) -> int:
 
 
 def _handle_live(args: argparse.Namespace) -> int:
-    env = _read_dotenv(args.env_file) if args.probe else os.environ
+    env = _read_dotenv(args.env_file) if (args.probe or args.dry_run) else os.environ
     if args.auth_url:
         return _print_auth_url(env)
     if args.exchange_code:
@@ -162,18 +163,20 @@ def _handle_live(args: argparse.Namespace) -> int:
     if args.check_only:
         return 0
 
-    if args.probe:
+    if args.probe or args.dry_run:
         transport: JsonCTraderTransport | None = None
         try:
             transport = JsonCTraderTransport(cfg)
-            broker = CTraderBroker(
+            inner_broker = CTraderBroker(
                 config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
             )
+            broker = DryRunBroker(inner_broker) if args.dry_run else inner_broker
             acct = broker.account()
             positions = broker.positions()
             quote = broker.quote("EURUSD")
+            label = "dry-run OK (writes blocked, 0 orders sent)" if args.dry_run else "probe OK"
             print(
-                f"probe OK: account={acct.account_id} balance={acct.balance} "
+                f"{label}: account={acct.account_id} balance={acct.balance} "
                 f"equity={acct.equity} open_positions={len(positions)}"
             )
             print(f"EURUSD quote: bid={quote.bid} ask={quote.ask} time={quote.time.isoformat()}")
@@ -182,7 +185,8 @@ def _handle_live(args: argparse.Namespace) -> int:
             print(f"ACCOUNT MODE MISMATCH - refusing to continue\n{e}", file=sys.stderr)
             return 1
         except Exception as e:
-            print(f"PROBE FAILED: {e}", file=sys.stderr)
+            kind = "DRY-RUN FAILED" if args.dry_run else "PROBE FAILED"
+            print(f"{kind}: {e}", file=sys.stderr)
             return 1
         finally:
             if transport is not None:
@@ -233,5 +237,13 @@ def register(commands: Any) -> None:
         "--probe",
         action="store_true",
         help="connect to cTrader demo/live account and print balance, positions, and EURUSD quote",
+    )
+    live.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "run against cTrader through DryRunBroker: reads live account/quote/positions, "
+            "physically blocks all order writes"
+        ),
     )
     live.set_defaults(handler=_handle_live)
