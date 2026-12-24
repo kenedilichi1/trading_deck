@@ -10,7 +10,7 @@ import socket
 import ssl
 import threading
 import time as monotonic_time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -26,12 +26,17 @@ from desk.trading.infrastructure.ctrader.accounts import (
     _send_frame,
     fetch_account_list,
 )
-from desk.trading.infrastructure.ctrader.config import CTraderConfig, resolve_host
+from desk.trading.infrastructure.ctrader.config import (
+    AccountModeMismatchError,
+    CTraderConfig,
+    resolve_host,
+)
 from desk.trading.infrastructure.ctrader.market_feed import (
     PAYLOAD_ACCOUNT_AUTH_REQ,
     PAYLOAD_ACCOUNT_AUTH_RES,
     PAYLOAD_SPOT_EVENT,
     PAYLOAD_SUBSCRIBE_SPOTS_REQ,
+    PAYLOAD_SUBSCRIBE_SPOTS_RES,
     PAYLOAD_SYMBOLS_LIST_REQ,
     PAYLOAD_SYMBOLS_LIST_RES,
     decode_spot_event,
@@ -58,18 +63,33 @@ PAYLOAD_TRADER_RES: Final[int] = 2122
 PAYLOAD_RECONCILE_REQ: Final[int] = 2124
 PAYLOAD_RECONCILE_RES: Final[int] = 2125
 PAYLOAD_EXECUTION_EVENT: Final[int] = 2126
+PAYLOAD_UNSUBSCRIBE_SPOTS_REQ: Final[int] = 2129
 PAYLOAD_DEAL_LIST_REQ: Final[int] = 2133
 PAYLOAD_DEAL_LIST_RES: Final[int] = 2134
+PAYLOAD_UNREALISED_PNL_REQ: Final[int] = 2187
+PAYLOAD_UNREALISED_PNL_RES: Final[int] = 2188
 
+_REJECTED_EXEC_TYPES: Final[frozenset[object]] = frozenset(
+    {4, 6, 7, "ORDER_CANCELLED", "ORDER_EXPIRED", "ORDER_REJECTED"}
+)
 _SIDE_TO_OA: Final[dict[Side, int]] = {Side.BUY: 1, Side.SELL: 2}
 _OA_TO_SIDE: Final[dict[int, Side]] = {1: Side.BUY, 2: Side.SELL}
 _MARKET_ORDER_TYPE: Final[int] = 1
+_RECONCILE_DEAL_LOOKBACK: Final[timedelta] = timedelta(days=30)
 
 
 def _to_decimal_or_none(raw: object) -> Decimal | None:
     if raw is None:
         return None
     return Decimal(str(raw))
+
+
+def _raise_oa_error(payload: Any) -> None:
+    code = str(payload.get("errorCode", "UNKNOWN")) if isinstance(payload, dict) else "UNKNOWN"
+    desc = str(payload.get("description", "")) if isinstance(payload, dict) else ""
+    if "DUPLICATE" in code.upper():
+        raise TransportDuplicateError(f"{code}: {desc}".strip())
+    raise TransportRejectedError(f"{code}: {desc}".strip())
 
 
 def parse_trader_account(
@@ -91,6 +111,21 @@ def parse_trader_account(
         currency=currency,
         leverage_in_cents=int(trader.get("leverageInCents", 0)),
     )
+
+
+def parse_unrealised_pnl(message: dict[str, Any]) -> int:
+    """Sum `netUnrealizedPnL` (falling back to `grossUnrealizedPnL`) across open positions."""
+    payload = message.get("payload", {})
+    items = payload.get("positionUnrealizedPnL", []) if isinstance(payload, dict) else []
+    total = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw = item.get("netUnrealizedPnL")
+        if raw is None:
+            raw = item.get("grossUnrealizedPnL", 0)
+        total += int(raw)
+    return total
 
 
 def parse_symbol_spec(message: dict[str, Any], symbol: str) -> RawSymbolSpec:
@@ -122,7 +157,9 @@ def parse_positions(
             continue
         td = item.get("tradeData", {}) if isinstance(item.get("tradeData"), dict) else {}
         sym_id = int(td.get("symbolId", 0))
-        sym_name = symbol_names_by_id.get(sym_id, str(sym_id))
+        sym_name = symbol_names_by_id.get(sym_id)
+        if sym_name is None:
+            raise TransportRejectedError(f"unmapped symbolId {sym_id} in open position")
         side_raw = int(td.get("tradeSide", 1))
         open_ms = int(td.get("openTimestamp", 0))
         out.append(
@@ -156,6 +193,7 @@ def parse_deals(
         sym_id = int(item.get("symbolId", 0))
         sym_name = symbol_names_by_id.get(sym_id, str(sym_id))
         close_detail = item.get("closePositionDetail")
+        is_close = isinstance(close_detail, dict)
         if isinstance(close_detail, dict):
             gross = int(close_detail.get("grossProfit", 0))
             swap = int(close_detail.get("swap", 0))
@@ -182,9 +220,53 @@ def parse_deals(
                 money_digits=digits,
                 currency=currency,
                 time=datetime.fromtimestamp(exec_ms / 1000.0, tz=UTC),
+                is_close=is_close,
             )
         )
     return tuple(out)
+
+
+def _check_execution_event(message: dict[str, Any]) -> None:
+    payload = message.get("payload", {})
+    if not isinstance(payload, dict):
+        return
+    exec_type = payload.get("executionType")
+    error_code = payload.get("errorCode")
+    if error_code:
+        _raise_oa_error({"errorCode": error_code, "description": f"executionType={exec_type}"})
+    if exec_type in _REJECTED_EXEC_TYPES:
+        raise TransportRejectedError(f"execution rejected: executionType={exec_type}")
+
+
+def _send_json_with_exact_prices(
+    sock: ssl.SSLSocket,
+    message: dict[str, Any],
+) -> None:
+    """Serialize message preserving exact Decimal price representations (no binary float drift)."""
+    import json
+
+    def _encode(obj: Any) -> Any:
+        if isinstance(obj, Decimal):
+            return format(obj, "f")
+        raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+    # Emit exact numeric tokens for stopLoss / takeProfit via placeholder substitution.
+    replacements: dict[str, str] = {}
+    payload = message.get("payload")
+    sanitized = dict(message)
+    if isinstance(payload, dict):
+        new_payload = dict(payload)
+        for field in ("stopLoss", "takeProfit"):
+            val = new_payload.get(field)
+            if isinstance(val, Decimal):
+                token = f"__DECIMAL_{field}__"
+                replacements[f'"{token}"'] = format(val, "f")
+                new_payload[field] = token
+        sanitized["payload"] = new_payload
+    body = json.dumps(sanitized, default=_encode)
+    for quoted, exact_num in replacements.items():
+        body = body.replace(quoted, exact_num)
+    sock.sendall(body.encode("utf-8"))
 
 
 class JsonCTraderTransport:
@@ -222,6 +304,13 @@ class JsonCTraderTransport:
             raise TransportTimeoutError(str(e)) from e
         for acct in accounts:
             if acct.ctid_trader_account_id == self._config.account_id:
+                want_live = self._config.account_mode == "live"
+                if acct.is_live != want_live:
+                    actual = "live" if acct.is_live else "demo"
+                    raise AccountModeMismatchError(
+                        f"account_mode is {self._config.account_mode!r} but broker account "
+                        f"{acct.ctid_trader_account_id} is {actual!r}"
+                    )
                 return acct.is_live
         raise TransportRejectedError(
             f"account_id {self._config.account_id} not found for access token"
@@ -287,29 +376,33 @@ class JsonCTraderTransport:
         payload_type: int,
         payload: dict[str, Any],
         expected_type: int,
+        *,
+        exact_prices: bool = False,
     ) -> dict[str, Any]:
         sock = self._sock
         if sock is None:
             raise TransportTimeoutError("socket not connected")
         msg_id = self._next_id("req")
+        envelope = {"clientMsgId": msg_id, "payloadType": payload_type, "payload": payload}
         try:
-            _send_frame(
-                sock,
-                {"clientMsgId": msg_id, "payloadType": payload_type, "payload": payload},
-            )
+            if exact_prices:
+                _send_json_with_exact_prices(sock, envelope)
+            else:
+                _send_frame(sock, envelope)
             deadline = monotonic_time.monotonic() + self._timeout
             while monotonic_time.monotonic() < deadline:
                 msg = _recv_frame(sock)
-                if msg.get("payloadType") == PAYLOAD_HEARTBEAT:
+                ptype = msg.get("payloadType")
+                if ptype in (PAYLOAD_HEARTBEAT, PAYLOAD_SPOT_EVENT):
                     continue
-                if msg.get("payloadType") == PAYLOAD_OA_ERROR_RES:
-                    err = msg.get("payload", {})
-                    code = str(err.get("errorCode", "UNKNOWN")) if isinstance(err, dict) else ""
-                    desc = str(err.get("description", "")) if isinstance(err, dict) else ""
-                    if "DUPLICATE" in code.upper():
-                        raise TransportDuplicateError(f"{code}: {desc}".strip())
-                    raise TransportRejectedError(f"{code}: {desc}".strip())
-                if msg.get("payloadType") == expected_type:
+                reply_id = msg.get("clientMsgId")
+                if reply_id is not None and reply_id != msg_id:
+                    continue
+                if ptype == PAYLOAD_OA_ERROR_RES:
+                    _raise_oa_error(msg.get("payload"))
+                if ptype == expected_type:
+                    if expected_type == PAYLOAD_EXECUTION_EVENT:
+                        _check_execution_event(msg)
                     return msg
             raise TransportTimeoutError(f"timed out waiting for payloadType {expected_type}")
         except (OSError, AccountDiscoveryError) as e:
@@ -333,101 +426,144 @@ class JsonCTraderTransport:
             raise TransportRejectedError(f"unknown cTrader symbol {key!r}")
         return sid
 
+    def _symbol_spec_locked(self, symbol: str) -> RawSymbolSpec:
+        key = symbol.strip().upper()
+        if key in self._specs:
+            return self._specs[key]
+        self._ensure_connected()
+        sid = self._symbol_id(key)
+        res = self._call(
+            PAYLOAD_SYMBOL_BY_ID_REQ,
+            {"ctidTraderAccountId": self._config.account_id, "symbolId": [sid]},
+            PAYLOAD_SYMBOL_BY_ID_RES,
+        )
+        spec = parse_symbol_spec(res, key)
+        self._specs[key] = spec
+        return spec
+
+    def _open_positions_locked(self) -> tuple[RawPosition, ...]:
+        self._ensure_connected()
+        res = self._call(
+            PAYLOAD_RECONCILE_REQ,
+            {"ctidTraderAccountId": self._config.account_id},
+            PAYLOAD_RECONCILE_RES,
+        )
+        return parse_positions(res, self._symbol_names)
+
+    def _deals_since_locked(self, since: datetime) -> tuple[RawDeal, ...]:
+        from_ms = int(since.astimezone(UTC).timestamp() * 1000)
+        to_ms = int(datetime.now(tz=UTC).timestamp() * 1000)
+        self._ensure_connected()
+        res = self._call(
+            PAYLOAD_DEAL_LIST_REQ,
+            {
+                "ctidTraderAccountId": self._config.account_id,
+                "fromTimestamp": from_ms,
+                "toTimestamp": to_ms,
+            },
+            PAYLOAD_DEAL_LIST_RES,
+        )
+        return parse_deals(res, self._symbol_names, currency=self._currency)
+
     def account_info(self) -> RawAccountInfo:
         with self._lock:
             self._ensure_connected()
-            res = self._call(
+            trader_res = self._call(
                 PAYLOAD_TRADER_REQ,
                 {"ctidTraderAccountId": self._config.account_id},
                 PAYLOAD_TRADER_RES,
             )
-            return parse_trader_account(res, is_live=self._is_live, currency=self._currency)
+            positions = self._open_positions_locked()
+            unrealised = 0
+            if positions:
+                pnl_res = self._call(
+                    PAYLOAD_UNREALISED_PNL_REQ,
+                    {"ctidTraderAccountId": self._config.account_id},
+                    PAYLOAD_UNREALISED_PNL_RES,
+                )
+                unrealised = parse_unrealised_pnl(pnl_res)
+            return parse_trader_account(
+                trader_res,
+                is_live=self._is_live,
+                currency=self._currency,
+                unrealised_pnl_scaled=unrealised,
+            )
 
     def symbol_spec(self, symbol: str) -> RawSymbolSpec:
-        key = symbol.strip().upper()
         with self._lock:
-            if key in self._specs:
-                return self._specs[key]
-            self._ensure_connected()
-            sid = self._symbol_id(key)
-            res = self._call(
-                PAYLOAD_SYMBOL_BY_ID_REQ,
-                {"ctidTraderAccountId": self._config.account_id, "symbolId": [sid]},
-                PAYLOAD_SYMBOL_BY_ID_RES,
-            )
-            spec = parse_symbol_spec(res, key)
-            self._specs[key] = spec
-            return spec
+            return self._symbol_spec_locked(symbol)
 
     def spot_quote(self, symbol: str) -> RawSpotQuote:
-        spec = self.symbol_spec(symbol)
         with self._lock:
+            spec = self._symbol_spec_locked(symbol)
             sock = self._ensure_connected()
-            _send_frame(
-                sock,
+            self._call(
+                PAYLOAD_SUBSCRIBE_SPOTS_REQ,
                 {
-                    "clientMsgId": self._next_id("sub"),
-                    "payloadType": PAYLOAD_SUBSCRIBE_SPOTS_REQ,
-                    "payload": {
-                        "ctidTraderAccountId": self._config.account_id,
-                        "symbolId": [spec.symbol_id],
-                        "subscribeToSpotTimestamp": True,
-                    },
+                    "ctidTraderAccountId": self._config.account_id,
+                    "symbolId": [spec.symbol_id],
+                    "subscribeToSpotTimestamp": True,
                 },
+                PAYLOAD_SUBSCRIBE_SPOTS_RES,
             )
-            deadline = monotonic_time.monotonic() + self._timeout
-            bid: Decimal | None = None
-            ask: Decimal | None = None
-            ts = datetime.now(tz=UTC)
-            while monotonic_time.monotonic() < deadline:
-                msg = _recv_frame(sock)
-                if msg.get("payloadType") != PAYLOAD_SPOT_EVENT:
-                    continue
-                tick = decode_spot_event(msg, precision=spec.digits)
-                if tick is None:
-                    continue
-                if tick.bid is not None:
-                    bid = tick.bid
-                if tick.ask is not None:
-                    ask = tick.ask
-                ts = tick.time
-                if bid is not None and ask is not None:
-                    return RawSpotQuote(symbol=spec.symbol, bid=bid, ask=ask, time=ts)
-            raise TransportTimeoutError(f"timed out waiting for spot quote for {spec.symbol}")
+            try:
+                deadline = monotonic_time.monotonic() + self._timeout
+                bid: Decimal | None = None
+                ask: Decimal | None = None
+                ts = datetime.now(tz=UTC)
+                while monotonic_time.monotonic() < deadline:
+                    msg = _recv_frame(sock)
+                    if msg.get("payloadType") == PAYLOAD_OA_ERROR_RES:
+                        _raise_oa_error(msg.get("payload"))
+                    if msg.get("payloadType") != PAYLOAD_SPOT_EVENT:
+                        continue
+                    tick = decode_spot_event(msg, precision=spec.digits)
+                    if tick is None:
+                        continue
+                    if tick.bid is not None:
+                        bid = tick.bid
+                    if tick.ask is not None:
+                        ask = tick.ask
+                    ts = tick.time
+                    if bid is not None and ask is not None:
+                        return RawSpotQuote(symbol=spec.symbol, bid=bid, ask=ask, time=ts)
+                raise TransportTimeoutError(f"timed out waiting for spot quote for {spec.symbol}")
+            finally:
+                with contextlib.suppress(OSError):
+                    _send_frame(
+                        sock,
+                        {
+                            "clientMsgId": self._next_id("unsub"),
+                            "payloadType": PAYLOAD_UNSUBSCRIBE_SPOTS_REQ,
+                            "payload": {
+                                "ctidTraderAccountId": self._config.account_id,
+                                "symbolId": [spec.symbol_id],
+                            },
+                        },
+                    )
 
     def open_positions(self) -> tuple[RawPosition, ...]:
         with self._lock:
-            self._ensure_connected()
-            res = self._call(
-                PAYLOAD_RECONCILE_REQ,
-                {"ctidTraderAccountId": self._config.account_id},
-                PAYLOAD_RECONCILE_RES,
-            )
-            return parse_positions(res, self._symbol_names)
+            return self._open_positions_locked()
 
     def deals_since(self, since: datetime) -> tuple[RawDeal, ...]:
-        from_ms = int(since.astimezone(UTC).timestamp() * 1000)
-        to_ms = int(datetime.now(tz=UTC).timestamp() * 1000)
         with self._lock:
-            self._ensure_connected()
-            res = self._call(
-                PAYLOAD_DEAL_LIST_REQ,
-                {
-                    "ctidTraderAccountId": self._config.account_id,
-                    "fromTimestamp": from_ms,
-                    "toTimestamp": to_ms,
-                },
-                PAYLOAD_DEAL_LIST_RES,
-            )
-            return parse_deals(res, self._symbol_names, currency=self._currency)
+            return self._deals_since_locked(since)
 
     def order_by_client_id(self, client_id: str) -> RawOrderRecord | None:
-        for pos in self.open_positions():
-            if pos.client_id == client_id:
-                return RawOrderRecord(
-                    client_id=client_id, position_id=pos.position_id, status="open"
-                )
-        return None
+        with self._lock:
+            for pos in self._open_positions_locked():
+                if pos.client_id == client_id:
+                    return RawOrderRecord(
+                        client_id=client_id, position_id=pos.position_id, status="open"
+                    )
+            since = datetime.now(tz=UTC) - _RECONCILE_DEAL_LOOKBACK
+            for deal in reversed(self._deals_since_locked(since)):
+                if deal.client_id == client_id and deal.is_close:
+                    return RawOrderRecord(
+                        client_id=client_id, position_id=deal.position_id, status="closed"
+                    )
+            return None
 
     def place_market_order(
         self,
@@ -439,25 +575,30 @@ class JsonCTraderTransport:
         relative_stop_loss: int,
         relative_take_profit: int | None,
     ) -> RawPosition:
-        spec = self.symbol_spec(symbol)
-        payload: dict[str, Any] = {
-            "ctidTraderAccountId": self._config.account_id,
-            "symbolId": spec.symbol_id,
-            "orderType": _MARKET_ORDER_TYPE,
-            "tradeSide": _SIDE_TO_OA[side],
-            "volume": volume_cents,
-            "relativeStopLoss": relative_stop_loss,
-            "label": client_id,
-        }
-        if relative_take_profit is not None:
-            payload["relativeTakeProfit"] = relative_take_profit
+        if relative_stop_loss <= 0:
+            raise TransportRejectedError(
+                f"every market order must include positive relative_stop_loss "
+                f"(got {relative_stop_loss})"
+            )
         with self._lock:
+            spec = self._symbol_spec_locked(symbol)
+            payload: dict[str, Any] = {
+                "ctidTraderAccountId": self._config.account_id,
+                "symbolId": spec.symbol_id,
+                "orderType": _MARKET_ORDER_TYPE,
+                "tradeSide": _SIDE_TO_OA[side],
+                "volume": volume_cents,
+                "relativeStopLoss": relative_stop_loss,
+                "label": client_id,
+            }
+            if relative_take_profit is not None:
+                payload["relativeTakeProfit"] = relative_take_profit
             self._ensure_connected()
             self._call(PAYLOAD_NEW_ORDER_REQ, payload, PAYLOAD_EXECUTION_EVENT)
-        for pos in self.open_positions():
-            if pos.client_id == client_id:
-                return pos
-        raise TransportTimeoutError(f"order {client_id!r} sent but position not yet visible")
+            for pos in self._open_positions_locked():
+                if pos.client_id == client_id:
+                    return pos
+            raise TransportTimeoutError(f"order {client_id!r} sent but position not yet visible")
 
     def amend_position_sltp(
         self,
@@ -466,28 +607,33 @@ class JsonCTraderTransport:
         stop_price: Decimal | None,
         take_profit_price: Decimal | None,
     ) -> RawPosition:
+        if stop_price is None or not stop_price.is_finite() or stop_price <= 0:
+            raise TransportRejectedError(
+                f"amend_position_sltp requires a valid stop_price (got {stop_price!r})"
+            )
         payload: dict[str, Any] = {
             "ctidTraderAccountId": self._config.account_id,
             "positionId": int(position_id),
+            "stopLoss": stop_price,
         }
-        if stop_price is not None:
-            payload["stopLoss"] = float(stop_price)
         if take_profit_price is not None:
-            payload["takeProfit"] = float(take_profit_price)
+            payload["takeProfit"] = take_profit_price
         with self._lock:
             self._ensure_connected()
-            self._call(PAYLOAD_AMEND_SLTP_REQ, payload, PAYLOAD_EXECUTION_EVENT)
-        for pos in self.open_positions():
-            if pos.position_id == position_id:
-                return pos
-        raise TransportRejectedError(f"position {position_id} no longer open after SL/TP amend")
+            self._call(PAYLOAD_AMEND_SLTP_REQ, payload, PAYLOAD_EXECUTION_EVENT, exact_prices=True)
+            for pos in self._open_positions_locked():
+                if pos.position_id == position_id:
+                    return pos
+            raise TransportRejectedError(f"position {position_id} no longer open after SL/TP amend")
 
     def close_position(self, position_id: str) -> RawDeal:
-        target = next((p for p in self.open_positions() if p.position_id == position_id), None)
-        if target is None:
-            raise TransportRejectedError(f"unknown open position {position_id}")
         with self._lock:
-            self._ensure_connected()
+            target = next(
+                (p for p in self._open_positions_locked() if p.position_id == position_id),
+                None,
+            )
+            if target is None:
+                raise TransportRejectedError(f"unknown open position {position_id}")
             self._call(
                 PAYLOAD_CLOSE_POS_REQ,
                 {
@@ -497,8 +643,7 @@ class JsonCTraderTransport:
                 },
                 PAYLOAD_EXECUTION_EVENT,
             )
-        deals = self.deals_since(target.opened_at)
-        for deal in reversed(deals):
-            if deal.position_id == position_id:
-                return deal
-        raise TransportTimeoutError(f"position {position_id} closed but deal not yet returned")
+            for deal in reversed(self._deals_since_locked(target.opened_at)):
+                if deal.position_id == position_id and deal.is_close:
+                    return deal
+            raise TransportTimeoutError(f"position {position_id} closed but closing deal missing")

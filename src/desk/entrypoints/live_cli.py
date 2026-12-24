@@ -163,8 +163,9 @@ def _handle_live(args: argparse.Namespace) -> int:
         return 0
 
     if args.probe:
-        transport = JsonCTraderTransport(cfg)
+        transport: JsonCTraderTransport | None = None
         try:
+            transport = JsonCTraderTransport(cfg)
             broker = CTraderBroker(
                 config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
             )
@@ -184,7 +185,8 @@ def _handle_live(args: argparse.Namespace) -> int:
             print(f"PROBE FAILED: {e}", file=sys.stderr)
             return 1
         finally:
-            transport.close()
+            if transport is not None:
+                transport.close()
 
     print(
         "cTrader live socket loop waits for Spotware SDK transport credentials; "
