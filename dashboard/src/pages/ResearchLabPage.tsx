@@ -21,7 +21,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { ErrorNote, Loading } from "../components/States";
 import { useApi } from "../lib/useApi";
@@ -35,8 +35,9 @@ const WINDOW_OPTIONS = [
 
 export function ResearchLabPage() {
   const navigate = useNavigate();
-  const [symbol, setSymbol] = useState("EURUSD");
-  const [strategy, setStrategy] = useState("london_breakout");
+  const [searchParams] = useSearchParams();
+  const [symbol, setSymbol] = useState(searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD");
+  const [strategy, setStrategy] = useState(searchParams.get("strategy")?.trim() || "london_breakout");
   const [limit, setLimit] = useState("1000");
 
   const queryKey = `research-stress:${symbol}:${strategy}:${limit}`;

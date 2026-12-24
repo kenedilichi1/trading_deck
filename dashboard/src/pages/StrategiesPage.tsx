@@ -16,6 +16,7 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
+  IconChartCandle,
   IconCheck,
   IconFlask,
   IconPlayerPlay,
@@ -392,28 +393,63 @@ export function StrategiesPage() {
                         </Card>
                       </Stack>
 
-                      <Group grow>
-                        <Button
-                          variant="filled"
-                          disabled={!hasSession || !entry.ok}
-                          leftSection={<IconFlask size={16} />}
-                          onClick={() => {
-                            setModal({ mode: "backtest", entry });
-                          }}
-                        >
-                          Test on history
-                        </Button>
-                        <Button
-                          variant="light"
-                          disabled={!hasSession || !entry.ok}
-                          leftSection={<IconPlayerPlay size={16} />}
-                          onClick={() => {
-                            setModal({ mode: "replay", entry });
-                          }}
-                        >
-                          Practice run
-                        </Button>
-                      </Group>
+                      <Stack gap="xs">
+                        <Group grow>
+                          <Button
+                            variant="filled"
+                            disabled={!hasSession || !entry.ok}
+                            leftSection={<IconFlask size={16} />}
+                            onClick={() => {
+                              setModal({ mode: "backtest", entry });
+                            }}
+                          >
+                            Test on history
+                          </Button>
+                          <Button
+                            variant="light"
+                            disabled={!hasSession || !entry.ok}
+                            leftSection={<IconPlayerPlay size={16} />}
+                            onClick={() => {
+                              setModal({ mode: "replay", entry });
+                            }}
+                          >
+                            Practice run
+                          </Button>
+                        </Group>
+                        {entry.name && (
+                          <Group grow>
+                            <Button
+                              variant="subtle"
+                              size="xs"
+                              leftSection={<IconChartCandle size={14} />}
+                              onClick={() => {
+                                const params = new URLSearchParams({
+                                  strategy: entry.name ?? "",
+                                  symbol: entry.pairs[0] ?? "EURUSD",
+                                  ...(entry.timeframe ? { timeframe: entry.timeframe } : {}),
+                                });
+                                void navigate(`/charts?${params.toString()}`);
+                              }}
+                            >
+                              View chart
+                            </Button>
+                            <Button
+                              variant="subtle"
+                              size="xs"
+                              leftSection={<IconFlask size={14} />}
+                              onClick={() => {
+                                const params = new URLSearchParams({
+                                  strategy: entry.name ?? "",
+                                  symbol: entry.pairs[0] ?? "EURUSD",
+                                });
+                                void navigate(`/research?${params.toString()}`);
+                              }}
+                            >
+                              Stress test
+                            </Button>
+                          </Group>
+                        )}
+                      </Stack>
                     </Stack>
                   </Card>
                 );
