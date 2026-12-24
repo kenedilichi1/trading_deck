@@ -14,17 +14,16 @@ Loop sequence:
 
 import threading
 from collections.abc import Callable
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import Literal, Protocol
-from zoneinfo import ZoneInfo
 
+from desk.market_data.domain.calendar import session_open
 from desk.risk.domain.book import RiskBook, trade_date_of, week_start_of
 from desk.shared.domain.money import Money
 from desk.trading.domain.account import AccountState
 from desk.trading.domain.fill import Fill
 from desk.trading.domain.intent import OrderIntent
 
-NY = ZoneInfo("America/New_York")
 StartupOutcome = Literal["ready", "kill_switch_engaged"]
 StopReason = Literal["stopped", "kill_switch_engaged"]
 
@@ -51,12 +50,8 @@ def net_fill_pnl(fill: Fill) -> Money:
 
 
 def _roll_boundary_utc(trade_date: date) -> datetime:
-    """UTC instant when `trade_date` opened: 17:00 New York the previous calendar day."""
-    from datetime import timedelta
-
-    prev_day = trade_date - timedelta(days=1)
-    ny_open = datetime.combine(prev_day, time(17, 0), tzinfo=NY)
-    return ny_open.astimezone(ZoneInfo("UTC"))
+    """UTC instant when `trade_date` opened: reuses market_data.domain.calendar.session_open."""
+    return session_open(trade_date).to_pydatetime()
 
 
 class LiveRunner:
@@ -70,6 +65,7 @@ class LiveRunner:
         kill_switch: Callable[[], bool],
         now: Callable[[], datetime],
         on_tick: Callable[[datetime], None],
+        on_heartbeat: Callable[[datetime], None] | None = None,
     ) -> None:
         self._account_id = account_id
         self._broker = broker
@@ -78,6 +74,7 @@ class LiveRunner:
         self._kill_switch = kill_switch
         self._now = now
         self._on_tick = on_tick
+        self._on_heartbeat = on_heartbeat
 
     def startup(self) -> StartupOutcome:
         if self._kill_switch():
@@ -116,7 +113,12 @@ class LiveRunner:
             if self._kill_switch():
                 return "kill_switch_engaged"
             self._executor.reconcile(self._account_id)
-            self._on_tick(self._now())
+            if self._kill_switch():
+                return "kill_switch_engaged"
+            when = self._now()
+            self._on_tick(when)
+            if self._on_heartbeat is not None:
+                self._on_heartbeat(when)
             if stop_event.wait(interval_seconds):
                 return "stopped"
         return "stopped"

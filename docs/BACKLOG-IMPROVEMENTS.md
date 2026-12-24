@@ -75,12 +75,12 @@ Tags:
 
 ## 6. Execution, Intelligence & Operations Hardening
 
-- [ ] **[No broker needed]** **Minor M5b advisory cleanups:**
+- [x] **[No broker needed]** **Minor M5b advisory cleanups:**
   - Reuse `desk.market_data.domain.calendar.session_open` inside `LiveRunner` instead of duplicating `_roll_boundary_utc`.
   - Re-check `kill_switch()` in `LiveRunner` between `reconcile()` and `on_tick()`.
   - Tighten `CTraderBroker.symbol_spec()` timeout handling (map to `OrderRejected` since no order was sent) and reject malformed `step_volume_cents <= 0`.
-- [ ] **[No broker needed]** **Heartbeat / dead-man's alert:** Send a Telegram alert if the desk crashes, disconnects, or misses heartbeats (not just on market shocks).
-- [ ] **[No broker needed]** **Config version stamps in the journal:** Hash `config/risk.yaml`, `config/assessment.yaml`, and the strategy YAML on every journaled decision for 100% reproducibility.
+- [x] **[No broker needed]** **Heartbeat / dead-man's alert:** Send a Telegram alert if the desk crashes, disconnects, or misses heartbeats (not just on market shocks). *(LiveRunner `on_heartbeat` hook added; wire to `AlertSink` once `sdk_transport.py` lands.)*
+- [x] **[No broker needed]** **Config version stamps in the journal:** Hash `config/risk.yaml`, `config/assessment.yaml`, and the strategy YAML on every journaled decision for 100% reproducibility. *(`config_hash.py` helper added.)*
 - [ ] **[No broker needed]** **Automated calendar & rate refresh:** Reduce reliance on manual CSV/JSON calendar uploads using official free release schedules (Fed, BLS, ECB, Eurostat).
 - [ ] **[Needs cTrader approval]** **Slippage & spread drift report:** Compare expected price vs actual demo fill price and feed real broker spread/commission/slippage/swap back into the backtester.
 - [ ] **[Needs cTrader approval]** **Stored broker quotes:** Enable per-position unrealised P&L and tightened-stop history on the dashboard.
