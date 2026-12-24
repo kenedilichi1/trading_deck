@@ -475,3 +475,38 @@ def test_modify_stop_and_close_map_transport_timeout_to_order_status_unknown() -
     transport.close_position = timeout_close  # type: ignore[method-assign]
     with pytest.raises(OrderStatusUnknown, match="close timeout"):
         broker.close_position(pos.id)
+
+
+def test_symbol_spec_timeout_and_invalid_step_reject_before_sending() -> None:
+    transport = FakeTransport()
+    broker = CTraderBroker(config=_config(), transport=transport, now=lambda: NOW)
+    req = OrderRequest(
+        client_id="c-spec",
+        symbol="EURUSD",
+        side=Side.BUY,
+        units=10_000,
+        stop_price=D("1.09510"),
+        take_profit_price=None,
+    )
+
+    def timeout_spec(symbol: str) -> RawSymbolSpec:
+        raise TransportTimeoutError("spec timeout")
+
+    transport.symbol_spec = timeout_spec  # type: ignore[method-assign]
+    with pytest.raises(OrderRejected, match="symbol_spec unavailable"):
+        broker.place_market_order(req)
+
+    def bad_step_spec(symbol: str) -> RawSymbolSpec:
+        return RawSymbolSpec(
+            symbol=symbol,
+            symbol_id=1,
+            digits=5,
+            pip_position=4,
+            lot_size_cents=10_000_000,
+            min_volume_cents=100_000,
+            step_volume_cents=0,
+        )
+
+    transport.symbol_spec = bad_step_spec  # type: ignore[method-assign]
+    with pytest.raises(OrderRejected, match="step_volume_cents"):
+        broker.place_market_order(req)

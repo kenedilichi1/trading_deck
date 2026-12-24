@@ -177,3 +177,48 @@ def test_run_until_stopped_checks_kill_switch_and_stop_event() -> None:
     assert runner2.run_until_stopped(stop_event=threading.Event(), interval_seconds=0.0) == (
         "kill_switch_engaged"
     )
+
+
+def test_run_until_stopped_checks_kill_switch_after_reconcile_and_emits_heartbeat() -> None:
+    killed = [False]
+    ticks: list[datetime] = []
+    heartbeats: list[datetime] = []
+
+    class KillDuringReconcileExecutor:
+        def reconcile(self, account_id: str) -> tuple[OrderIntent, ...]:
+            killed[0] = True
+            return ()
+
+    runner = LiveRunner(
+        account_id="acct-1",
+        broker=FakeBroker("10000"),
+        executor=KillDuringReconcileExecutor(),
+        risk_books=FakeRiskBooks(),
+        kill_switch=lambda: killed[0],
+        now=lambda: NOW,
+        on_tick=ticks.append,
+        on_heartbeat=heartbeats.append,
+    )
+    assert runner.run_until_stopped(stop_event=threading.Event(), interval_seconds=0.0) == (
+        "kill_switch_engaged"
+    )
+    assert ticks == []
+    assert heartbeats == []
+
+    stop = threading.Event()
+
+    def stop_now(_: datetime) -> None:
+        stop.set()
+
+    runner_hb = LiveRunner(
+        account_id="acct-1",
+        broker=FakeBroker("10000"),
+        executor=FakeExecutor(),
+        risk_books=FakeRiskBooks(),
+        kill_switch=lambda: False,
+        now=lambda: NOW,
+        on_tick=stop_now,
+        on_heartbeat=heartbeats.append,
+    )
+    assert runner_hb.run_until_stopped(stop_event=stop, interval_seconds=0.0) == "stopped"
+    assert heartbeats == [NOW]
