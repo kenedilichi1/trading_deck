@@ -13,12 +13,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
+import pandas as pd
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
+from desk.entrypoints.api.charts import ChartStrategyOption, _discover_strategies
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.domain.record import Record
+from desk.strategies.domain.overlays import OverlaySeries, build_strategy_overlays
+from desk.strategies.domain.spec import StrategySpec
+from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.ctrader.config import (
     CTraderConfigError,
     load_ctrader_config,
@@ -46,11 +51,30 @@ class LiveChartResponse(Record):
     timeframe: LiveTimeframe
     precision: int
     source: str
+    strategy: str | None = None
     bars: tuple[LiveBarPoint, ...]
+    overlays: tuple[OverlaySeries, ...] = ()
     oldest_time: str | None
     newest_time: str | None
     available_pairs: tuple[str, ...]
+    available_strategies: tuple[ChartStrategyOption, ...] = ()
     warnings: tuple[str, ...]
+
+
+def _bars_to_frame(bars: tuple[TrendBar, ...]) -> pd.DataFrame:
+    if not bars:
+        return pd.DataFrame()
+    idx = pd.DatetimeIndex([b.time for b in bars], name="time", tz="UTC")
+    return pd.DataFrame(
+        {
+            "bid_open": [float(b.open) for b in bars],
+            "bid_high": [float(b.high) for b in bars],
+            "bid_low": [float(b.low) for b in bars],
+            "bid_close": [float(b.close) for b in bars],
+            "volume": [b.volume for b in bars],
+        },
+        index=idx,
+    )
 
 
 def _read_dotenv(path: Path) -> dict[str, str]:
@@ -93,6 +117,7 @@ def _format_bar(bar: TrendBar, precision: int) -> LiveBarPoint:
 def live_charts_router(
     policy_loader: Callable[[], RiskPolicy],
     env_path: Path,
+    strategies_root: Path | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -102,11 +127,15 @@ def live_charts_router(
         timeframe: Annotated[LiveTimeframe, Query()] = "M15",
         count: Annotated[int, Query(ge=10, le=1000)] = 600,
         before: Annotated[str | None, Query()] = None,
+        strategy: Annotated[str | None, Query()] = None,
     ) -> LiveChartResponse:
         sym = symbol.strip().upper()
         instrument = INSTRUMENTS.get(sym)
         precision = instrument.digits if instrument is not None else 5
         pairs = tuple(sorted(INSTRUMENTS))
+        discovered = _discover_strategies(strategies_root) if strategies_root is not None else []
+        options = tuple(opt for opt, _ in discovered)
+        spec_by_name = {opt.name: path for opt, path in discovered}
 
         if instrument is None:
             return LiveChartResponse(
@@ -176,16 +205,31 @@ def live_charts_router(
             )
 
         points = tuple(_format_bar(b, precision) for b in raw_bars)
+        overlays: tuple[OverlaySeries, ...] = ()
+        selected_strategy: str | None = None
+        warnings: list[str] = []
+        if strategy and strategy.strip():
+            key = strategy.strip()
+            spec_path = spec_by_name.get(key)
+            if spec_path is None:
+                warnings.append(f"Strategy {key!r} not found.")
+            else:
+                spec = StrategySpec.model_validate(load_spec_file(spec_path))
+                selected_strategy = spec.name
+                overlays = build_strategy_overlays(spec, _bars_to_frame(raw_bars))
         return LiveChartResponse(
             symbol=sym,
             timeframe=timeframe,
             precision=precision,
             source=f"ctrader_{cfg.account_mode}",
+            strategy=selected_strategy,
             bars=points,
+            overlays=overlays,
             oldest_time=points[0].time if points else None,
             newest_time=points[-1].time if points else None,
             available_pairs=pairs,
-            warnings=(),
+            available_strategies=options,
+            warnings=tuple(warnings),
         )
 
     @router.get("/api/charts/stream")

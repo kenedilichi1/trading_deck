@@ -188,6 +188,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
           symbol,
           timeframe: liveTimeframe,
           count: 600,
+          ...(strategy ? { strategy } : {}),
         });
         setLiveView(res);
         setLiveBars((prev) => (replace ? res.bars : mergeBars(prev, res.bars)));
@@ -197,7 +198,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         if (replace) setLiveLoading(false);
       }
     },
-    [symbol, liveTimeframe],
+    [symbol, liveTimeframe, strategy],
   );
 
   const handleLoadOlder = async () => {
@@ -212,6 +213,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         timeframe: liveTimeframe,
         count: 600,
         before,
+        ...(strategy ? { strategy } : {}),
       });
       if (res.warnings.length > 0) {
         setLiveView((prev) => (prev ? { ...prev, warnings: res.warnings } : res));
@@ -355,15 +357,29 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     mode === "live" ? liveView?.available_pairs : data?.available_pairs
   )?.map((p) => ({ label: p, value: p })) ?? [{ label: "EURUSD", value: "EURUSD" }];
 
+  const availableStrategies =
+    mode === "live" ? (liveView?.available_strategies ?? []) : (data?.available_strategies ?? []);
+
   const strategyOptions = [
     { label: "Price only (no strategy)", value: "" },
-    ...(data?.available_strategies ?? []).map((s) => ({
+    ...availableStrategies.map((s) => ({
       label: `${s.name} (${s.timeframe})`,
       value: s.name,
     })),
   ];
 
-  const selectedStrategy = data?.available_strategies.find((s) => s.name === strategy) ?? null;
+  const liveOverlays: ChartOverlay[] = useMemo(() => {
+    return (liveView?.overlays ?? []).map((o) => ({
+      id: o.id,
+      label: o.label,
+      color: o.color,
+      lineStyle: o.line_style,
+      lineWidth: o.line_width,
+      points: o.points,
+    }));
+  }, [liveView?.overlays]);
+
+  const selectedStrategy = availableStrategies.find((s) => s.name === strategy) ?? null;
 
   const handleStrategyChange = (value: string | null) => {
     resetPlayback();
@@ -515,6 +531,16 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
                   aria-label="Live timeframe"
                 />
               </div>
+              <Select
+                label="Strategy overlay"
+                data={strategyOptions}
+                value={strategy}
+                onChange={(v) => {
+                  setStrategy(v ?? "");
+                }}
+                w={240}
+                aria-label="Live strategy overlay"
+              />
               <Button
                 variant="default"
                 size="xs"
@@ -601,11 +627,31 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
             <Card withBorder radius="md" p="md">
               <CandleChart
                 bars={liveBars}
+                overlays={liveOverlays}
                 precision={liveView?.precision ?? 5}
                 height={520}
-                title={`${symbol} · ${liveTimeframe} · ${liveBars.length} bars (${formatBarTime(liveBars[0]?.time ?? "")} → ${formatBarTime(liveBars.at(-1)?.time ?? "")})`}
+                title={`${symbol} · ${liveTimeframe}${liveView?.strategy ? ` · ${liveView.strategy}` : ""} · ${liveBars.length} bars (${formatBarTime(liveBars[0]?.time ?? "")} → ${formatBarTime(liveBars.at(-1)?.time ?? "")})`}
                 label={`${symbol} ${liveTimeframe} live price chart`}
               />
+            </Card>
+          )}
+          {selectedStrategy && (
+            <Card withBorder radius="md" p="md">
+              <Group gap="xs" mb="xs">
+                <Text fw={600}>{selectedStrategy.name}</Text>
+                <Badge variant="light" size="sm">
+                  {selectedStrategy.group}
+                </Badge>
+                <Badge variant="outline" size="sm">
+                  {selectedStrategy.timeframe}
+                </Badge>
+              </Group>
+              <Text size="sm" mb={4}>
+                {selectedStrategy.source}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {selectedStrategy.summary}
+              </Text>
             </Card>
           )}
         </>

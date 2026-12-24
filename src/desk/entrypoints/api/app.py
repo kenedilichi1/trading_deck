@@ -504,7 +504,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     store = ParquetBarStore(cfg.data_root)
     app.include_router(charts_router(lambda: store, cfg.strategies_root))
     app.include_router(day_review_router(lambda: store, cfg.registry_factory, cfg.strategies_root))
-    app.include_router(live_charts_router(cfg.policy_loader, REPO_ROOT / ".env"))
+    app.include_router(
+        live_charts_router(cfg.policy_loader, REPO_ROOT / ".env", cfg.strategies_root)
+    )
     the_run = _run_resolver(catalog)
     _install_session_routes(app, sessions, cfg.require_sign_in)
     _install_run_routes(app, catalog, the_run, cfg.policy_loader, store)

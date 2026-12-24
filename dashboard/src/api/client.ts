@@ -162,10 +162,13 @@ export interface LiveChartView {
   timeframe: LiveTimeframe;
   precision: number;
   source: string;
+  strategy?: string | null;
   bars: BarsView["bars"];
+  overlays?: ChartOverlaySeries[];
   oldest_time: string | null;
   newest_time: string | null;
   available_pairs: string[];
+  available_strategies?: ChartStrategyOption[];
   warnings: string[];
 }
 
@@ -269,8 +272,15 @@ export const api = {
     request<BarsView>(withQuery("/api/bars", { run, ...query })),
   chartBars: (query: ChartBarsQuery = {}) =>
     request<ChartBarsView>(withQuery("/api/charts/bars", { ...query })),
-  liveChartBars: (query: { symbol?: string; timeframe?: LiveTimeframe; count?: number; before?: string } = {}) =>
-    request<LiveChartView>(withQuery("/api/charts/live", { ...query })),
+  liveChartBars: (
+    query: {
+      symbol?: string;
+      timeframe?: LiveTimeframe;
+      count?: number;
+      before?: string;
+      strategy?: string;
+    } = {},
+  ) => request<LiveChartView>(withQuery("/api/charts/live", { ...query })),
   dayReview: (query: { symbol?: string; date?: string } = {}) =>
     request<DayReviewResponse>(withQuery("/api/day-review", { ...query })),
   dataStatus: (symbol: string) =>
