@@ -28,10 +28,12 @@ from desk.strategies.domain.overlays import (
 )
 from desk.strategies.domain.spec import StrategySpec
 from desk.strategies.infrastructure.spec_file import load_spec_file
+from desk.trading.infrastructure.ctrader.broker import CTraderBroker
 from desk.trading.infrastructure.ctrader.config import (
     CTraderConfigError,
     load_ctrader_config,
 )
+from desk.trading.infrastructure.ctrader.json_transport import JsonCTraderTransport
 from desk.trading.infrastructure.ctrader.market_feed import (
     LiveTimeframe,
     MarketFeedError,
@@ -63,6 +65,17 @@ class LiveChartResponse(Record):
     available_pairs: tuple[str, ...]
     available_strategies: tuple[ChartStrategyOption, ...] = ()
     warnings: tuple[str, ...]
+
+
+class CTraderAccountResponse(Record):
+    connected: bool
+    mode: str
+    account_id: str | None = None
+    balance: str | None = None
+    equity: str | None = None
+    currency: str | None = None
+    open_positions: int = 0
+    error: str | None = None
 
 
 def _bars_to_frame(bars: tuple[TrendBar, ...]) -> pd.DataFrame:
@@ -241,6 +254,47 @@ def live_charts_router(
             available_strategies=options,
             warnings=tuple(warnings),
         )
+
+    @router.get("/api/ctrader/account")
+    def get_ctrader_account() -> CTraderAccountResponse:
+        try:
+            policy = policy_loader()
+            env = _read_dotenv(env_path)
+            cfg = load_ctrader_config(env, account_mode=policy.account_mode)
+        except Exception as e:
+            return CTraderAccountResponse(
+                connected=False,
+                mode="demo",
+                error=f"cTrader not configured: {e}",
+            )
+
+        transport: JsonCTraderTransport | None = None
+        try:
+            transport = JsonCTraderTransport(cfg)
+            broker = CTraderBroker(
+                config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
+            )
+            acct = broker.account()
+            positions = broker.positions()
+            return CTraderAccountResponse(
+                connected=True,
+                mode=cfg.account_mode,
+                account_id=acct.account_id,
+                balance=f"{acct.balance.amount:.2f}",
+                equity=f"{acct.equity.amount:.2f}",
+                currency=acct.balance.currency,
+                open_positions=len(positions),
+            )
+        except Exception as e:
+            return CTraderAccountResponse(
+                connected=False,
+                mode=cfg.account_mode,
+                account_id=f"ctrader-{cfg.account_id}",
+                error=str(e),
+            )
+        finally:
+            if transport is not None:
+                transport.close()
 
     @router.get("/api/charts/stream")
     def stream_live_ticks(symbol: Annotated[str, Query()] = "EURUSD") -> StreamingResponse:
