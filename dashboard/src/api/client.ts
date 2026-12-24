@@ -279,6 +279,7 @@ export const api = {
       count?: number;
       before?: string;
       strategy?: string;
+      indicators?: string;
     } = {},
   ) => request<LiveChartView>(withQuery("/api/charts/live", { ...query })),
   dayReview: (query: { symbol?: string; date?: string } = {}) =>

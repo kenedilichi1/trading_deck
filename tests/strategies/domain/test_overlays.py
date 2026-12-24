@@ -71,3 +71,24 @@ def test_turtle_soup_overlays_emit_donchian_channel(filename: str) -> None:
     assert {"donchian_hi_20", "donchian_lo_20"} == ids
     for o in overlays:
         assert 0 < len(o.points) <= 80
+
+
+def test_build_indicator_overlays_mix_and_match() -> None:
+    from desk.strategies.domain.overlays import build_indicator_overlays
+
+    overlays = build_indicator_overlays(
+        ["ema_20", "ema_50", "sma_200", "bollinger", "donchian_20"],
+        _sample_frame(260),
+        tail=100,
+    )
+    ids = {o.id for o in overlays}
+    assert {
+        "ind_ema_20",
+        "ind_ema_50",
+        "ind_sma_200",
+        "ind_bb_upper",
+        "ind_bb_mid",
+        "ind_bb_lower",
+        "ind_donchian_hi_20",
+        "ind_donchian_lo_20",
+    } == ids

@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Group,
+  MultiSelect,
   SegmentedControl,
   Select,
   Slider,
@@ -45,6 +46,15 @@ const LIVE_TIMEFRAMES: { label: string; value: LiveTimeframe }[] = [
   { label: "D1", value: "D1" },
   { label: "W1", value: "W1" },
   { label: "MN1", value: "MN1" },
+];
+
+const INDICATOR_OPTIONS = [
+  { label: "EMA 20", value: "ema_20" },
+  { label: "EMA 50", value: "ema_50" },
+  { label: "EMA 200", value: "ema_200" },
+  { label: "SMA 200", value: "sma_200" },
+  { label: "Bollinger (20, 2)", value: "bollinger" },
+  { label: "Donchian (20)", value: "donchian_20" },
 ];
 
 const LIMIT_OPTIONS = [
@@ -144,6 +154,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
   const [liveTimeframe, setLiveTimeframe] = useState<LiveTimeframe>("M15");
   const [limit, setLimit] = useState("300");
   const [strategy, setStrategy] = useState<string>("");
+  const [indicators, setIndicators] = useState<string[]>([]);
   const [showSignals, setShowSignals] = useState(true);
 
   // Replay playback state (stored mode only)
@@ -189,6 +200,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
           timeframe: liveTimeframe,
           count: 600,
           ...(strategy ? { strategy } : {}),
+          ...(indicators.length > 0 ? { indicators: indicators.join(",") } : {}),
         });
         setLiveView(res);
         setLiveBars((prev) => (replace ? res.bars : mergeBars(prev, res.bars)));
@@ -198,7 +210,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         if (replace) setLiveLoading(false);
       }
     },
-    [symbol, liveTimeframe, strategy],
+    [symbol, liveTimeframe, strategy, indicators],
   );
 
   const handleLoadOlder = async () => {
@@ -214,6 +226,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         count: 600,
         before,
         ...(strategy ? { strategy } : {}),
+        ...(indicators.length > 0 ? { indicators: indicators.join(",") } : {}),
       });
       if (res.warnings.length > 0) {
         setLiveView((prev) => (prev ? { ...prev, warnings: res.warnings } : res));
@@ -538,8 +551,18 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
                 onChange={(v) => {
                   setStrategy(v ?? "");
                 }}
-                w={240}
+                w={230}
                 aria-label="Live strategy overlay"
+              />
+              <MultiSelect
+                label="Indicators"
+                placeholder="EMA 20, SMA 200, ..."
+                data={INDICATOR_OPTIONS}
+                value={indicators}
+                onChange={setIndicators}
+                clearable
+                w={260}
+                aria-label="Standalone indicators"
               />
               <Button
                 variant="default"

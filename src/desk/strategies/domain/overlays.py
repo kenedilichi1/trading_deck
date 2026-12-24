@@ -336,3 +336,147 @@ def build_strategy_overlays(
             )
 
     return tuple(overlays)
+
+
+INDICATOR_IDS: tuple[str, ...] = (
+    "ema_20",
+    "ema_50",
+    "ema_200",
+    "sma_200",
+    "bollinger",
+    "donchian_20",
+)
+
+
+def build_indicator_overlays(
+    names: tuple[str, ...] | list[str],
+    frame: pd.DataFrame,
+    *,
+    tail: int | None = None,
+) -> tuple[OverlaySeries, ...]:
+    """Compute standalone chart indicators (mix & match independently of any strategy)."""
+    if frame.empty or not names:
+        return ()
+
+    close = frame["bid_close"].to_numpy(np.float64)
+    high = frame["bid_high"].to_numpy(np.float64)
+    low = frame["bid_low"].to_numpy(np.float64)
+    times = [_iso_utc(pd.Timestamp(ts)) for ts in frame.index]
+    start_idx = max(0, len(frame) - tail) if tail is not None else 0
+
+    overlays: list[OverlaySeries] = []
+    seen: set[str] = set()
+
+    def add(series: OverlaySeries) -> None:
+        if series.id not in seen and series.points:
+            seen.add(series.id)
+            overlays.append(series)
+
+    for raw in names:
+        name = raw.strip().lower()
+        if name == "ema_20":
+            add(
+                _to_series(
+                    series_id="ind_ema_20",
+                    label="EMA 20",
+                    color="#2563eb",
+                    times=times,
+                    values=moving_average(close, 20, "ema"),
+                    start_idx=start_idx,
+                )
+            )
+        elif name == "ema_50":
+            add(
+                _to_series(
+                    series_id="ind_ema_50",
+                    label="EMA 50",
+                    color="#d97706",
+                    times=times,
+                    values=moving_average(close, 50, "ema"),
+                    start_idx=start_idx,
+                )
+            )
+        elif name == "ema_200":
+            add(
+                _to_series(
+                    series_id="ind_ema_200",
+                    label="EMA 200",
+                    color="#7c3aed",
+                    times=times,
+                    values=moving_average(close, 200, "ema"),
+                    start_idx=start_idx,
+                )
+            )
+        elif name == "sma_200":
+            add(
+                _to_series(
+                    series_id="ind_sma_200",
+                    label="SMA 200",
+                    color="#64748b",
+                    times=times,
+                    values=moving_average(close, 200, "sma"),
+                    start_idx=start_idx,
+                    line_style="dashed",
+                )
+            )
+        elif name == "bollinger":
+            bands = bollinger_bands(close, 20, 2.0)
+            add(
+                _to_series(
+                    series_id="ind_bb_upper",
+                    label="BB Upper (20, 2)",
+                    color="#0284c7",
+                    times=times,
+                    values=bands.upper,
+                    start_idx=start_idx,
+                    line_width=1,
+                )
+            )
+            add(
+                _to_series(
+                    series_id="ind_bb_mid",
+                    label="BB Mid (20)",
+                    color="#64748b",
+                    times=times,
+                    values=bands.middle,
+                    start_idx=start_idx,
+                    line_style="dashed",
+                    line_width=1,
+                )
+            )
+            add(
+                _to_series(
+                    series_id="ind_bb_lower",
+                    label="BB Lower (20, 2)",
+                    color="#0284c7",
+                    times=times,
+                    values=bands.lower,
+                    start_idx=start_idx,
+                    line_width=1,
+                )
+            )
+        elif name == "donchian_20":
+            add(
+                _to_series(
+                    series_id="ind_donchian_hi_20",
+                    label="Donchian High (20)",
+                    color="#16a34a",
+                    times=times,
+                    values=donchian_high(high, 20),
+                    start_idx=start_idx,
+                    line_width=1,
+                )
+            )
+            add(
+                _to_series(
+                    series_id="ind_donchian_lo_20",
+                    label="Donchian Low (20)",
+                    color="#dc2626",
+                    times=times,
+                    values=donchian_low(low, 20),
+                    start_idx=start_idx,
+                    line_width=1,
+                )
+            )
+
+    return tuple(overlays)

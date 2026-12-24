@@ -21,7 +21,11 @@ from desk.entrypoints.api.charts import ChartStrategyOption, _discover_strategie
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.domain.record import Record
-from desk.strategies.domain.overlays import OverlaySeries, build_strategy_overlays
+from desk.strategies.domain.overlays import (
+    OverlaySeries,
+    build_indicator_overlays,
+    build_strategy_overlays,
+)
 from desk.strategies.domain.spec import StrategySpec
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.ctrader.config import (
@@ -128,6 +132,7 @@ def live_charts_router(
         count: Annotated[int, Query(ge=10, le=1000)] = 600,
         before: Annotated[str | None, Query()] = None,
         strategy: Annotated[str | None, Query()] = None,
+        indicators: Annotated[str | None, Query()] = None,
     ) -> LiveChartResponse:
         sym = symbol.strip().upper()
         instrument = INSTRUMENTS.get(sym)
@@ -205,9 +210,10 @@ def live_charts_router(
             )
 
         points = tuple(_format_bar(b, precision) for b in raw_bars)
-        overlays: tuple[OverlaySeries, ...] = ()
+        overlays_list: list[OverlaySeries] = []
         selected_strategy: str | None = None
         warnings: list[str] = []
+        frame = _bars_to_frame(raw_bars)
         if strategy and strategy.strip():
             key = strategy.strip()
             spec_path = spec_by_name.get(key)
@@ -216,7 +222,11 @@ def live_charts_router(
             else:
                 spec = StrategySpec.model_validate(load_spec_file(spec_path))
                 selected_strategy = spec.name
-                overlays = build_strategy_overlays(spec, _bars_to_frame(raw_bars))
+                overlays_list.extend(build_strategy_overlays(spec, frame))
+        if indicators and indicators.strip():
+            names = [n.strip() for n in indicators.split(",") if n.strip()]
+            overlays_list.extend(build_indicator_overlays(names, frame))
+        overlays = tuple(overlays_list)
         return LiveChartResponse(
             symbol=sym,
             timeframe=timeframe,
