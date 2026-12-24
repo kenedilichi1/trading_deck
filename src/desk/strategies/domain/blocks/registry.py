@@ -1,4 +1,4 @@
-"""The 27 building blocks by name. Must match the catalogue in strategies/PROMPT.md
+"""The 28 building blocks by name. Must match the catalogue in strategies/PROMPT.md
 exactly (names, kinds, params, defaults); tests/strategies/domain/blocks/test_registry.py
 checks this.
 """
@@ -96,6 +96,16 @@ _DEFINITIONS: Final = (
         entries.RangeBreakoutParams,
         entries.RangeBreakout,
         "price breaks the high/low of a fixed daily time window",
+        provides=_SIGNALS_AND_RANGE,
+        intraday_only=True,
+        lookback=lambda p, tf: _bars_per_day(tf),
+    ),
+    _define(
+        "range_sweep",
+        "entry",
+        entries.RangeSweepParams,
+        entries.RangeSweep,
+        "price sweeps past the high/low of a fixed daily time window and closes back inside",
         provides=_SIGNALS_AND_RANGE,
         intraday_only=True,
         lookback=lambda p, tf: _bars_per_day(tf),

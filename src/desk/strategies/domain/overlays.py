@@ -268,7 +268,7 @@ def build_strategy_overlays(
                 line_width=1,
             )
         )
-    elif entry.block == "range_breakout":
+    elif entry.block in ("range_breakout", "range_sweep"):
         for s in _range_breakout_overlays(frame, times, start_idx, ep):
             add(s)
 

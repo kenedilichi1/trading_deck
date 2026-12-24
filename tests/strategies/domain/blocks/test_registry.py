@@ -106,10 +106,10 @@ def normalise(value: Any) -> Any:
     return list(value) if isinstance(value, tuple) else value
 
 
-def test_the_catalogue_parser_finds_all_27_blocks() -> None:
+def test_the_catalogue_parser_finds_all_28_blocks() -> None:
     kinds = [b.kind for b in CATALOGUE]
     counts = {k: kinds.count(k) for k in KINDS.values()}
-    assert counts == {"entry": 8, "filter": 7, "stop": 4, "exit": 8}
+    assert counts == {"entry": 9, "filter": 7, "stop": 4, "exit": 8}
 
 
 def test_the_registry_has_exactly_the_catalogues_block_names_and_kinds() -> None:
@@ -181,7 +181,7 @@ def test_requirements_and_what_entries_provide() -> None:
         "carry_filter": {"rate_differential"},
     }
     range_providers = {n for n, d in BLOCKS.items() if "range_levels" in d.provides}
-    assert range_providers == {"channel_breakout", "range_breakout"}
+    assert range_providers == {"channel_breakout", "range_breakout", "range_sweep"}
     for definition in BLOCKS.values():
         assert ("entry_signals" in definition.provides) == (definition.kind == "entry")
         assert "rate_differential" not in definition.provides
@@ -189,7 +189,7 @@ def test_requirements_and_what_entries_provide() -> None:
 
 def test_time_of_day_blocks_are_marked_intraday_only() -> None:
     intraday = {n for n, d in BLOCKS.items() if d.intraday_only}
-    assert intraday == {"range_breakout", "session_window", "session_end"}
+    assert intraday == {"range_breakout", "range_sweep", "session_window", "session_end"}
 
 
 # --- no lookahead -------------------------------------------------------------------
