@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import { PreferencesProvider } from "./lib/preferences";
 import { SessionProvider } from "./lib/session";
+import { ChartsPage } from "./pages/ChartsPage";
 import { DataPage } from "./pages/DataPage";
 import { GetStartedPage } from "./pages/GetStartedPage";
 import { HomePage } from "./pages/HomePage";
@@ -21,6 +22,7 @@ export function App() {
             <Route path="get-started" element={<GetStartedPage />} />
             <Route path="risk" element={<MoneyRiskPage />} />
             <Route path="strategies" element={<StrategiesPage />} />
+            <Route path="charts" element={<ChartsPage />} />
             <Route path="results" element={<ResultsPage />} />
             <Route path="news" element={<NewsPage />} />
             <Route path="data" element={<DataPage />} />
