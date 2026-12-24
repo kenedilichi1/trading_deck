@@ -78,6 +78,7 @@ class RawDeal:
     money_digits: int
     currency: str
     time: datetime
+    is_close: bool = False
 
 
 @dataclass(frozen=True)

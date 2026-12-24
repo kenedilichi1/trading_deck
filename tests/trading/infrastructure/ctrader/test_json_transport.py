@@ -145,3 +145,57 @@ def test_parse_deals_extracts_closed_deals() -> None:
     assert d.swap_scaled == -20
     assert d.commission_scaled == -350
     assert d.currency == "USD"
+    assert d.is_close is True
+
+
+def test_parse_unrealised_pnl_sums_net_values() -> None:
+    from desk.trading.infrastructure.ctrader.json_transport import parse_unrealised_pnl
+
+    msg = {
+        "payloadType": 2188,
+        "payload": {
+            "positionUnrealizedPnL": [
+                {"positionId": 1, "grossUnrealizedPnL": -1500, "netUnrealizedPnL": -1850},
+                {"positionId": 2, "grossUnrealizedPnL": 600, "netUnrealizedPnL": 500},
+            ]
+        },
+    }
+    assert parse_unrealised_pnl(msg) == -1350
+
+
+def test_parse_positions_fails_closed_on_unknown_symbol_id() -> None:
+    import pytest
+
+    from desk.trading.infrastructure.ctrader.transport import TransportRejectedError
+
+    msg = {
+        "payloadType": 2125,
+        "payload": {
+            "position": [
+                {
+                    "positionId": 9001,
+                    "tradeData": {"symbolId": 999, "volume": 100_000, "tradeSide": 1},
+                    "price": 1.10,
+                    "stopLoss": 1.09,
+                }
+            ]
+        },
+    }
+    with pytest.raises(TransportRejectedError, match="unmapped symbolId 999"):
+        parse_positions(msg, {1: "EURUSD"})
+
+
+def test_check_execution_event_rejects_rejected_and_error_code() -> None:
+    import pytest
+
+    from desk.trading.infrastructure.ctrader.json_transport import _check_execution_event
+    from desk.trading.infrastructure.ctrader.transport import (
+        TransportDuplicateError,
+        TransportRejectedError,
+    )
+
+    with pytest.raises(TransportRejectedError, match="executionType=7"):
+        _check_execution_event({"payload": {"executionType": 7}})
+    with pytest.raises(TransportDuplicateError, match="DUPLICATE"):
+        _check_execution_event({"payload": {"executionType": 7, "errorCode": "DUPLICATE_ORDER"}})
+    _check_execution_event({"payload": {"executionType": 3}})

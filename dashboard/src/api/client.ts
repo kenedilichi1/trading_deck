@@ -157,6 +157,17 @@ export interface ChartMarkerItem {
 
 export type LiveTimeframe = "M1" | "M5" | "M15" | "H1" | "H4" | "D1" | "W1" | "MN1";
 
+export interface CTraderAccountView {
+  connected: boolean;
+  mode: string;
+  account_id: string | null;
+  balance: string | null;
+  equity: string | null;
+  currency: string | null;
+  open_positions: number;
+  error: string | null;
+}
+
 export interface LiveChartView {
   symbol: string;
   timeframe: LiveTimeframe;
@@ -282,6 +293,7 @@ export const api = {
       indicators?: string;
     } = {},
   ) => request<LiveChartView>(withQuery("/api/charts/live", { ...query })),
+  ctraderAccount: () => request<CTraderAccountView>("/api/ctrader/account"),
   dayReview: (query: { symbol?: string; date?: string } = {}) =>
     request<DayReviewResponse>(withQuery("/api/day-review", { ...query })),
   dataStatus: (symbol: string) =>

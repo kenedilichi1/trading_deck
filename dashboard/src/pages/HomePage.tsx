@@ -18,6 +18,7 @@ import {
   IconCompass,
   IconDatabase,
   IconPlayerPlay,
+  IconRefresh,
   IconShieldCheck,
   IconSparkles,
   IconWallet,
@@ -150,6 +151,7 @@ export function HomePage() {
 
   const jobsApi = useApi(() => api.jobs(6), "home-jobs");
   const reportsApi = useApi(api.reports, "home-reports");
+  const ctraderApi = useApi(api.ctraderAccount, "home-ctrader-account");
   const dataApi = useApi(() => api.dataStatus("EURUSD"), "home-data-eurusd");
 
   const jobs = jobsApi.state.status === "ready" ? jobsApi.state.data : [];
@@ -233,6 +235,93 @@ export function HomePage() {
           >
             {primaryAction.label}
           </Button>
+        </Group>
+      </Card>
+
+      {/* cTrader Demo Account */}
+      <Card withBorder data-testid="ctrader-account-card">
+        <Group justify="space-between" align="center" wrap="wrap" gap="md">
+          <Group gap="sm" wrap="nowrap">
+            <ThemeIcon
+              size={38}
+              radius="xl"
+              color={
+                ctraderApi.state.status === "ready" && ctraderApi.state.data.connected
+                  ? ctraderApi.state.data.mode === "live"
+                    ? "red"
+                    : "indigo"
+                  : "gray"
+              }
+              variant="light"
+            >
+              <IconWallet size={20} />
+            </ThemeIcon>
+            <Stack gap={2}>
+              <Group gap="xs">
+                <Text fw={600} size="sm">
+                  cTrader account
+                </Text>
+                {ctraderApi.state.status === "ready" && ctraderApi.state.data.connected ? (
+                  <Badge
+                    size="xs"
+                    color={ctraderApi.state.data.mode === "live" ? "red" : "indigo"}
+                    variant="filled"
+                  >
+                    {ctraderApi.state.data.mode.toUpperCase()}
+                  </Badge>
+                ) : (
+                  <Badge size="xs" color="gray" variant="light">
+                    {ctraderApi.state.status === "loading" ? "Checking…" : "Offline"}
+                  </Badge>
+                )}
+              </Group>
+              {ctraderApi.state.status === "ready" && ctraderApi.state.data.connected ? (
+                <Text size="xs" c="dimmed">
+                  {ctraderApi.state.data.account_id} · Open positions:{" "}
+                  {ctraderApi.state.data.open_positions}
+                </Text>
+              ) : (
+                <Text size="xs" c="dimmed">
+                  {ctraderApi.state.status === "ready"
+                    ? (ctraderApi.state.data.error ?? "Not connected")
+                    : ctraderApi.state.status === "error"
+                      ? ctraderApi.state.message
+                      : "Connecting to cTrader…"}
+                </Text>
+              )}
+            </Stack>
+          </Group>
+
+          <Group gap="lg" wrap="wrap">
+            {ctraderApi.state.status === "ready" && ctraderApi.state.data.connected && (
+              <>
+                <Stack gap={0} align="flex-end">
+                  <Text size="xs" c="dimmed">
+                    Balance
+                  </Text>
+                  <Text fw={700} size="md" className="tabular-nums">
+                    {ctraderApi.state.data.balance} {ctraderApi.state.data.currency}
+                  </Text>
+                </Stack>
+                <Stack gap={0} align="flex-end">
+                  <Text size="xs" c="dimmed">
+                    Equity
+                  </Text>
+                  <Text fw={700} size="md" className="tabular-nums">
+                    {ctraderApi.state.data.equity} {ctraderApi.state.data.currency}
+                  </Text>
+                </Stack>
+              </>
+            )}
+            <Button
+              size="xs"
+              variant="light"
+              leftSection={<IconRefresh size={14} />}
+              onClick={ctraderApi.reload}
+            >
+              Refresh
+            </Button>
+          </Group>
         </Group>
       </Card>
 
