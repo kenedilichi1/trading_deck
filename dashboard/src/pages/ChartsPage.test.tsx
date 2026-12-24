@@ -59,7 +59,7 @@ function renderPage() {
   return render(
     <MantineProvider>
       <MemoryRouter>
-        <ChartsPage />
+        <ChartsPage defaultMode="stored" />
       </MemoryRouter>
     </MantineProvider>,
   );

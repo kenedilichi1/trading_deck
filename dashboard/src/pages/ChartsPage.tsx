@@ -84,9 +84,9 @@ function mergeBars(existing: BarsView["bars"], incoming: BarsView["bars"]): Bars
   return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
 }
 
-export function ChartsPage() {
+export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | "live" } = {}) {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<"stored" | "live">("stored");
+  const [mode, setMode] = useState<"stored" | "live">(defaultMode);
   const [symbol, setSymbol] = useState("EURUSD");
   const [timeframe, setTimeframe] = useState<NonNullable<ChartBarsQuery["timeframe"]>>("H1");
   const [liveTimeframe, setLiveTimeframe] = useState<LiveTimeframe>("M15");
