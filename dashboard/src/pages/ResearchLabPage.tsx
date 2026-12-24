@@ -1,0 +1,272 @@
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  Select,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from "@mantine/core";
+import {
+  IconChartCandle,
+  IconCheck,
+  IconDatabase,
+  IconFlask,
+  IconRefresh,
+  IconX,
+} from "@tabler/icons-react";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api } from "../api/client";
+import { ErrorNote, Loading } from "../components/States";
+import { useApi } from "../lib/useApi";
+
+const WINDOW_OPTIONS = [
+  { value: "500", label: "500 bars" },
+  { value: "1000", label: "1,000 bars" },
+  { value: "2000", label: "2,000 bars" },
+  { value: "5000", label: "5,000 bars" },
+];
+
+export function ResearchLabPage() {
+  const navigate = useNavigate();
+  const [symbol, setSymbol] = useState("EURUSD");
+  const [strategy, setStrategy] = useState("london_breakout");
+  const [limit, setLimit] = useState("1000");
+
+  const queryKey = `research-stress:${symbol}:${strategy}:${limit}`;
+  const stressApi = useApi(
+    () => api.researchStress({ symbol, strategy, limit: Number(limit) }),
+    queryKey,
+  );
+
+  const data = stressApi.state.status === "ready" ? stressApi.state.data : null;
+  const pairOptions = (data?.available_pairs ?? ["EURUSD"]).map((p) => ({
+    label: p,
+    value: p,
+  }));
+  const strategyOptions = (data?.available_strategies ?? []).map((s) => ({
+    value: s.name,
+    label: `${s.name} (${s.timeframe}${s.group === "inbox" ? " · inbox" : ""})`,
+  }));
+
+  return (
+    <Stack gap="md">
+      <Group justify="space-between" align="flex-end" wrap="wrap">
+        <div>
+          <Group gap="xs" align="center">
+            <IconFlask size={24} />
+            <Title order={2}>Research lab</Title>
+          </Group>
+          <Text size="sm" c="dimmed">
+            Stress-test strategies against escalating slippage and commission, and inspect Monte
+            Carlo drawdown risk before trusting any result.
+          </Text>
+        </div>
+        <Group gap="xs">
+          <Button
+            variant="light"
+            size="xs"
+            leftSection={<IconChartCandle size={14} />}
+            onClick={() => {
+              void navigate("/charts");
+            }}
+          >
+            Charts
+          </Button>
+          <Button
+            variant="light"
+            size="xs"
+            leftSection={<IconDatabase size={14} />}
+            onClick={() => {
+              void navigate("/data");
+            }}
+          >
+            Market data
+          </Button>
+          <Button
+            variant="light"
+            size="xs"
+            leftSection={<IconRefresh size={14} />}
+            onClick={stressApi.reload}
+          >
+            Refresh
+          </Button>
+        </Group>
+      </Group>
+
+      <Card withBorder radius="md" p="md">
+        <Group gap="md" align="flex-end" wrap="wrap">
+          <Select
+            label="Pair"
+            data={pairOptions}
+            value={symbol}
+            onChange={(v) => {
+              if (v) setSymbol(v);
+            }}
+            w={130}
+            aria-label="Pair"
+          />
+          <Select
+            label="Strategy"
+            data={
+              strategyOptions.length > 0
+                ? strategyOptions
+                : [{ value: strategy, label: strategy }]
+            }
+            value={strategy}
+            onChange={(v) => {
+              if (v) setStrategy(v);
+            }}
+            w={260}
+            aria-label="Strategy"
+          />
+          <Select
+            label="History window"
+            data={WINDOW_OPTIONS}
+            value={limit}
+            onChange={(v) => {
+              if (v) setLimit(v);
+            }}
+            w={150}
+            aria-label="History window"
+          />
+          {data?.timeframe && (
+            <Badge variant="light" color="gray" mb={6}>
+              {data.timeframe} · {data.bars_used.toLocaleString()} bars
+            </Badge>
+          )}
+        </Group>
+      </Card>
+
+      {stressApi.state.status === "loading" && <Loading />}
+      {stressApi.state.status === "error" && <ErrorNote message={stressApi.state.message} />}
+
+      {data &&
+        data.warnings.map((w) => (
+          <Alert key={w} color="yellow" variant="light" title="Heads up">
+            <Group justify="space-between" wrap="wrap">
+              <Text size="sm">{w}</Text>
+              <Button
+                size="xs"
+                variant="light"
+                onClick={() => {
+                  void navigate("/data");
+                }}
+              >
+                Open Market data
+              </Button>
+            </Group>
+          </Alert>
+        ))}
+
+      {data && data.scenarios.length > 0 && (
+        <Card withBorder radius="md" p="md">
+          <Stack gap="xs">
+            <Title order={4}>Cost stress scenarios</Title>
+            <Text size="xs" c="dimmed">
+              A strategy is marked <strong>Survives</strong> when net return stays at or above 0%
+              under that scenario&apos;s costs.
+            </Text>
+            <Table.ScrollContainer minWidth={680}>
+              <Table striped highlightOnHover verticalSpacing="xs">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Scenario</Table.Th>
+                    <Table.Th ta="right">Slippage (pips)</Table.Th>
+                    <Table.Th ta="right">Comm / lot</Table.Th>
+                    <Table.Th ta="right">Trades</Table.Th>
+                    <Table.Th ta="right">Win rate</Table.Th>
+                    <Table.Th ta="right">Net return</Table.Th>
+                    <Table.Th ta="right">Expectancy (R)</Table.Th>
+                    <Table.Th ta="right">Max DD</Table.Th>
+                    <Table.Th ta="right">PF</Table.Th>
+                    <Table.Th ta="center">Status</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {data.scenarios.map((sc) => (
+                    <Table.Tr key={sc.name}>
+                      <Table.Td fw={500}>{sc.label}</Table.Td>
+                      <Table.Td ta="right">{sc.slippage_pips.toFixed(2)}</Table.Td>
+                      <Table.Td ta="right">${sc.commission_per_lot.toFixed(2)}</Table.Td>
+                      <Table.Td ta="right">{sc.trades}</Table.Td>
+                      <Table.Td ta="right">{sc.win_rate_pct.toFixed(1)}%</Table.Td>
+                      <Table.Td ta="right" c={sc.net_return_pct >= 0 ? "teal" : "red"} fw={600}>
+                        {sc.net_return_pct >= 0 ? "+" : ""}
+                        {sc.net_return_pct.toFixed(2)}%
+                      </Table.Td>
+                      <Table.Td ta="right">{sc.expectancy_r.toFixed(3)}R</Table.Td>
+                      <Table.Td ta="right">{sc.max_drawdown_pct.toFixed(2)}%</Table.Td>
+                      <Table.Td ta="right">
+                        {sc.profit_factor !== null ? sc.profit_factor.toFixed(2) : "—"}
+                      </Table.Td>
+                      <Table.Td ta="center">
+                        <Badge
+                          color={sc.survives ? "teal" : "red"}
+                          variant="light"
+                          leftSection={
+                            sc.survives ? <IconCheck size={12} /> : <IconX size={12} />
+                          }
+                        >
+                          {sc.survives ? "Survives" : "Fails"}
+                        </Badge>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+          </Stack>
+        </Card>
+      )}
+
+      {data?.monte_carlo && (
+        <Card withBorder radius="md" p="md">
+          <Stack gap="sm">
+            <Group justify="space-between" wrap="wrap">
+              <Title order={4}>Monte Carlo drawdown</Title>
+              <Badge variant="light" color="indigo">
+                {data.monte_carlo.iterations} shuffles · {data.monte_carlo.trades} trades
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed">
+              Shuffles the realised baseline trade order deterministically to show how bad the
+              drawdown could get from an unlucky streak alone.
+            </Text>
+            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+              <Card withBorder radius="sm" p="sm">
+                <Text size="xs" c="dimmed">
+                  Median max drawdown
+                </Text>
+                <Text size="xl" fw={700} data-testid="mc-median">
+                  {data.monte_carlo.median_max_drawdown_pct.toFixed(2)}%
+                </Text>
+              </Card>
+              <Card withBorder radius="sm" p="sm">
+                <Text size="xs" c="dimmed">
+                  95th percentile max drawdown
+                </Text>
+                <Text size="xl" fw={700} c="orange" data-testid="mc-p95">
+                  {data.monte_carlo.p95_max_drawdown_pct.toFixed(2)}%
+                </Text>
+              </Card>
+              <Card withBorder radius="sm" p="sm">
+                <Text size="xs" c="dimmed">
+                  Worst simulated drawdown
+                </Text>
+                <Text size="xl" fw={700} c="red" data-testid="mc-worst">
+                  {data.monte_carlo.worst_max_drawdown_pct.toFixed(2)}%
+                </Text>
+              </Card>
+            </SimpleGrid>
+          </Stack>
+        </Card>
+      )}
+    </Stack>
+  );
+}

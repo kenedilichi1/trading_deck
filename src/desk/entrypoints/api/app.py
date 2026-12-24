@@ -30,6 +30,7 @@ from desk.entrypoints.api.jobs_routes import jobs_router
 from desk.entrypoints.api.live_charts import live_charts_router
 from desk.entrypoints.api.preferences import preferences_router
 from desk.entrypoints.api.reports import reports_router
+from desk.entrypoints.api.research_lab import research_lab_router
 from desk.entrypoints.api.runs import ResolvedRun, RunCatalog, reading
 from desk.entrypoints.api.security import (
     SESSION_COOKIE,
@@ -506,6 +507,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(day_review_router(lambda: store, cfg.registry_factory, cfg.strategies_root))
     app.include_router(
         live_charts_router(cfg.policy_loader, REPO_ROOT / ".env", cfg.strategies_root)
+    )
+    app.include_router(
+        research_lab_router(lambda: store, cfg.registry_factory, cfg.strategies_root)
     )
     the_run = _run_resolver(catalog)
     _install_session_routes(app, sessions, cfg.require_sign_in)
