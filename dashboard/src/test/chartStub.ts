@@ -3,16 +3,34 @@
 export interface SeriesRecord {
   kind: string;
   pane: number;
+  options?: unknown;
+  appliedOptions: unknown[];
   data: unknown[];
   markers: unknown[];
   priceLines: { price: number; title?: string }[];
+  removedPriceLines: number;
 }
 
-export const drawn: { charts: number; series: SeriesRecord[] } = { charts: 0, series: [] };
+export const drawn: {
+  charts: number;
+  removedCharts: number;
+  series: SeriesRecord[];
+  removedSeries: number;
+  crosshairListeners: ((param: unknown) => void)[];
+} = {
+  charts: 0,
+  removedCharts: 0,
+  series: [],
+  removedSeries: 0,
+  crosshairListeners: [],
+};
 
 export function resetDrawn(): void {
   drawn.charts = 0;
+  drawn.removedCharts = 0;
   drawn.series = [];
+  drawn.removedSeries = 0;
+  drawn.crosshairListeners = [];
 }
 
 export const CandlestickSeries = { kind: "candlestick" };
@@ -24,13 +42,16 @@ export const LineStyle = { Solid: 0, Dotted: 1, Dashed: 2 };
 export function createChart(): unknown {
   drawn.charts += 1;
   return {
-    addSeries(definition: { kind: string }, _options?: unknown, pane = 0) {
+    addSeries(definition: { kind: string }, options?: unknown, pane = 0) {
       const record: SeriesRecord = {
         kind: definition.kind,
         pane,
+        options,
+        appliedOptions: [],
         data: [],
         markers: [],
         priceLines: [],
+        removedPriceLines: 0,
       };
       drawn.series.push(record);
       return {
@@ -38,14 +59,36 @@ export function createChart(): unknown {
         setData(data: unknown[]) {
           record.data = data;
         },
+        update(point: unknown) {
+          record.data = [...record.data, point];
+        },
+        applyOptions(opts: unknown) {
+          record.appliedOptions.push(opts);
+        },
         createPriceLine(line: { price: number; title?: string }) {
           record.priceLines.push(line);
+          return line;
+        },
+        removePriceLine(line: { price: number; title?: string }) {
+          record.removedPriceLines += 1;
+          record.priceLines = record.priceLines.filter((l) => l !== line);
         },
       };
     },
+    removeSeries() {
+      drawn.removedSeries += 1;
+    },
+    subscribeCrosshairMove(fn: (param: unknown) => void) {
+      drawn.crosshairListeners.push(fn);
+    },
+    unsubscribeCrosshairMove(fn: (param: unknown) => void) {
+      drawn.crosshairListeners = drawn.crosshairListeners.filter((l) => l !== fn);
+    },
     timeScale: () => ({ fitContent() {} }),
     applyOptions() {},
-    remove() {},
+    remove() {
+      drawn.removedCharts += 1;
+    },
   };
 }
 
