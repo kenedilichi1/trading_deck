@@ -8,6 +8,7 @@ import {
   Select,
   Slider,
   Stack,
+  Switch,
   Text,
   Title,
 } from "@mantine/core";
@@ -22,7 +23,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type ChartBarsQuery } from "../api/client";
-import { CandleChart, type ChartOverlay } from "../components/CandleChart";
+import { CandleChart, type ChartMarker, type ChartOverlay } from "../components/CandleChart";
 import { ErrorNote, Loading } from "../components/States";
 import { useApi } from "../lib/useApi";
 
@@ -69,6 +70,7 @@ export function ChartsPage() {
   const [timeframe, setTimeframe] = useState<NonNullable<ChartBarsQuery["timeframe"]>>("H1");
   const [limit, setLimit] = useState("300");
   const [strategy, setStrategy] = useState<string>("");
+  const [showSignals, setShowSignals] = useState(true);
 
   // Replay playback state (null cursor = show full loaded history)
   const [playing, setPlaying] = useState(false);
@@ -138,6 +140,13 @@ export function ChartsPage() {
           : o.points.filter((pt) => pt.time <= cutoffTime),
     }));
   }, [data, cursor, cutoffTime]);
+
+  const visibleMarkers: ChartMarker[] = useMemo(() => {
+    if (!data || !showSignals) return [];
+    const all = data.markers ?? [];
+    if (cursor === null || cutoffTime === null) return all;
+    return all.filter((m) => m.time <= cutoffTime);
+  }, [data, showSignals, cursor, cutoffTime]);
 
   const pairOptions = (data?.available_pairs ?? ["EURUSD"]).map((p) => ({
     label: p,
@@ -274,6 +283,15 @@ export function ChartsPage() {
             w={130}
             aria-label="History window"
           />
+          <Switch
+            label="Show signals"
+            checked={showSignals}
+            onChange={(e) => {
+              setShowSignals(e.currentTarget.checked);
+            }}
+            pb={6}
+            aria-label="Show signals"
+          />
         </Group>
       </Card>
 
@@ -306,6 +324,7 @@ export function ChartsPage() {
             <CandleChart
               bars={visibleBars}
               overlays={visibleOverlays}
+              markers={visibleMarkers}
               precision={data.precision}
               height={480}
               title={`${data.symbol} · ${data.timeframe}${data.strategy ? ` · ${data.strategy}` : ""}`}

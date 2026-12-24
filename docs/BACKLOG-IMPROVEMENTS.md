@@ -47,7 +47,7 @@ Tags:
   - `bollinger_reversion` (H1): Bollinger Bands (20, 2.0) upper/middle/lower, 1.5× ATR stop, ADX(14) sub-pane with dashed 20 threshold highlighting ranging zones.
   - `turtle_breakout` (D1): 20-day Donchian entry channel, 10-day trailing exit channel, 2× ATR(20) stop, ATR(20) sub-pane.
   - `daily_trend_carry` (D1): SMA 200 trend line, 3× ATR stop, 4× ATR trailing stop step line, rate-differential sub-pane shaded where carry > 0.0%.
-- [ ] **[No broker needed]** **Skipped-signal markers:** Show *why* a strategy or desk head didn't enter (e.g., spread too wide, ADX trending, news blackout).
+- [x] **[No broker needed]** **Skipped-signal markers:** Show *why* a strategy or desk head didn't enter (e.g., spread too wide, ADX trending, news blackout).
 - [ ] **[No broker needed]** **Wire to Strategies page:** Add a **View chart** panel for every strategy (including new ones placed in `strategies/inbox/`) on stored EUR/USD history and replays.
 
 ---

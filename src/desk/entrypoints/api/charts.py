@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, cast
 
 import pandas as pd
 from fastapi import APIRouter, Query
@@ -10,7 +10,10 @@ from fastapi import APIRouter, Query
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
+from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
+from desk.strategies.domain.blocks.base import EntryTrigger, Filter, MarketContext
+from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.overlays import OverlaySeries, build_strategy_overlays
 from desk.strategies.domain.spec import StrategySpec
 from desk.strategies.infrastructure.spec_file import load_spec_file
@@ -35,6 +38,14 @@ class ChartStrategyOption(Record):
     summary: str
 
 
+class ChartMarkerItem(Record):
+    time: str
+    position: Literal["aboveBar", "belowBar"]
+    shape: Literal["arrowUp", "arrowDown", "circle"]
+    color: str
+    text: str
+
+
 class ChartBarsResponse(Record):
     symbol: str
     timeframe: StoredTimeframe
@@ -42,9 +53,97 @@ class ChartBarsResponse(Record):
     strategy: str | None
     bars: tuple[ChartBarPoint, ...]
     overlays: tuple[OverlaySeries, ...]
+    markers: tuple[ChartMarkerItem, ...] = ()
     available_pairs: tuple[str, ...]
     available_strategies: tuple[ChartStrategyOption, ...]
     warnings: tuple[str, ...]
+
+
+def _build_strategy_markers(
+    *,
+    spec: StrategySpec,
+    symbol: str,
+    timeframe: StoredTimeframe,
+    work_frame: pd.DataFrame,
+    visible_start_idx: int,
+) -> tuple[ChartMarkerItem, ...]:
+    if timeframe == "M1" or symbol not in INSTRUMENTS or work_frame.empty:
+        return ()
+    tf = Timeframe(timeframe)
+    instrument = INSTRUMENTS[symbol]
+    ctx = MarketContext(bars=work_frame, instrument=instrument, timeframe=tf)
+    try:
+        entry_def = BLOCKS[spec.entry.block]
+        entry_block = cast(
+            EntryTrigger,
+            entry_def.build(entry_def.params.model_validate(dict(spec.entry.params))),
+        )
+        entries = entry_block.entries(ctx)
+        filters: list[tuple[str, Filter]] = []
+        for flt in spec.filters:
+            if flt.block == "carry_filter":
+                continue
+            fdef = BLOCKS[flt.block]
+            filters.append(
+                (flt.block, cast(Filter, fdef.build(fdef.params.model_validate(dict(flt.params)))))
+            )
+        permissions = [(name, blk.permits(ctx)) for name, blk in filters]
+    except Exception:
+        return ()
+
+    idx = pd.DatetimeIndex(work_frame.index)
+    idx_utc = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    markers: list[ChartMarkerItem] = []
+    seen_day_side: set[tuple[object, Side]] = set()
+    for i in range(len(work_frame)):
+        day_key = idx_utc[i].date()
+        for side, fired in ((Side.BUY, bool(entries.long[i])), (Side.SELL, bool(entries.short[i]))):
+            if not fired:
+                continue
+            if entries.max_one_per_day and (day_key, side) in seen_day_side:
+                continue
+            blocked_by: str | None = None
+            for fname, perm in permissions:
+                ok = bool(perm.long[i]) if side is Side.BUY else bool(perm.short[i])
+                if not ok:
+                    blocked_by = fname
+                    break
+            if blocked_by is None and entries.max_one_per_day:
+                seen_day_side.add((day_key, side))
+            if i < visible_start_idx:
+                continue
+            ts = _iso_utc(pd.Timestamp(idx_utc[i]))
+            if blocked_by is not None:
+                markers.append(
+                    ChartMarkerItem(
+                        time=ts,
+                        position="belowBar" if side is Side.BUY else "aboveBar",
+                        shape="circle",
+                        color="#d97706",
+                        text=f"SKIP ({blocked_by})",
+                    )
+                )
+            elif side is Side.BUY:
+                markers.append(
+                    ChartMarkerItem(
+                        time=ts,
+                        position="belowBar",
+                        shape="arrowUp",
+                        color="#15803d",
+                        text="BUY",
+                    )
+                )
+            else:
+                markers.append(
+                    ChartMarkerItem(
+                        time=ts,
+                        position="aboveBar",
+                        shape="arrowDown",
+                        color="#b91c1c",
+                        text="SELL",
+                    )
+                )
+    return tuple(markers)
 
 
 def _iso_utc(ts: pd.Timestamp) -> str:
@@ -164,6 +263,7 @@ def charts_router(
         )
 
         overlays: tuple[OverlaySeries, ...] = ()
+        markers: tuple[ChartMarkerItem, ...] = ()
         selected_strategy: str | None = None
         if strategy and strategy.strip():
             key = strategy.strip()
@@ -174,6 +274,13 @@ def charts_router(
                 spec = StrategySpec.model_validate(load_spec_file(path))
                 selected_strategy = spec.name
                 overlays = build_strategy_overlays(spec, work_frame, tail=len(visible))
+                markers = _build_strategy_markers(
+                    spec=spec,
+                    symbol=sym,
+                    timeframe=timeframe,
+                    work_frame=work_frame,
+                    visible_start_idx=max(0, len(work_frame) - len(visible)),
+                )
 
         return ChartBarsResponse(
             symbol=sym,
@@ -182,6 +289,7 @@ def charts_router(
             strategy=selected_strategy,
             bars=bars,
             overlays=overlays,
+            markers=markers,
             available_pairs=pairs,
             available_strategies=options,
             warnings=tuple(warnings),
