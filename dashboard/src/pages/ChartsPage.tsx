@@ -23,7 +23,7 @@ import {
   IconRotateClockwise,
 } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type ChartBarsQuery, type LiveChartView, type LiveTimeframe } from "../api/client";
 import type { BarsView } from "../api/types";
 import { CandleChart, type ChartMarker, type ChartOverlay } from "../components/CandleChart";
@@ -148,12 +148,23 @@ function applyTickToBars(
 
 export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | "live" } = {}) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialSymbol = searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD";
+  const initialStrategy = searchParams.get("strategy")?.trim() || "";
+  const rawTf = searchParams.get("timeframe")?.trim().toUpperCase() || "";
+  const validStoredTf = STORED_TIMEFRAMES.some((t) => t.value === rawTf)
+    ? (rawTf as NonNullable<ChartBarsQuery["timeframe"]>)
+    : "H1";
+  const validLiveTf = LIVE_TIMEFRAMES.some((t) => t.value === rawTf)
+    ? (rawTf as LiveTimeframe)
+    : "M15";
+
   const [mode, setMode] = useState<"stored" | "live">(defaultMode);
-  const [symbol, setSymbol] = useState("EURUSD");
-  const [timeframe, setTimeframe] = useState<NonNullable<ChartBarsQuery["timeframe"]>>("H1");
-  const [liveTimeframe, setLiveTimeframe] = useState<LiveTimeframe>("M15");
+  const [symbol, setSymbol] = useState(initialSymbol);
+  const [timeframe, setTimeframe] = useState<NonNullable<ChartBarsQuery["timeframe"]>>(validStoredTf);
+  const [liveTimeframe, setLiveTimeframe] = useState<LiveTimeframe>(validLiveTf);
   const [limit, setLimit] = useState("300");
-  const [strategy, setStrategy] = useState<string>("");
+  const [strategy, setStrategy] = useState<string>(initialStrategy);
   const [indicators, setIndicators] = useState<string[]>([]);
   const [showSignals, setShowSignals] = useState(true);
 
