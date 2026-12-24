@@ -50,6 +50,28 @@ const SAMPLE: ResearchStressResponse = {
     p95_max_drawdown_pct: 7.8,
     worst_max_drawdown_pct: 10.1,
   },
+  regimes: [
+    {
+      dimension: "trend",
+      bucket: "trending",
+      label: "Trending (ADX ≥ 25)",
+      trades: 14,
+      win_rate_pct: 64.3,
+      net_pnl: 420.5,
+      average_r: 0.41,
+      profit_factor: 1.9,
+    },
+    {
+      dimension: "trend",
+      bucket: "ranging",
+      label: "Ranging (ADX < 25)",
+      trades: 10,
+      win_rate_pct: 40.0,
+      net_pnl: -80.2,
+      average_r: -0.12,
+      profit_factor: 0.78,
+    },
+  ],
   warnings: [],
 };
 
@@ -80,6 +102,9 @@ describe("ResearchLabPage", () => {
     expect(screen.getByTestId("mc-median")).toHaveTextContent("4.20%");
     expect(screen.getByTestId("mc-p95")).toHaveTextContent("7.80%");
     expect(screen.getByTestId("mc-worst")).toHaveTextContent("10.10%");
+    expect(screen.getByText("Regime breakdown")).toBeInTheDocument();
+    expect(screen.getByText("Trending (ADX ≥ 25)")).toBeInTheDocument();
+    expect(screen.getByText("Ranging (ADX < 25)")).toBeInTheDocument();
   });
 
   it("shows warning linking to Market data when no bars exist", async () => {

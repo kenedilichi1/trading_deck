@@ -261,6 +261,17 @@ export interface MonteCarloSummary {
   worst_max_drawdown_pct: number;
 }
 
+export interface RegimeBucketStats {
+  dimension: "trend" | "volatility" | "session";
+  bucket: string;
+  label: string;
+  trades: number;
+  win_rate_pct: number;
+  net_pnl: number;
+  average_r: number;
+  profit_factor: number | null;
+}
+
 export interface ResearchStressResponse {
   symbol: string;
   strategy: string;
@@ -268,6 +279,7 @@ export interface ResearchStressResponse {
   bars_used: number;
   scenarios: StressScenarioResult[];
   monte_carlo: MonteCarloSummary | null;
+  regimes?: RegimeBucketStats[];
   available_pairs: string[];
   available_strategies: ResearchStrategyOption[];
   warnings: string[];
