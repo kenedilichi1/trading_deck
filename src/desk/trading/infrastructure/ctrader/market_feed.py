@@ -6,6 +6,9 @@ No secrets are ever logged or returned in exceptions.
 
 import socket
 import ssl
+import threading
+import time as monotonic_time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +18,7 @@ from desk.trading.infrastructure.ctrader.accounts import (
     JSON_PORT,
     PAYLOAD_APP_AUTH_REQ,
     PAYLOAD_APP_AUTH_RES,
+    PAYLOAD_HEARTBEAT,
     _raise_if_error,
     _recv_frame,
     _send_frame,
@@ -27,6 +31,9 @@ PAYLOAD_ACCOUNT_AUTH_REQ: Final[int] = 2102
 PAYLOAD_ACCOUNT_AUTH_RES: Final[int] = 2103
 PAYLOAD_SYMBOLS_LIST_REQ: Final[int] = 2114
 PAYLOAD_SYMBOLS_LIST_RES: Final[int] = 2115
+PAYLOAD_SUBSCRIBE_SPOTS_REQ: Final[int] = 2127
+PAYLOAD_SUBSCRIBE_SPOTS_RES: Final[int] = 2128
+PAYLOAD_SPOT_EVENT: Final[int] = 2131
 PAYLOAD_GET_TRENDBARS_REQ: Final[int] = 2137
 PAYLOAD_GET_TRENDBARS_RES: Final[int] = 2138
 
@@ -41,14 +48,14 @@ TRENDBAR_PERIODS: Final[dict[LiveTimeframe, int]] = {
     "MN1": 14,
 }
 
-# Approximate window duration to fetch ~count bars (padded for weekends/holidays).
+# Wide default window per timeframe (padded for weekends/holidays).
 WINDOW_FOR_TIMEFRAME: Final[dict[LiveTimeframe, timedelta]] = {
-    "M1": timedelta(hours=8),
-    "M5": timedelta(days=2),
-    "M15": timedelta(days=5),
-    "H1": timedelta(days=20),
-    "H4": timedelta(days=80),
-    "D1": timedelta(days=420),
+    "M1": timedelta(hours=16),
+    "M5": timedelta(days=5),
+    "M15": timedelta(days=14),
+    "H1": timedelta(days=60),
+    "H4": timedelta(days=200),
+    "D1": timedelta(days=730),
     "W1": timedelta(days=1825),
     "MN1": timedelta(days=3650),
 }
@@ -68,6 +75,130 @@ class TrendBar:
     low: Decimal
     close: Decimal
     volume: int
+
+
+@dataclass(frozen=True)
+class SpotTick:
+    time: datetime
+    bid: Decimal | None
+    ask: Decimal | None
+
+
+def decode_spot_event(
+    message: dict[str, Any],
+    *,
+    precision: int = 5,
+) -> SpotTick | None:
+    """Decode a `ProtoOASpotEvent` (2131) JSON message into a SpotTick."""
+    if message.get("payloadType") != PAYLOAD_SPOT_EVENT:
+        return None
+    payload = message.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    quant = Decimal(10) ** -precision
+    raw_bid = payload.get("bid")
+    raw_ask = payload.get("ask")
+    if raw_bid is None and raw_ask is None:
+        return None
+    ts_ms = payload.get("timestamp")
+    when = (
+        datetime.fromtimestamp(int(ts_ms) / 1000.0, tz=UTC)
+        if ts_ms is not None
+        else datetime.now(tz=UTC)
+    )
+    bid = (Decimal(int(raw_bid)) / TRENDBAR_SCALE).quantize(quant) if raw_bid is not None else None
+    ask = (Decimal(int(raw_ask)) / TRENDBAR_SCALE).quantize(quant) if raw_ask is not None else None
+    return SpotTick(time=when, bid=bid, ask=ask)
+
+
+def stream_spot_quotes(
+    *,
+    config: CTraderConfig,
+    symbol: str,
+    stop_event: threading.Event,
+    precision: int = 5,
+    timeout_seconds: float = 15.0,
+) -> Iterator[SpotTick]:
+    """Maintain a persistent JSON-over-SSL connection and yield live SpotTicks."""
+    host, _ = resolve_host(config.account_mode)
+    ctx = ssl.create_default_context()
+    last_bid: Decimal | None = None
+    last_ask: Decimal | None = None
+    last_hb = monotonic_time.monotonic()
+    with (
+        socket.create_connection((host, JSON_PORT), timeout=timeout_seconds) as raw_sock,
+        ctx.wrap_socket(raw_sock, server_hostname=host) as sock,
+    ):
+        sock.settimeout(2.0)
+        _send_frame(
+            sock,
+            {
+                "clientMsgId": "app-auth",
+                "payloadType": PAYLOAD_APP_AUTH_REQ,
+                "payload": {
+                    "clientId": config.client_id,
+                    "clientSecret": config.client_secret,
+                },
+            },
+        )
+        _recv_matching(sock, PAYLOAD_APP_AUTH_RES)
+        _send_frame(
+            sock,
+            {
+                "clientMsgId": "acct-auth",
+                "payloadType": PAYLOAD_ACCOUNT_AUTH_REQ,
+                "payload": {
+                    "ctidTraderAccountId": config.account_id,
+                    "accessToken": config.access_token,
+                },
+            },
+        )
+        _recv_matching(sock, PAYLOAD_ACCOUNT_AUTH_RES)
+        _send_frame(
+            sock,
+            {
+                "clientMsgId": "sym-list",
+                "payloadType": PAYLOAD_SYMBOLS_LIST_REQ,
+                "payload": {
+                    "ctidTraderAccountId": config.account_id,
+                    "includeArchivedSymbols": False,
+                },
+            },
+        )
+        sym_res = _recv_matching(sock, PAYLOAD_SYMBOLS_LIST_RES)
+        symbol_id = _resolve_symbol_id(sym_res, symbol)
+        _send_frame(
+            sock,
+            {
+                "clientMsgId": "sub-spots",
+                "payloadType": PAYLOAD_SUBSCRIBE_SPOTS_REQ,
+                "payload": {
+                    "ctidTraderAccountId": config.account_id,
+                    "symbolId": [symbol_id],
+                    "subscribeToSpotTimestamp": True,
+                },
+            },
+        )
+        while not stop_event.is_set():
+            now_mono = monotonic_time.monotonic()
+            if now_mono - last_hb >= 10.0:
+                _send_frame(sock, {"payloadType": PAYLOAD_HEARTBEAT})
+                last_hb = now_mono
+            try:
+                msg = _recv_frame(sock)
+            except TimeoutError:
+                continue
+            _raise_if_error(msg)
+            tick = decode_spot_event(msg, precision=precision)
+            if tick is None:
+                continue
+            if tick.bid is not None:
+                last_bid = tick.bid
+            if tick.ask is not None:
+                last_ask = tick.ask
+            if last_bid is None and last_ask is None:
+                continue
+            yield SpotTick(time=tick.time, bid=last_bid, ask=last_ask)
 
 
 def decode_trendbars(

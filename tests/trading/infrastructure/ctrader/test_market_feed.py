@@ -54,3 +54,22 @@ def test_decode_trendbars_converts_deltas_and_sorts_ascending() -> None:
 def test_decode_trendbars_rejects_unexpected_payload_type() -> None:
     with pytest.raises(MarketFeedError, match="2138"):
         decode_trendbars({"payloadType": 9999, "payload": {}})
+
+
+def test_decode_spot_event_parses_bid_and_ask() -> None:
+    from desk.trading.infrastructure.ctrader.market_feed import decode_spot_event
+
+    msg = {
+        "payloadType": 2131,
+        "payload": {
+            "symbolId": 1,
+            "bid": 110_010,
+            "ask": 110_022,
+            "timestamp": 1_766_598_000_000,
+        },
+    }
+    tick = decode_spot_event(msg, precision=5)
+    assert tick is not None
+    assert tick.bid == Decimal("1.10010")
+    assert tick.ask == Decimal("1.10022")
+    assert decode_spot_event({"payloadType": 9999, "payload": {}}) is None

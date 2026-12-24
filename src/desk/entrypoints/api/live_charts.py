@@ -5,13 +5,16 @@ via `before=<iso>` so the user can scroll/walk back to older history on demand.
 Credentials are loaded from environment variables or `.env` and never returned.
 """
 
+import json
 import os
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Query
+from fastapi.responses import StreamingResponse
 
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.risk.domain.policy import RiskPolicy
@@ -25,6 +28,7 @@ from desk.trading.infrastructure.ctrader.market_feed import (
     MarketFeedError,
     TrendBar,
     fetch_trendbars,
+    stream_spot_quotes,
 )
 
 
@@ -96,7 +100,7 @@ def live_charts_router(
     def get_live_chart(
         symbol: Annotated[str, Query()] = "EURUSD",
         timeframe: Annotated[LiveTimeframe, Query()] = "M15",
-        count: Annotated[int, Query(ge=10, le=1000)] = 300,
+        count: Annotated[int, Query(ge=10, le=1000)] = 600,
         before: Annotated[str | None, Query()] = None,
     ) -> LiveChartResponse:
         sym = symbol.strip().upper()
@@ -182,6 +186,57 @@ def live_charts_router(
             newest_time=points[-1].time if points else None,
             available_pairs=pairs,
             warnings=(),
+        )
+
+    @router.get("/api/charts/stream")
+    def stream_live_ticks(symbol: Annotated[str, Query()] = "EURUSD") -> StreamingResponse:
+        sym = symbol.strip().upper()
+        instrument = INSTRUMENTS.get(sym)
+        precision = instrument.digits if instrument is not None else 5
+
+        def event_gen() -> Iterator[str]:
+            if instrument is None:
+                payload = json.dumps({"error": f"Unknown pair {sym}"})
+                yield f"event: status\ndata: {payload}\n\n"
+                return
+            try:
+                policy = policy_loader()
+                env = _read_dotenv(env_path)
+                cfg = load_ctrader_config(env, account_mode=policy.account_mode)
+            except Exception as e:
+                payload = json.dumps({"error": f"cTrader not ready: {e}"})
+                yield f"event: status\ndata: {payload}\n\n"
+                return
+
+            stop = threading.Event()
+            yield f"event: status\ndata: {json.dumps({'state': 'connected', 'symbol': sym})}\n\n"
+            try:
+                for tick in stream_spot_quotes(
+                    config=cfg, symbol=sym, stop_event=stop, precision=precision
+                ):
+                    ts = tick.time.astimezone(UTC).isoformat().replace("+00:00", "Z")
+                    body = json.dumps(
+                        {
+                            "time": ts,
+                            "bid": f"{tick.bid:.{precision}f}" if tick.bid is not None else None,
+                            "ask": f"{tick.ask:.{precision}f}" if tick.ask is not None else None,
+                        }
+                    )
+                    yield f"event: tick\ndata: {body}\n\n"
+            except (GeneratorExit, BrokenPipeError):
+                stop.set()
+            except Exception as e:
+                stop.set()
+                yield f"event: status\ndata: {json.dumps({'error': str(e)})}\n\n"
+
+        return StreamingResponse(
+            event_gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     return router

@@ -84,6 +84,58 @@ function mergeBars(existing: BarsView["bars"], incoming: BarsView["bars"]): Bars
   return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
 }
 
+function bucketStartIso(tickIso: string, tf: LiveTimeframe): string {
+  const ms = Date.parse(tickIso);
+  const d = new Date(ms);
+  if (tf === "MN1") {
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().replace(".000Z", "Z");
+  }
+  if (tf === "W1") {
+    const day = d.getUTCDay();
+    const diff = day === 0 ? 6 : day - 1;
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff))
+      .toISOString()
+      .replace(".000Z", "Z");
+  }
+  const periodMs: Record<Exclude<LiveTimeframe, "W1" | "MN1">, number> = {
+    M1: 60_000,
+    M5: 300_000,
+    M15: 900_000,
+    H1: 3_600_000,
+    H4: 14_400_000,
+    D1: 86_400_000,
+  };
+  const step = periodMs[tf];
+  return new Date(Math.floor(ms / step) * step).toISOString().replace(".000Z", "Z");
+}
+
+function applyTickToBars(
+  bars: BarsView["bars"],
+  tickIso: string,
+  priceStr: string,
+  tf: LiveTimeframe,
+  precision: number,
+): BarsView["bars"] {
+  const bucket = bucketStartIso(tickIso, tf);
+  const px = Number(priceStr);
+  if (!Number.isFinite(px)) return bars;
+  const formatted = px.toFixed(precision);
+  const last = bars.at(-1);
+  if (!last || last.time < bucket) {
+    return [
+      ...bars,
+      { time: bucket, open: formatted, high: formatted, low: formatted, close: formatted, volume: 1 },
+    ];
+  }
+  if (last.time !== bucket) return bars;
+  const nextHigh = Math.max(Number(last.high), px).toFixed(precision);
+  const nextLow = Math.min(Number(last.low), px).toFixed(precision);
+  return [
+    ...bars.slice(0, -1),
+    { ...last, high: nextHigh, low: nextLow, close: formatted, volume: last.volume + 1 },
+  ];
+}
+
 export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | "live" } = {}) {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"stored" | "live">(defaultMode);
@@ -106,6 +158,12 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
   const [liveLoadingOlder, setLiveLoadingOlder] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
+  const [liveQuote, setLiveQuote] = useState<{
+    bid: string | null;
+    ask: string | null;
+    dir: "up" | "down" | "flat";
+  } | null>(null);
+  const [streamState, setStreamState] = useState<"connecting" | "live" | "error">("connecting");
 
   const queryKey = `charts:${symbol}:${timeframe}:${limit}:${strategy}`;
   const chartApi = useApi(
@@ -129,7 +187,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         const res = await api.liveChartBars({
           symbol,
           timeframe: liveTimeframe,
-          count: 300,
+          count: 600,
         });
         setLiveView(res);
         setLiveBars((prev) => (replace ? res.bars : mergeBars(prev, res.bars)));
@@ -152,7 +210,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
       const res = await api.liveChartBars({
         symbol,
         timeframe: liveTimeframe,
-        count: 300,
+        count: 600,
         before,
       });
       if (res.warnings.length > 0) {
@@ -177,16 +235,63 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     };
   }, [mode, fetchLiveLatest]);
 
-  // Poll live bars every 5 seconds while auto-refresh is enabled.
+  // Real-time SSE spot quote stream updates the forming candle immediately on every tick.
   useEffect(() => {
-    if (mode !== "live" || !liveAutoRefresh) return;
-    const timer = window.setInterval(() => {
-      void fetchLiveLatest(false);
-    }, 5000);
-    return () => {
-      window.clearInterval(timer);
+    if (mode !== "live" || !liveAutoRefresh || typeof EventSource !== "function") return;
+    const es = new EventSource(`/api/charts/stream?symbol=${encodeURIComponent(symbol)}`);
+    es.addEventListener("status", (ev) => {
+      try {
+        const msg = JSON.parse((ev as MessageEvent<string>).data) as {
+          state?: string;
+          error?: string;
+        };
+        if (msg.state === "connected") {
+          setStreamState("live");
+        } else if (msg.error) {
+          setStreamState("error");
+          setLiveError(msg.error);
+        }
+      } catch {
+        // Ignore malformed status frames.
+      }
+    });
+    es.addEventListener("tick", (ev) => {
+      try {
+        const tick = JSON.parse((ev as MessageEvent<string>).data) as {
+          time: string;
+          bid: string | null;
+          ask: string | null;
+        };
+        const px = tick.bid ?? tick.ask;
+        setStreamState("live");
+        setLiveQuote((prev) => {
+          const prevPx = Number(prev?.bid ?? prev?.ask ?? "NaN");
+          const curPx = Number(px ?? "NaN");
+          const dir =
+            Number.isFinite(prevPx) && Number.isFinite(curPx)
+              ? curPx > prevPx
+                ? "up"
+                : curPx < prevPx
+                  ? "down"
+                  : prev?.dir ?? "flat"
+              : "flat";
+          return { bid: tick.bid, ask: tick.ask, dir };
+        });
+        if (px) {
+          const precision = liveView?.precision ?? 5;
+          setLiveBars((prev) => applyTickToBars(prev, tick.time, px, liveTimeframe, precision));
+        }
+      } catch {
+        // Ignore malformed tick frames.
+      }
+    });
+    es.onerror = () => {
+      setStreamState("error");
     };
-  }, [mode, liveAutoRefresh, fetchLiveLatest]);
+    return () => {
+      es.close();
+    };
+  }, [mode, liveAutoRefresh, symbol, liveTimeframe, liveView?.precision]);
 
   const data = chartApi.state.status === "ready" ? chartApi.state.data : null;
   const totalBars = data?.bars.length ?? 0;
@@ -316,9 +421,30 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
             <IconChartCandle size={24} />
             <Title order={2}>Charts</Title>
             {mode === "live" && (
-              <Badge color="teal" variant="filled" size="sm">
-                LIVE · cTrader
-              </Badge>
+              <>
+                <Badge
+                  color={streamState === "live" ? "teal" : streamState === "error" ? "red" : "gray"}
+                  variant="filled"
+                  size="sm"
+                >
+                  {streamState === "live"
+                    ? "STREAMING · cTrader"
+                    : streamState === "error"
+                      ? "STREAM RETRYING"
+                      : "CONNECTING…"}
+                </Badge>
+                {liveQuote?.bid && (
+                  <Badge
+                    color={liveQuote.dir === "up" ? "green" : liveQuote.dir === "down" ? "red" : "gray"}
+                    variant="light"
+                    size="sm"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    BID {liveQuote.bid}
+                    {liveQuote.ask ? ` · ASK ${liveQuote.ask}` : ""}
+                  </Badge>
+                )}
+              </>
             )}
           </Group>
           <Text size="sm" c="dimmed">
@@ -402,7 +528,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
                 Load older
               </Button>
               <Switch
-                label="Auto-refresh (5s)"
+                label="Live tick stream"
                 checked={liveAutoRefresh}
                 onChange={(e) => {
                   setLiveAutoRefresh(e.currentTarget.checked);
