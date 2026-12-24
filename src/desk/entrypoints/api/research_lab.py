@@ -10,6 +10,8 @@ from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.research.domain.config import BacktestConfig
+from desk.research.domain.engine import run_backtest
+from desk.research.domain.regimes import RegimeBucketStats, compute_regime_breakdown
 from desk.research.domain.stress import (
     MonteCarloSummary,
     StressScenarioResult,
@@ -34,6 +36,7 @@ class ResearchStressResponse(Record):
     bars_used: int
     scenarios: tuple[StressScenarioResult, ...]
     monte_carlo: MonteCarloSummary | None
+    regimes: tuple[RegimeBucketStats, ...] = ()
     available_pairs: tuple[str, ...]
     available_strategies: tuple[ResearchStrategyOption, ...]
     warnings: tuple[str, ...]
@@ -157,7 +160,10 @@ def research_lab_router(
 
         try:
             built = build_strategy(spec, registry_factory())
-            scenarios, mc = run_cost_stress(built, window, INSTRUMENTS[sym], BacktestConfig())
+            cfg = BacktestConfig()
+            scenarios, mc = run_cost_stress(built, window, INSTRUMENTS[sym], cfg)
+            baseline_res = run_backtest(built, window, INSTRUMENTS[sym], cfg)
+            regimes = compute_regime_breakdown(baseline_res.trades, window)
         except Exception as exc:
             return ResearchStressResponse(
                 symbol=sym,
@@ -166,6 +172,7 @@ def research_lab_router(
                 bars_used=len(window),
                 scenarios=(),
                 monte_carlo=None,
+                regimes=(),
                 available_pairs=pairs,
                 available_strategies=options,
                 warnings=(f"Could not run stress test for {spec.name}: {exc}",),
@@ -178,6 +185,7 @@ def research_lab_router(
             bars_used=len(window),
             scenarios=scenarios,
             monte_carlo=mc,
+            regimes=regimes,
             available_pairs=pairs,
             available_strategies=options,
             warnings=tuple(warnings),

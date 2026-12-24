@@ -8,6 +8,7 @@ import {
   SimpleGrid,
   Stack,
   Table,
+  Tabs,
   Text,
   Title,
 } from "@mantine/core";
@@ -264,6 +265,66 @@ export function ResearchLabPage() {
                 </Text>
               </Card>
             </SimpleGrid>
+          </Stack>
+        </Card>
+      )}
+
+      {data?.regimes && data.regimes.length > 0 && (
+        <Card withBorder radius="md" p="md">
+          <Stack gap="xs">
+            <Title order={4}>Regime breakdown</Title>
+            <Text size="xs" c="dimmed">
+              Groups baseline trades by market condition at signal close (no lookahead). Use this
+              to see where the strategy actually earns its edge.
+            </Text>
+            <Tabs defaultValue="trend" keepMounted={false}>
+              <Tabs.List>
+                <Tabs.Tab value="trend">Trend (ADX)</Tabs.Tab>
+                <Tabs.Tab value="volatility">Volatility (ATR)</Tabs.Tab>
+                <Tabs.Tab value="session">Session (UTC)</Tabs.Tab>
+              </Tabs.List>
+              {(["trend", "volatility", "session"] as const).map((dim) => {
+                const rows = (data.regimes ?? []).filter((r) => r.dimension === dim);
+                return (
+                  <Tabs.Panel key={dim} value={dim} pt="xs">
+                    <Table.ScrollContainer minWidth={520}>
+                      <Table striped highlightOnHover verticalSpacing="xs">
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>Regime</Table.Th>
+                            <Table.Th ta="right">Trades</Table.Th>
+                            <Table.Th ta="right">Win rate</Table.Th>
+                            <Table.Th ta="right">Net P&amp;L</Table.Th>
+                            <Table.Th ta="right">Avg R</Table.Th>
+                            <Table.Th ta="right">PF</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {rows.map((r) => (
+                            <Table.Tr key={`${r.dimension}:${r.bucket}`}>
+                              <Table.Td fw={500}>{r.label}</Table.Td>
+                              <Table.Td ta="right">{r.trades}</Table.Td>
+                              <Table.Td ta="right">{r.win_rate_pct.toFixed(1)}%</Table.Td>
+                              <Table.Td
+                                ta="right"
+                                c={r.net_pnl > 0 ? "teal" : r.net_pnl < 0 ? "red" : undefined}
+                                fw={600}
+                              >
+                                {r.net_pnl >= 0 ? "+" : ""}${r.net_pnl.toFixed(2)}
+                              </Table.Td>
+                              <Table.Td ta="right">{r.average_r.toFixed(3)}R</Table.Td>
+                              <Table.Td ta="right">
+                                {r.profit_factor !== null ? r.profit_factor.toFixed(2) : "—"}
+                              </Table.Td>
+                            </Table.Tr>
+                          ))}
+                        </Table.Tbody>
+                      </Table>
+                    </Table.ScrollContainer>
+                  </Tabs.Panel>
+                );
+              })}
+            </Tabs>
           </Stack>
         </Card>
       )}

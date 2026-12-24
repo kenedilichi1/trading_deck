@@ -57,6 +57,9 @@ def test_research_stress_returns_scenarios_and_monte_carlo(tmp_path: Path) -> No
     assert (
         mc["median_max_drawdown_pct"] <= mc["p95_max_drawdown_pct"] <= mc["worst_max_drawdown_pct"]
     )
+    regimes = body["regimes"]
+    assert len(regimes) == 8
+    assert {r["dimension"] for r in regimes} == {"trend", "volatility", "session"}
 
 
 def test_research_stress_handles_unknown_pair_and_strategy(tmp_path: Path) -> None:
