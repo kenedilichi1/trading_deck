@@ -54,8 +54,8 @@ Tags:
 
 ## 4. Multi-Strategy Day Review & Overlap Policies
 
-- [ ] **[No broker needed]** **Multi-Strategy Day Review view:** Pick any date (e.g. `2024-03-15`), run all strategies independently on that day, and show a side-by-side table of each strategy's entry/stop/target, Desk Head bull/bear case + counter-case vetoes + `size_multiplier`, Risk Manager verdict (units or rejection reason), and replay outcome.
-- [ ] **[No broker needed]** **Overlap & conflict flags:** Highlight when multiple strategies fire the same direction (shared `max_open_trades` & `max_risk_per_currency_pct`) or opposite directions (potential hedge paying double spread/commission).
+- [x] **[No broker needed]** **Multi-Strategy Day Review view:** Pick any date (e.g. `2024-03-15`), run all strategies independently on that day, and show a side-by-side table of each strategy's entry/stop/target, Desk Head bull/bear case + counter-case vetoes + `size_multiplier`, Risk Manager verdict (units or rejection reason), and replay outcome.
+- [x] **[No broker needed]** **Overlap & conflict flags:** Highlight when multiple strategies fire the same direction (shared `max_open_trades` & `max_risk_per_currency_pct`) or opposite directions (potential hedge paying double spread/commission).
 - [ ] **[No broker needed]** **Opposing-signal policy:** Decide explicitly whether opposite signals on the same pair should be blocked, allowed independently, or reduced in size.
 - [ ] **[No broker needed]** **Signal priority / ranking:** Avoid arbitrary first-come-first-served budget exhaustion when multiple strategies fire at the same timestamp.
 - [ ] **[No broker needed]** **Correlation-aware sizing (M7):** Cap combined risk across correlated pairs (e.g., EUR/USD + GBP/USD) and multiple trend strategies on the same pair (Rule 4: only reduce, never enlarge).

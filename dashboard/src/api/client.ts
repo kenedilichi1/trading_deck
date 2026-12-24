@@ -159,6 +159,43 @@ export interface ChartBarsView {
   warnings: string[];
 }
 
+export interface DayReviewSignal {
+  time: string;
+  side: "buy" | "sell";
+  entry_price: string;
+  stop_price: string | null;
+  status: "permitted" | "blocked";
+  blocked_by: string | null;
+}
+
+export interface DayStrategyReview {
+  name: string;
+  group: "baseline" | "inbox";
+  timeframe: string;
+  source: string;
+  status: "ok" | "no_data" | "error";
+  signals: DayReviewSignal[];
+  permitted_buy: number;
+  permitted_sell: number;
+  note: string;
+}
+
+export interface DayReviewConsensus {
+  aligned_buy: number;
+  aligned_sell: number;
+  conflict: boolean;
+  note: string;
+}
+
+export interface DayReviewResponse {
+  symbol: string;
+  review_date: string | null;
+  available_pairs: string[];
+  consensus: DayReviewConsensus;
+  strategies: DayStrategyReview[];
+  warnings: string[];
+}
+
 export interface CalendarFilters {
   currency?: string;
   days_ahead?: number;
@@ -209,6 +246,8 @@ export const api = {
     request<BarsView>(withQuery("/api/bars", { run, ...query })),
   chartBars: (query: ChartBarsQuery = {}) =>
     request<ChartBarsView>(withQuery("/api/charts/bars", { ...query })),
+  dayReview: (query: { symbol?: string; date?: string } = {}) =>
+    request<DayReviewResponse>(withQuery("/api/day-review", { ...query })),
   dataStatus: (symbol: string) =>
     request<DataStatus>(withQuery("/api/data/status", { symbol })),
   stageImportFile: (batchId: string, file: File) => {

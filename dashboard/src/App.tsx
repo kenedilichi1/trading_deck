@@ -4,6 +4,7 @@ import { PreferencesProvider } from "./lib/preferences";
 import { SessionProvider } from "./lib/session";
 import { ChartsPage } from "./pages/ChartsPage";
 import { DataPage } from "./pages/DataPage";
+import { DayReviewPage } from "./pages/DayReviewPage";
 import { GetStartedPage } from "./pages/GetStartedPage";
 import { HomePage } from "./pages/HomePage";
 import { MoneyRiskPage } from "./pages/MoneyRiskPage";
@@ -23,6 +24,7 @@ export function App() {
             <Route path="risk" element={<MoneyRiskPage />} />
             <Route path="strategies" element={<StrategiesPage />} />
             <Route path="charts" element={<ChartsPage />} />
+            <Route path="day-review" element={<DayReviewPage />} />
             <Route path="results" element={<ResultsPage />} />
             <Route path="news" element={<NewsPage />} />
             <Route path="data" element={<DataPage />} />

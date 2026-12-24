@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from desk.entrypoints.api.charts import charts_router
+from desk.entrypoints.api.day_review import day_review_router
 from desk.entrypoints.api.intelligence import intelligence_router
 from desk.entrypoints.api.job_runner import DeskJobRunner, IntelligenceFeedsFactory
 from desk.entrypoints.api.jobs import JobManager, JobRunner
@@ -501,6 +502,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     catalog = RunCatalog(cfg.runtime_dir, desk_flag=cfg.desk_flag)
     store = ParquetBarStore(cfg.data_root)
     app.include_router(charts_router(lambda: store, cfg.strategies_root))
+    app.include_router(day_review_router(lambda: store, cfg.registry_factory, cfg.strategies_root))
     the_run = _run_resolver(catalog)
     _install_session_routes(app, sessions, cfg.require_sign_in)
     _install_run_routes(app, catalog, the_run, cfg.policy_loader, store)
