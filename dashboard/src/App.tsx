@@ -9,6 +9,7 @@ import { GetStartedPage } from "./pages/GetStartedPage";
 import { HomePage } from "./pages/HomePage";
 import { MoneyRiskPage } from "./pages/MoneyRiskPage";
 import { NewsPage } from "./pages/News";
+import { ResearchLabPage } from "./pages/ResearchLabPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { SafetyPage } from "./pages/SafetyPage";
 import { StrategiesPage } from "./pages/StrategiesPage";
@@ -25,6 +26,7 @@ export function App() {
             <Route path="strategies" element={<StrategiesPage />} />
             <Route path="charts" element={<ChartsPage />} />
             <Route path="day-review" element={<DayReviewPage />} />
+            <Route path="research" element={<ResearchLabPage />} />
             <Route path="results" element={<ResultsPage />} />
             <Route path="news" element={<NewsPage />} />
             <Route path="data" element={<DataPage />} />
