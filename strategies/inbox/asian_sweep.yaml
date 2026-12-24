@@ -1,0 +1,27 @@
+name: asian_sweep
+version: 1
+source: "Asian-session range liquidity sweep (failed London-open breakout reversal)"
+pairs: [EURUSD]
+timeframe: M15
+direction: both
+entry:
+  block: range_sweep
+  params: {range_start: "00:00", range_end: "07:00", entry_until: "10:00", min_sweep_pips: 1.0}
+filters:
+  - block: spread_max
+    params: {max_pips: 1.5}
+  - block: day_of_week
+    params: {days: [Mon, Tue, Wed, Thu, Fri]}
+stop:
+  block: swing_point
+  params: {lookback: 1, buffer_pips: 2.0}
+exits:
+  - block: fixed_rr_target
+    params: {r_multiple: 2.0}
+  - block: session_end
+    params: {time: "16:00"}
+tunable:
+  entry.params.min_sweep_pips: [0.5, 4.0]
+  stop.params.buffer_pips: [1.0, 4.0]
+  exits.0.params.r_multiple: [1.5, 3.0]
+missing_blocks: []
