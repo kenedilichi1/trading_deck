@@ -8,9 +8,11 @@ import argparse
 import os
 import sys
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from desk.entrypoints.api.live_charts import _read_dotenv
 from desk.risk.infrastructure.policy_file import (
     RISK_POLICY_PATH,
     RiskPolicyError,
@@ -21,11 +23,14 @@ from desk.trading.infrastructure.ctrader.accounts import (
     AccountDiscoveryError,
     fetch_account_list,
 )
+from desk.trading.infrastructure.ctrader.broker import CTraderBroker
 from desk.trading.infrastructure.ctrader.config import (
     DEFAULT_REDIRECT_URI,
+    AccountModeMismatchError,
     CTraderConfigError,
     load_ctrader_config,
 )
+from desk.trading.infrastructure.ctrader.json_transport import JsonCTraderTransport
 from desk.trading.infrastructure.ctrader.oauth import (
     OAuthError,
     build_authorize_url,
@@ -116,7 +121,7 @@ def _list_accounts(env: Mapping[str, str], risk_config: Path) -> int:
 
 
 def _handle_live(args: argparse.Namespace) -> int:
-    env = os.environ
+    env = _read_dotenv(args.env_file) if args.probe else os.environ
     if args.auth_url:
         return _print_auth_url(env)
     if args.exchange_code:
@@ -156,6 +161,30 @@ def _handle_live(args: argparse.Namespace) -> int:
     )
     if args.check_only:
         return 0
+
+    if args.probe:
+        transport = JsonCTraderTransport(cfg)
+        try:
+            broker = CTraderBroker(
+                config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
+            )
+            acct = broker.account()
+            positions = broker.positions()
+            quote = broker.quote("EURUSD")
+            print(
+                f"probe OK: account={acct.account_id} balance={acct.balance} "
+                f"equity={acct.equity} open_positions={len(positions)}"
+            )
+            print(f"EURUSD quote: bid={quote.bid} ask={quote.ask} time={quote.time.isoformat()}")
+            return 0
+        except AccountModeMismatchError as e:
+            print(f"ACCOUNT MODE MISMATCH - refusing to continue\n{e}", file=sys.stderr)
+            return 1
+        except Exception as e:
+            print(f"PROBE FAILED: {e}", file=sys.stderr)
+            return 1
+        finally:
+            transport.close()
 
     print(
         "cTrader live socket loop waits for Spotware SDK transport credentials; "
@@ -197,5 +226,10 @@ def register(commands: Any) -> None:
         "--list-accounts",
         action="store_true",
         help="list cTrader ctidTraderAccountId values for CTRADER_ACCESS_TOKEN",
+    )
+    live.add_argument(
+        "--probe",
+        action="store_true",
+        help="connect to cTrader demo/live account and print balance, positions, and EURUSD quote",
     )
     live.set_defaults(handler=_handle_live)
