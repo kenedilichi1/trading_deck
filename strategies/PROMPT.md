@@ -86,6 +86,7 @@ Rules for the config:
 | `ma_cross` | fast MA crosses slow MA (long on cross up, short on cross down) | `fast` (20), `slow` (50), `ma_type` (ema \| sma, ema) |
 | `channel_breakout` | close breaks the highest high / lowest low of the previous N bars | `lookback` (20) |
 | `range_breakout` | price breaks the high/low of a fixed daily time window | `range_start` ("00:00"), `range_end` ("07:00"), `entry_until` ("12:00"), `buffer_pips` (2) |
+| `range_sweep` | price sweeps past the high/low of a fixed daily time window and closes back inside | `range_start` ("00:00"), `range_end` ("07:00"), `entry_until` ("10:00"), `min_sweep_pips` (1) |
 | `band_reversion` | close goes outside a Bollinger band, then closes back inside (long at lower band, short at upper) | `period` (20), `std` (2.0) |
 | `rsi_extreme` | RSI crosses back up through oversold (long) or down through overbought (short) | `period` (14), `oversold` (30), `overbought` (70) |
 | `pullback_to_ma` | in an uptrend (close > MA), price touches the MA and closes back above it; mirror for shorts | `period` (20), `ma_type` (ema) |

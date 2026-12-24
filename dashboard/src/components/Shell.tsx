@@ -17,6 +17,7 @@ import { useDisclosure } from "@mantine/hooks";
 import {
   IconAlertOctagon,
   IconChartBar,
+  IconChartCandle,
   IconCompass,
   IconDatabase,
   IconHome,
@@ -56,6 +57,7 @@ const NAV_ITEMS = [
   { to: "/get-started", label: "Get started", icon: IconCompass, end: false },
   { to: "/risk", label: "My money & risk", icon: IconWallet, end: false },
   { to: "/strategies", label: "Strategies", icon: IconSparkles, end: false },
+  { to: "/charts", label: "Charts", icon: IconChartCandle, end: false },
   { to: "/results", label: "Results", icon: IconChartBar, end: false },
   { to: "/news", label: "News", icon: IconNews, end: false },
   { to: "/data", label: "Market data", icon: IconDatabase, end: false },

@@ -32,7 +32,7 @@ Tags:
 - [x] **[No broker needed]** **Full theme sync:** Update candle series `upColor` / `downColor` / wick colors inside `onThemeChange` (not just `chartOptions()`).
 - [x] **[No broker needed]** **Interactive OHLC & indicator legend:** Floating crosshair readout showing `O / H / L / C`, spread, bar time (UTC/local), and active indicator values.
 - [ ] **[No broker needed]** **Incremental updates & lazy loading:** Support `series.update(bar)` for live/replay ticks and `subscribeVisibleLogicalRangeChange` with cursor-based pagination (`before=<ts>&limit=500`) for scrolling left into older history.
-- [ ] **[No broker needed]** **Timeframe switcher:** `M5 / M15 / H1 / H4 / D1` selector right above the chart.
+- [x] **[No broker needed]** **Timeframe switcher:** `M5 / M15 / H1 / H4 / D1` selector right above the chart.
 - [ ] **[No broker needed]** **Trade anatomy overlays:** Trailing stop-loss **step line** (showing tightenings over time), entry→exit lines, and shaded risk/reward boxes.
 - [ ] **[No broker needed]** **News blackout & shock markers:** Overlay M4 calendar blackouts and shock windows directly on the chart timeline.
 
@@ -40,8 +40,8 @@ Tags:
 
 ## 3. Strategy-Aware Charts (See What Every Strategy Measures)
 
-- [ ] **[No broker needed]** **Backend overlay builder:** Pure Python module that inspects any `StrategySpec` and returns `{ bars, overlays, subpanes, zones, markers }` using the **same indicator code** the engine trades on (no duplicate math in JS, strictly point-in-time).
-- [ ] **[No broker needed]** **Support all 5 baseline visuals automatically:**
+- [x] **[No broker needed]** **Backend overlay builder:** Pure Python module that inspects any `StrategySpec` and returns `{ bars, overlays, subpanes, zones, markers }` using the **same indicator code** the engine trades on (no duplicate math in JS, strictly point-in-time).
+- [x] **[No broker needed]** **Support all 5 baseline visuals automatically:**
   - `london_breakout` (M15): shaded 00:00–07:00 Asian range box, ±2 pip breakout triggers, 07:00–10:00 entry window, opposite-channel stop, 1.5R target, 16:00 session-end marker, spread strip vs 1.5 pip max.
   - `ema_crossover` (H4): EMA 20, EMA 50, SMA 200 trend filter, crossover markers, 2× ATR stop, ATR(14) sub-pane.
   - `bollinger_reversion` (H1): Bollinger Bands (20, 2.0) upper/middle/lower, 1.5× ATR stop, ADX(14) sub-pane with dashed 20 threshold highlighting ranging zones.

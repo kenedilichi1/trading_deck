@@ -118,6 +118,47 @@ export interface NewsFilters {
   limit?: number;
 }
 
+export interface ChartBarsQuery {
+  symbol?: string;
+  timeframe?: "M15" | "H1" | "H4" | "D1";
+  limit?: number;
+  strategy?: string;
+}
+
+export interface ChartOverlayPoint {
+  time: string;
+  value: number;
+}
+
+export interface ChartOverlaySeries {
+  id: string;
+  label: string;
+  color: string;
+  line_style: "solid" | "dashed" | "dotted";
+  line_width: 1 | 2 | 3 | 4;
+  points: ChartOverlayPoint[];
+}
+
+export interface ChartStrategyOption {
+  name: string;
+  group: string;
+  timeframe: string;
+  source: string;
+  summary: string;
+}
+
+export interface ChartBarsView {
+  symbol: string;
+  timeframe: "M15" | "H1" | "H4" | "D1";
+  precision: number;
+  strategy: string | null;
+  bars: BarsView["bars"];
+  overlays: ChartOverlaySeries[];
+  available_pairs: string[];
+  available_strategies: ChartStrategyOption[];
+  warnings: string[];
+}
+
 export interface CalendarFilters {
   currency?: string;
   days_ahead?: number;
@@ -166,6 +207,8 @@ export const api = {
   trades: (run: string) => request<TradesView>(withQuery("/api/trades", { run })),
   bars: (run: string, query: BarsQuery) =>
     request<BarsView>(withQuery("/api/bars", { run, ...query })),
+  chartBars: (query: ChartBarsQuery = {}) =>
+    request<ChartBarsView>(withQuery("/api/charts/bars", { ...query })),
   dataStatus: (symbol: string) =>
     request<DataStatus>(withQuery("/api/data/status", { symbol })),
   stageImportFile: (batchId: string, file: File) => {
