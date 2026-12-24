@@ -156,6 +156,71 @@ class RangeBreakout:
         )
 
 
+# --- range_sweep --------------------------------------------------------------------
+
+
+class RangeSweepParams(BlockParams):
+    range_start: TimeOfDay = "00:00"
+    range_end: TimeOfDay = "07:00"
+    entry_until: TimeOfDay = "10:00"
+    min_sweep_pips: NonNegativeFloat = 1.0
+
+    @model_validator(mode="after")
+    def _ordered_within_one_utc_day(self) -> Self:
+        times = (self.range_start, self.range_end, self.entry_until)
+        start, end, until = (minutes(t) for t in times)
+        if not start < end < until:
+            raise ValueError(
+                "need range_start < range_end < entry_until within one UTC day "
+                "(windows crossing midnight UTC are not supported)"
+            )
+        return self
+
+
+@dataclass(frozen=True)
+class RangeSweep:
+    """Asian-session range liquidity sweep (failed breakout reversal).
+
+    Each UTC day, records the bid high/low of bars opening in [range_start, range_end).
+    In [range_end, entry_until):
+      - Long when a bar's low sweeps below range_low by at least min_sweep_pips and its
+        close finishes back inside (> range_low).
+      - Short when a bar's high sweeps above range_high by at least min_sweep_pips and its
+        close finishes back inside (< range_high).
+    At most one permitted signal per side per day.
+    """
+
+    params: RangeSweepParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        index = pd.DatetimeIndex(ctx.bars.index)
+        day = index.normalize().to_numpy()
+        tod = minutes_of_day(index)
+        start, end, until = minutes(p.range_start), minutes(p.range_end), minutes(p.entry_until)
+        in_range = (tod >= start) & (tod < end)
+        in_entry = (tod >= end) & (tod < until)
+
+        def day_extreme(values: FloatArray, how: Literal["max", "min"]) -> FloatArray:
+            masked = pd.Series(np.where(in_range, values, np.nan))
+            per_day = masked.groupby(day).transform(how).to_numpy(np.float64)
+            return np.where(tod >= end, per_day, np.nan)
+
+        range_high = day_extreme(bid(ctx, "high"), "max")
+        range_low = day_extreme(bid(ctx, "low"), "min")
+        high, low, close = bid(ctx, "high"), bid(ctx, "low"), bid(ctx, "close")
+        sweep = p.min_sweep_pips * pip(ctx)
+        swept_low = (low < range_low - sweep) & (close > range_low)
+        swept_high = (high > range_high + sweep) & (close < range_high)
+        return Entries(
+            long=in_entry & swept_low,
+            short=in_entry & swept_high,
+            range_high=range_high,
+            range_low=range_low,
+            max_one_per_day=True,
+        )
+
+
 # --- band_reversion -----------------------------------------------------------------
 
 
