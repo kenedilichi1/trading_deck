@@ -244,7 +244,7 @@ def build_strategy_overlays(
                 line_width=1,
             )
         )
-    elif entry.block == "channel_breakout":
+    elif entry.block in ("channel_breakout", "turtle_soup"):
         lookback = int(ep["lookback"])
         add(
             _to_series(

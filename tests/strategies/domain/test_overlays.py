@@ -60,3 +60,14 @@ def test_london_breakout_emits_asian_range_lines() -> None:
 def test_empty_frame_returns_no_overlays() -> None:
     spec = StrategySpec.model_validate(load_spec_file(BASELINES / "ema_crossover.yaml"))
     assert build_strategy_overlays(spec, pd.DataFrame()) == ()
+
+
+@pytest.mark.parametrize("filename", ["turtle_soup.yaml", "turtle_soup_plus_one.yaml"])
+def test_turtle_soup_overlays_emit_donchian_channel(filename: str) -> None:
+    inbox = Path(__file__).resolve().parents[3] / "strategies" / "inbox"
+    spec = StrategySpec.model_validate(load_spec_file(inbox / filename))
+    overlays = build_strategy_overlays(spec, _sample_frame(120), tail=80)
+    ids = {o.id for o in overlays}
+    assert {"donchian_hi_20", "donchian_lo_20"} == ids
+    for o in overlays:
+        assert 0 < len(o.points) <= 80
