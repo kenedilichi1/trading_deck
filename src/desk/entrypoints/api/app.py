@@ -24,7 +24,6 @@ from pydantic import BaseModel, Field, field_validator
 from desk.entrypoints.api.charts import charts_router
 from desk.entrypoints.api.day_review import day_review_router
 from desk.entrypoints.api.intelligence import intelligence_router
-from desk.entrypoints.api.live_charts import live_charts_router
 from desk.entrypoints.api.job_runner import DeskJobRunner, IntelligenceFeedsFactory
 from desk.entrypoints.api.jobs import JobManager, JobRunner
 from desk.entrypoints.api.jobs_routes import jobs_router
