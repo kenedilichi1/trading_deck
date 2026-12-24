@@ -139,4 +139,29 @@ describe("ChartsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play replay" }));
     expect(screen.getByRole("button", { name: "Pause replay" })).toBeInTheDocument();
   });
+
+  it("renders signal markers and lets the user toggle them off", async () => {
+    vi.spyOn(api, "chartBars").mockResolvedValue({
+      ...SAMPLE_VIEW,
+      markers: [
+        {
+          time: "2026-12-01T11:00:00Z",
+          position: "belowBar",
+          shape: "arrowUp",
+          color: "#15803d",
+          text: "BUY",
+        },
+      ],
+    });
+    renderPage();
+
+    await waitFor(() => {
+      expect(drawn.series[0]?.markers).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show signals" }));
+    await waitFor(() => {
+      expect(drawn.series[0]?.markers).toHaveLength(0);
+    });
+  });
 });

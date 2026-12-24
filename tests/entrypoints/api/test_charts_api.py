@@ -67,5 +67,6 @@ def test_charts_bars_returns_candles_and_strategy_overlays(tmp_path: Path) -> No
     assert body["precision"] == 5
     assert body["strategy"] == "bollinger_reversion"
     assert len(body["bars"]) == 100
+    assert isinstance(body["markers"], list)
     ids = {o["id"] for o in body["overlays"]}
     assert {"bb_upper_20", "bb_mid_20", "bb_lower_20"}.issubset(ids)

@@ -147,6 +147,14 @@ export interface ChartStrategyOption {
   summary: string;
 }
 
+export interface ChartMarkerItem {
+  time: string;
+  position: "aboveBar" | "belowBar";
+  shape: "arrowUp" | "arrowDown" | "circle";
+  color: string;
+  text: string;
+}
+
 export interface ChartBarsView {
   symbol: string;
   timeframe: "M15" | "H1" | "H4" | "D1";
@@ -154,6 +162,7 @@ export interface ChartBarsView {
   strategy: string | null;
   bars: BarsView["bars"];
   overlays: ChartOverlaySeries[];
+  markers?: ChartMarkerItem[];
   available_pairs: string[];
   available_strategies: ChartStrategyOption[];
   warnings: string[];
