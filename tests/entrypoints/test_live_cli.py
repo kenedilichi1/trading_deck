@@ -107,3 +107,31 @@ def test_live_auth_url_fails_when_client_id_missing(
     code = main(["live", "--risk-config", str(risk_yaml), "--auth-url"])
     assert code == 1
     assert "CTRADER_CLIENT_ID" in capsys.readouterr().err
+
+
+def test_live_exchange_code_writes_tokens_without_printing_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from desk.trading.infrastructure.ctrader.oauth import OAuthTokenSet
+
+    monkeypatch.setenv("CTRADER_CLIENT_ID", "cid")
+    monkeypatch.setenv("CTRADER_CLIENT_SECRET", "sec")
+    env_file = tmp_path / ".env"
+    env_file.write_text("CTRADER_CLIENT_ID=cid\n")
+
+    def fake_exchange(**_: object) -> OAuthTokenSet:
+        return OAuthTokenSet(
+            access_token="secret-acc-token",
+            refresh_token="secret-ref-token",
+            expires_in=2628000,
+        )
+
+    monkeypatch.setattr("desk.entrypoints.live_cli.exchange_code", fake_exchange)
+    code = main(["live", "--exchange-code", "my-auth-code", "--env-file", str(env_file)])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "secret-acc-token" not in out
+    assert "secret-ref-token" not in out
+    content = env_file.read_text()
+    assert "CTRADER_ACCESS_TOKEN=secret-acc-token" in content
+    assert "CTRADER_REFRESH_TOKEN=secret-ref-token" in content

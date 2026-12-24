@@ -155,6 +155,20 @@ export interface ChartMarkerItem {
   text: string;
 }
 
+export type LiveTimeframe = "M1" | "M5" | "M15" | "H1" | "H4" | "D1" | "W1" | "MN1";
+
+export interface LiveChartView {
+  symbol: string;
+  timeframe: LiveTimeframe;
+  precision: number;
+  source: string;
+  bars: BarsView["bars"];
+  oldest_time: string | null;
+  newest_time: string | null;
+  available_pairs: string[];
+  warnings: string[];
+}
+
 export interface ChartBarsView {
   symbol: string;
   timeframe: "M15" | "H1" | "H4" | "D1";
@@ -255,6 +269,8 @@ export const api = {
     request<BarsView>(withQuery("/api/bars", { run, ...query })),
   chartBars: (query: ChartBarsQuery = {}) =>
     request<ChartBarsView>(withQuery("/api/charts/bars", { ...query })),
+  liveChartBars: (query: { symbol?: string; timeframe?: LiveTimeframe; count?: number; before?: string } = {}) =>
+    request<LiveChartView>(withQuery("/api/charts/live", { ...query })),
   dayReview: (query: { symbol?: string; date?: string } = {}) =>
     request<DayReviewResponse>(withQuery("/api/day-review", { ...query })),
   dataStatus: (symbol: string) =>
