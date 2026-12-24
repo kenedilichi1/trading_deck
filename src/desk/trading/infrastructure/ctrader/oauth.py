@@ -49,8 +49,15 @@ def _parse_token_response(response: httpx.Response) -> OAuthTokenSet:
         data = response.json()
     except ValueError as e:
         raise OAuthError("cTrader OAuth returned invalid JSON") from e
-    if not isinstance(data, dict) or "accessToken" not in data or "refreshToken" not in data:
-        raise OAuthError("cTrader OAuth response missing required token fields")
+    if not isinstance(data, dict):
+        raise OAuthError("cTrader OAuth response was not a JSON object")
+    if data.get("errorCode") or data.get("error"):
+        code = data.get("errorCode") or data.get("error")
+        desc = data.get("description") or data.get("error_description") or ""
+        raise OAuthError(f"cTrader OAuth error ({code}): {desc}".strip())
+    if "accessToken" not in data or "refreshToken" not in data:
+        keys = ", ".join(sorted(str(k) for k in data))
+        raise OAuthError(f"cTrader OAuth response missing required token fields (got: {keys})")
     try:
         expires_in = int(data.get("expiresIn", 0))
     except (TypeError, ValueError) as e:
