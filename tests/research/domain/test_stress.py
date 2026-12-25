@@ -41,3 +41,12 @@ def test_run_cost_stress_escalates_costs_monotonically() -> None:
         < results[2].commission_per_lot
     )
     assert mc.trades == results[0].trades
+
+
+def test_run_cost_stress_marks_zero_trade_scenario_as_not_surviving() -> None:
+    spec = StrategySpec.model_validate(load_spec_file(BASELINES / "ema_crossover.yaml"))
+    strategy = build_strategy(spec, BLOCKS)
+    bars = random_walk_bars(40, seed=1, volatility=0.0001, freq="4h")
+    results, _ = run_cost_stress(strategy, bars, INSTRUMENTS["EURUSD"], BacktestConfig())
+    assert all(r.trades == 0 for r in results)
+    assert all(r.survives is False for r in results)
