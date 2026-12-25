@@ -308,7 +308,7 @@ def _install_run_routes(
     policy_loader: Callable[[], RiskPolicy],
     store: ParquetBarStore,
 ) -> None:
-    Run = Annotated[ResolvedRun, Depends(the_run)]
+    run_dep = Annotated[ResolvedRun, Depends(the_run)]
 
     def load_policy() -> tuple[RiskPolicy | None, str | None]:
         try:
@@ -321,7 +321,7 @@ def _install_run_routes(
         return [catalog.describe(r) for r in catalog.runs()]
 
     @app.get("/api/overview")
-    def get_overview(run: Run) -> Overview:
+    def get_overview(run: run_dep) -> Overview:
         policy, _ = load_policy()
         with reading(run) as conn:
             return overview(
@@ -333,13 +333,13 @@ def _install_run_routes(
             )
 
     @app.get("/api/equity")
-    def get_equity(run: Run) -> EquityCurve:
+    def get_equity(run: run_dep) -> EquityCurve:
         with reading(run) as conn:
             return equity_curve(conn, account_id_of(conn))
 
     @app.get("/api/decisions")
     def get_decisions(
-        run: Run,
+        run: run_dep,
         outcome: Outcome | None = None,
         strategy: str | None = None,
         since: datetime | None = None,
@@ -351,7 +351,7 @@ def _install_run_routes(
         )
 
     @app.get("/api/decisions/{decision_id}")
-    def get_decision(decision_id: str, run: Run) -> DecisionDetail:
+    def get_decision(decision_id: str, run: run_dep) -> DecisionDetail:
         with reading(run) as conn:
             detail = decision_detail(conn, decision_id)
         if detail is None:
@@ -359,13 +359,13 @@ def _install_run_routes(
         return detail
 
     @app.get("/api/trades")
-    def get_trades(run: Run) -> TradesView:
+    def get_trades(run: run_dep) -> TradesView:
         with reading(run) as conn:
             account = account_id_of(conn)
             return TradesView(trades=[]) if account is None else round_trips(conn, account)
 
     @app.get("/api/system")
-    def get_system(run: Run) -> SystemView:
+    def get_system(run: run_dep) -> SystemView:
         policy, error = load_policy()
         symbols = list(policy.allowed_pairs) if policy is not None else list(INSTRUMENTS)
         with reading(run) as conn:
@@ -433,10 +433,10 @@ def _install_kill_switch_routes(
     clock: Callable[[], datetime],
     audit_path: Path,
 ) -> None:
-    Run = Annotated[ResolvedRun, Depends(the_run)]
+    run_dep = Annotated[ResolvedRun, Depends(the_run)]
 
     @app.post("/api/kill-switch")
-    def engage_kill_switch(run: Run, body: KillSwitchRequest | None = None) -> KillSwitchState:
+    def engage_kill_switch(run: run_dep, body: KillSwitchRequest | None = None) -> KillSwitchState:
         """Engage the switch of this run's environment. Already engaged: nothing changes."""
         text = (body.reason.strip() if body else "") or ""
         reason = f"dashboard: {text}" if text else DEFAULT_REASON
@@ -444,7 +444,7 @@ def _install_kill_switch_routes(
         return kill_switch_state(run.flag)
 
     @app.post("/api/kill-switch/clear", dependencies=[Depends(write)])
-    def clear_switch(run: Run, body: ClearKillSwitchRequest) -> KillSwitchState:
+    def clear_switch(run: run_dep, body: ClearKillSwitchRequest) -> KillSwitchState:
         """Clear the switch of this run's environment (the owner's typed CLEAR and a reason).
         Not engaged: nothing changes."""
         _clear_kill_switch(run, body.reason, clock(), audit_path)
@@ -503,7 +503,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     catalog = RunCatalog(cfg.runtime_dir, desk_flag=cfg.desk_flag)
     store = ParquetBarStore(cfg.data_root)
-    app.include_router(charts_router(lambda: store, cfg.strategies_root))
+    app.include_router(
+        charts_router(lambda: store, cfg.strategies_root, cfg.runtime_dir / "desk.db")
+    )
     app.include_router(day_review_router(lambda: store, cfg.registry_factory, cfg.strategies_root))
     app.include_router(
         live_charts_router(cfg.policy_loader, REPO_ROOT / ".env", cfg.strategies_root)
