@@ -145,7 +145,7 @@ def run_cost_stress(
                 expectancy_r=round(float(m.average_r), 3),
                 max_drawdown_pct=round(float(m.max_drawdown_pct), 2),
                 profit_factor=pf_val,
-                survives=net_ret >= 0.0,
+                survives=int(m.trades) > 0 and net_ret >= 0.0,
             )
         )
     mc = monte_carlo_drawdown(

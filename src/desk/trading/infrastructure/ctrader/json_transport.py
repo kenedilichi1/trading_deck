@@ -114,7 +114,10 @@ def parse_trader_account(
 
 
 def parse_unrealised_pnl(message: dict[str, Any]) -> int:
-    """Sum `netUnrealizedPnL` (falling back to `grossUnrealizedPnL`) across open positions."""
+    """Sum `netUnrealizedPnL` (falling back to `grossUnrealizedPnL`) across open positions.
+
+    Fails closed if an entry omits both fields so equity is never silently overstated.
+    """
     payload = message.get("payload", {})
     items = payload.get("positionUnrealizedPnL", []) if isinstance(payload, dict) else []
     total = 0
@@ -123,7 +126,9 @@ def parse_unrealised_pnl(message: dict[str, Any]) -> int:
             continue
         raw = item.get("netUnrealizedPnL")
         if raw is None:
-            raw = item.get("grossUnrealizedPnL", 0)
+            raw = item.get("grossUnrealizedPnL")
+        if raw is None:
+            raise TransportRejectedError("positionUnrealizedPnL entry missing net and gross PnL")
         total += int(raw)
     return total
 
@@ -516,6 +521,12 @@ class JsonCTraderTransport:
                     if msg.get("payloadType") == PAYLOAD_OA_ERROR_RES:
                         _raise_oa_error(msg.get("payload"))
                     if msg.get("payloadType") != PAYLOAD_SPOT_EVENT:
+                        continue
+                    event_payload = msg.get("payload")
+                    if (
+                        not isinstance(event_payload, dict)
+                        or event_payload.get("symbolId") != spec.symbol_id
+                    ):
                         continue
                     tick = decode_spot_event(msg, precision=spec.digits)
                     if tick is None:

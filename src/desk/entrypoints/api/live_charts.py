@@ -264,7 +264,7 @@ def live_charts_router(
         except Exception as e:
             return CTraderAccountResponse(
                 connected=False,
-                mode="demo",
+                mode="unknown",
                 error=f"cTrader not configured: {e}",
             )
 

@@ -3,13 +3,17 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from desk.shared.domain.primitives import Side
 from desk.trading.infrastructure.ctrader.json_transport import (
     parse_deals,
     parse_positions,
     parse_symbol_spec,
     parse_trader_account,
+    parse_unrealised_pnl,
 )
+from desk.trading.infrastructure.ctrader.transport import TransportRejectedError
 
 
 def test_parse_trader_account_extracts_balance_and_leverage() -> None:
@@ -199,3 +203,12 @@ def test_check_execution_event_rejects_rejected_and_error_code() -> None:
     with pytest.raises(TransportDuplicateError, match="DUPLICATE"):
         _check_execution_event({"payload": {"executionType": 7, "errorCode": "DUPLICATE_ORDER"}})
     _check_execution_event({"payload": {"executionType": 3}})
+
+
+def test_parse_unrealised_pnl_fails_closed_when_both_fields_missing() -> None:
+    msg = {
+        "payloadType": 2188,
+        "payload": {"positionUnrealizedPnL": [{"positionId": 42}]},
+    }
+    with pytest.raises(TransportRejectedError, match="missing net and gross PnL"):
+        parse_unrealised_pnl(msg)
