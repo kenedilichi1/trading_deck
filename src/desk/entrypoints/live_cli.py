@@ -7,18 +7,25 @@ the kill switch, and fails closed on missing credentials, unset leverage cap, or
 import argparse
 import os
 import sys
+import threading
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from desk.entrypoints.api.live_charts import _read_dotenv
+from desk.operations.application.live_runner import LiveRunner
+from desk.risk.domain.drawdown_throttle import drawdown_throttle
 from desk.risk.infrastructure.policy_file import (
     RISK_POLICY_PATH,
     RiskPolicyError,
     kill_switch_engaged,
     load_risk_policy,
 )
+from desk.risk.infrastructure.sqlite_risk_books import SqliteRiskBooks
+from desk.shared.infrastructure.database import connect, migrate
+from desk.trading.domain.intent import OrderIntent
 from desk.trading.infrastructure.ctrader.accounts import (
     AccountDiscoveryError,
     fetch_account_list,
@@ -121,8 +128,89 @@ def _list_accounts(env: Mapping[str, str], risk_config: Path) -> int:
     return 0
 
 
+class _ReadOnlyReconciler:
+    """Reconciles account state safely without mutating any orders."""
+
+    def __init__(self, broker: DryRunBroker) -> None:
+        self._broker = broker
+
+    def reconcile(self, account_id: str) -> tuple[OrderIntent, ...]:
+        _ = account_id
+        _ = self._broker.positions()
+        return ()
+
+
+def _run_dry_run_loop(
+    *,
+    broker: DryRunBroker,
+    account_id: str,
+    db_path: Path,
+    risk_config: Path,
+    max_ticks: int,
+    interval_seconds: float,
+) -> int:
+    conn = connect(db_path)
+    try:
+        migrate(conn)
+        risk_books = SqliteRiskBooks(conn)
+        stop_event = threading.Event()
+        ticks_seen = 0
+
+        def _policy_kill_switch() -> bool:
+            try:
+                return kill_switch_engaged(load_risk_policy(risk_config))
+            except RiskPolicyError:
+                return True
+
+        def _on_tick(when: datetime) -> None:
+            nonlocal ticks_seen
+            ticks_seen += 1
+            acct = broker.account()
+            positions = broker.positions()
+            book = risk_books.load(account_id)
+            dd_pct = Decimal("0")
+            if book is not None and book.peak_equity.amount > 0:
+                dd_pct = max(
+                    Decimal("0"),
+                    (book.peak_equity.amount - acct.equity.amount)
+                    / book.peak_equity.amount
+                    * Decimal("100"),
+                )
+            throttle = drawdown_throttle(dd_pct)
+            print(
+                f"dry-run tick #{ticks_seen} [{when.isoformat()}]: "
+                f"equity={acct.equity} open_positions={len(positions)} "
+                f"dd={dd_pct:.2f}% throttle={throttle.multiplier}x ({throttle.band_label}) "
+                f"blocked_writes={len(broker.actions)}"
+            )
+            if max_ticks > 0 and ticks_seen >= max_ticks:
+                stop_event.set()
+
+        runner = LiveRunner(
+            account_id=account_id,
+            broker=broker,
+            executor=_ReadOnlyReconciler(broker),
+            risk_books=risk_books,
+            kill_switch=_policy_kill_switch,
+            now=lambda: datetime.now(tz=UTC),
+            on_tick=_on_tick,
+            on_heartbeat=lambda ts: print(f"heartbeat OK [{ts.isoformat()}]"),
+        )
+        outcome = runner.startup()
+        if outcome == "kill_switch_engaged":
+            print("KILL SWITCH ENGAGED during startup - refusing to continue", file=sys.stderr)
+            return 1
+        reason = runner.run_until_stopped(stop_event=stop_event, interval_seconds=interval_seconds)
+        print(f"LiveRunner stopped: reason={reason} ticks={ticks_seen} orders_sent=0")
+        return 0 if reason == "stopped" else 1
+    finally:
+        conn.close()
+
+
 def _handle_live(args: argparse.Namespace) -> int:
-    env = _read_dotenv(args.env_file) if (args.probe or args.dry_run) else os.environ
+    env = (
+        _read_dotenv(args.env_file) if (args.probe or args.dry_run or args.run_loop) else os.environ
+    )
     if args.auth_url:
         return _print_auth_url(env)
     if args.exchange_code:
@@ -163,13 +251,23 @@ def _handle_live(args: argparse.Namespace) -> int:
     if args.check_only:
         return 0
 
-    if args.probe or args.dry_run:
+    if args.probe or args.dry_run or args.run_loop:
         transport: JsonCTraderTransport | None = None
         try:
             transport = JsonCTraderTransport(cfg)
             inner_broker = CTraderBroker(
                 config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
             )
+            if args.run_loop:
+                # Shadow/dry-run by default: wraps broker so zero orders can be sent.
+                return _run_dry_run_loop(
+                    broker=DryRunBroker(inner_broker),
+                    account_id=f"ctrader-{cfg.account_id}",
+                    db_path=args.db,
+                    risk_config=args.risk_config,
+                    max_ticks=args.max_ticks,
+                    interval_seconds=args.interval_seconds,
+                )
             broker = DryRunBroker(inner_broker) if args.dry_run else inner_broker
             acct = broker.account()
             positions = broker.positions()
@@ -185,7 +283,7 @@ def _handle_live(args: argparse.Namespace) -> int:
             print(f"ACCOUNT MODE MISMATCH - refusing to continue\n{e}", file=sys.stderr)
             return 1
         except Exception as e:
-            kind = "DRY-RUN FAILED" if args.dry_run else "PROBE FAILED"
+            kind = "DRY-RUN FAILED" if (args.dry_run or args.run_loop) else "PROBE FAILED"
             print(f"{kind}: {e}", file=sys.stderr)
             return 1
         finally:
@@ -245,5 +343,28 @@ def register(commands: Any) -> None:
             "run against cTrader through DryRunBroker: reads live account/quote/positions, "
             "physically blocks all order writes"
         ),
+    )
+    live.add_argument(
+        "--run-loop",
+        action="store_true",
+        help="run LiveRunner in dry-run shadow mode (0 orders sent) with RiskBook & heartbeat",
+    )
+    live.add_argument(
+        "--db",
+        type=Path,
+        default=Path("runtime/desk.db"),
+        help="SQLite DB path for RiskBook persistence in --run-loop (default: runtime/desk.db)",
+    )
+    live.add_argument(
+        "--max-ticks",
+        type=int,
+        default=1,
+        help="number of ticks to run in --run-loop (default: 1; 0 = run until stopped)",
+    )
+    live.add_argument(
+        "--interval-seconds",
+        type=float,
+        default=60.0,
+        help="sleep interval between ticks in --run-loop (default: 60)",
     )
     live.set_defaults(handler=_handle_live)

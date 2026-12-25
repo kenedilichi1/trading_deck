@@ -7,11 +7,13 @@ from typing import Annotated, Literal, cast
 import pandas as pd
 from fastapi import APIRouter, Query
 
+from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
+from desk.shared.infrastructure.database import connect
 from desk.strategies.domain.blocks.base import EntryTrigger, Filter, MarketContext
 from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.overlays import OverlaySeries, build_strategy_overlays
@@ -179,9 +181,58 @@ def _discover_strategies(strategies_root: Path) -> list[tuple[ChartStrategyOptio
     return found
 
 
+def _build_news_markers(
+    *,
+    intelligence_db: Path | None,
+    symbol: str,
+    visible_index: pd.DatetimeIndex,
+) -> tuple[ChartMarkerItem, ...]:
+    """Return high-impact calendar event markers overlapping the visible bar window."""
+    if intelligence_db is None or not intelligence_db.is_file() or len(visible_index) == 0:
+        return ()
+    idx_utc = (
+        visible_index.tz_localize("UTC")
+        if visible_index.tz is None
+        else visible_index.tz_convert("UTC")
+    )
+    start = idx_utc[0].to_pydatetime()
+    end = idx_utc[-1].to_pydatetime()
+    currencies = {symbol[:3].upper(), symbol[3:6].upper()} if len(symbol) >= 6 else {symbol.upper()}
+    try:
+        conn = connect(intelligence_db)
+        try:
+            store = SqliteIntelligenceStore(conn)
+            events = store.calendar_events_in_window(start, end)
+        finally:
+            conn.close()
+    except Exception:
+        return ()
+
+    markers: list[ChartMarkerItem] = []
+    for ev in events:
+        if ev.impact != "high" or ev.currency.upper() not in currencies:
+            continue
+        ev_ts = pd.Timestamp(ev.scheduled_at)
+        ev_utc = ev_ts.tz_localize("UTC") if ev_ts.tzinfo is None else ev_ts.tz_convert("UTC")
+        pos = int(idx_utc.searchsorted(ev_utc, side="right")) - 1
+        bar_ts = _iso_utc(pd.Timestamp(idx_utc[max(0, min(pos, len(idx_utc) - 1))]))
+        short_title = ev.title[:22].strip()
+        markers.append(
+            ChartMarkerItem(
+                time=bar_ts,
+                position="aboveBar",
+                shape="circle",
+                color="#f59f00",
+                text=f"NEWS {ev.currency}: {short_title}",
+            )
+        )
+    return tuple(markers)
+
+
 def charts_router(
     store_factory: Callable[[], BarStore],
     strategies_root: Path,
+    intelligence_db: Path | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -282,6 +333,13 @@ def charts_router(
                     visible_start_idx=max(0, len(work_frame) - len(visible)),
                 )
 
+        news_markers = _build_news_markers(
+            intelligence_db=intelligence_db,
+            symbol=sym,
+            visible_index=pd.DatetimeIndex(visible.index),
+        )
+        all_markers = tuple(sorted((*markers, *news_markers), key=lambda m: m.time))
+
         return ChartBarsResponse(
             symbol=sym,
             timeframe=timeframe,
@@ -289,7 +347,7 @@ def charts_router(
             strategy=selected_strategy,
             bars=bars,
             overlays=overlays,
-            markers=markers,
+            markers=all_markers,
             available_pairs=pairs,
             available_strategies=options,
             warnings=tuple(warnings),
