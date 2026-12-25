@@ -233,9 +233,13 @@ def live_charts_router(
             if spec_path is None:
                 warnings.append(f"Strategy {key!r} not found.")
             else:
-                spec = StrategySpec.model_validate(load_spec_file(spec_path))
-                selected_strategy = spec.name
-                overlays_list.extend(build_strategy_overlays(spec, frame))
+                try:
+                    spec = StrategySpec.model_validate(load_spec_file(spec_path))
+                except Exception as exc:
+                    warnings.append(f"Could not load strategy {key!r}: {exc}")
+                else:
+                    selected_strategy = spec.name
+                    overlays_list.extend(build_strategy_overlays(spec, frame))
         if indicators and indicators.strip():
             names = [n.strip() for n in indicators.split(",") if n.strip()]
             overlays_list.extend(build_indicator_overlays(names, frame))
@@ -332,10 +336,11 @@ def live_charts_router(
                     )
                     yield f"event: tick\ndata: {body}\n\n"
             except (GeneratorExit, BrokenPipeError):
-                stop.set()
+                return
             except Exception as e:
-                stop.set()
                 yield f"event: status\ndata: {json.dumps({'error': str(e)})}\n\n"
+            finally:
+                stop.set()
 
         return StreamingResponse(
             event_gen(),

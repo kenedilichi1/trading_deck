@@ -22,7 +22,7 @@ import {
   IconRefresh,
   IconRotateClockwise,
 } from "@tabler/icons-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type ChartBarsQuery, type LiveChartView, type LiveTimeframe } from "../api/client";
 import type { BarsView } from "../api/types";
@@ -186,6 +186,10 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     dir: "up" | "down" | "flat";
   } | null>(null);
   const [streamState, setStreamState] = useState<"connecting" | "live" | "error">("connecting");
+  const livePrecisionRef = useRef<number>(5);
+  useEffect(() => {
+    livePrecisionRef.current = liveView?.precision ?? 5;
+  }, [liveView?.precision]);
 
   const queryKey = `charts:${symbol}:${timeframe}:${limit}:${strategy}`;
   const chartApi = useApi(
@@ -304,7 +308,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
           return { bid: tick.bid, ask: tick.ask, dir };
         });
         if (px) {
-          const precision = liveView?.precision ?? 5;
+          const precision = livePrecisionRef.current;
           setLiveBars((prev) => applyTickToBars(prev, tick.time, px, liveTimeframe, precision));
         }
       } catch {
@@ -317,7 +321,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     return () => {
       es.close();
     };
-  }, [mode, liveAutoRefresh, symbol, liveTimeframe, liveView?.precision]);
+  }, [mode, liveAutoRefresh, symbol, liveTimeframe]);
 
   const data = chartApi.state.status === "ready" ? chartApi.state.data : null;
   const totalBars = data?.bars.length ?? 0;
@@ -533,6 +537,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
             onChange={(v) => {
               if (v) {
                 resetPlayback();
+                setLiveQuote(null);
                 setSymbol(v);
               }
             }}
