@@ -6,6 +6,7 @@ import pandas as pd
 from desk.market_data.domain.instrument import Instrument
 from desk.research.domain.config import BacktestConfig, CostModel
 from desk.research.domain.engine import run_backtest
+from desk.research.domain.result import Trade
 from desk.shared.domain.record import Record
 from desk.strategies.domain.spec import Strategy
 
@@ -103,7 +104,7 @@ def monte_carlo_drawdown(
     )
 
 
-def run_cost_stress(
+def run_cost_stress_with_trades(
     strategy: Strategy,
     bars: pd.DataFrame,
     instrument: Instrument,
@@ -112,9 +113,10 @@ def run_cost_stress(
     scenarios: tuple[StressScenario, ...] = DEFAULT_SCENARIOS,
     mc_iterations: int = 200,
     mc_seed: int = 42,
-) -> tuple[tuple[StressScenarioResult, ...], MonteCarloSummary]:
-    """Run a strategy across escalating cost scenarios and compute Monte Carlo drawdowns."""
+) -> tuple[tuple[StressScenarioResult, ...], MonteCarloSummary, tuple[Trade, ...]]:
+    """Run escalating cost scenarios and return Monte Carlo summary plus baseline trades."""
     results: list[StressScenarioResult] = []
+    baseline_trades: tuple[Trade, ...] = ()
     baseline_pnls: list[float] = []
     for i, sc in enumerate(scenarios):
         stressed_cfg = config.model_copy(
@@ -129,6 +131,7 @@ def run_cost_stress(
         )
         res = run_backtest(strategy, bars, instrument, stressed_cfg)
         if i == 0:
+            baseline_trades = res.trades
             baseline_pnls = [float(t.pnl) for t in res.trades]
         m = res.metrics
         net_ret = round(float(m.return_pct), 2)
@@ -151,4 +154,27 @@ def run_cost_stress(
     mc = monte_carlo_drawdown(
         baseline_pnls, config.start_equity, iterations=mc_iterations, seed=mc_seed
     )
-    return tuple(results), mc
+    return tuple(results), mc, baseline_trades
+
+
+def run_cost_stress(
+    strategy: Strategy,
+    bars: pd.DataFrame,
+    instrument: Instrument,
+    config: BacktestConfig,
+    *,
+    scenarios: tuple[StressScenario, ...] = DEFAULT_SCENARIOS,
+    mc_iterations: int = 200,
+    mc_seed: int = 42,
+) -> tuple[tuple[StressScenarioResult, ...], MonteCarloSummary]:
+    """Run a strategy across escalating cost scenarios and compute Monte Carlo drawdowns."""
+    results, mc, _ = run_cost_stress_with_trades(
+        strategy,
+        bars,
+        instrument,
+        config,
+        scenarios=scenarios,
+        mc_iterations=mc_iterations,
+        mc_seed=mc_seed,
+    )
+    return results, mc

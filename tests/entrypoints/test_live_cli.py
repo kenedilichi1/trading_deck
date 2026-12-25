@@ -94,7 +94,7 @@ def test_live_check_only_succeeds_with_valid_config_and_env(
     code = main(["live", "--risk-config", str(risk_yaml), "--check-only"])
     assert code == 0
     out = capsys.readouterr().out
-    assert "demo.ctraderapi.com:5035" in out
+    assert "demo.ctraderapi.com:5036" in out
 
 
 def test_live_auth_url_fails_when_client_id_missing(

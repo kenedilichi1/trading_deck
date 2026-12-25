@@ -1,12 +1,17 @@
 """Strategy spec files: YAML parsed with the shared strict loader (duplicate keys refused)."""
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
 from desk.shared.infrastructure.yaml_file import load_yaml
 from desk.strategies.application.ports import SpecFileError
+from desk.strategies.domain.spec import StrategySpec
+
+_LOG = logging.getLogger(__name__)
 
 
 def load_spec_file(path: Path) -> object:
@@ -42,3 +47,26 @@ class YamlSpecFiles:
 
     def load(self, path: Path) -> object:
         return load_spec_file(path)
+
+
+def discover_specs(
+    strategies_root: Path,
+) -> list[tuple[Literal["baseline", "inbox"], StrategySpec]]:
+    """Load all valid strategy specs under `baselines/` and `inbox/`."""
+    found: list[tuple[Literal["baseline", "inbox"], StrategySpec]] = []
+    folders: tuple[tuple[str, Literal["baseline", "inbox"]], ...] = (
+        ("baselines", "baseline"),
+        ("inbox", "inbox"),
+    )
+    for folder_name, group in folders:
+        folder = strategies_root / folder_name
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.yaml")):
+            try:
+                spec = StrategySpec.model_validate(load_spec_file(path))
+            except Exception as exc:
+                _LOG.warning("skipping invalid strategy spec %s: %s", path, exc)
+                continue
+            found.append((group, spec))
+    return found

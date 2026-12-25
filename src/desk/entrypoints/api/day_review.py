@@ -22,7 +22,7 @@ from desk.strategies.domain.blocks.base import (
     StopRule,
 )
 from desk.strategies.domain.spec import StrategySpec
-from desk.strategies.infrastructure.spec_file import load_spec_file
+from desk.strategies.infrastructure.spec_file import discover_specs
 
 _WARMUP_BARS = 600
 
@@ -67,27 +67,6 @@ class DayReviewResponse(Record):
 def _iso_utc(ts: pd.Timestamp) -> str:
     ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
     return ts.isoformat().replace("+00:00", "Z")
-
-
-def _discover_specs(
-    strategies_root: Path,
-) -> list[tuple[Literal["baseline", "inbox"], StrategySpec]]:
-    found: list[tuple[Literal["baseline", "inbox"], StrategySpec]] = []
-    folders: tuple[tuple[str, Literal["baseline", "inbox"]], ...] = (
-        ("baselines", "baseline"),
-        ("inbox", "inbox"),
-    )
-    for folder_name, group in folders:
-        folder = strategies_root / folder_name
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.yaml")):
-            try:
-                spec = StrategySpec.model_validate(load_spec_file(path))
-            except Exception:
-                continue
-            found.append((group, spec))
-    return found
 
 
 def _evaluate_strategy_day(
@@ -315,7 +294,7 @@ def day_review_router(
             )
 
         registry = registry_factory()
-        specs = _discover_specs(strategies_root)
+        specs = discover_specs(strategies_root)
         reviews = tuple(
             _evaluate_strategy_day(
                 group=group,

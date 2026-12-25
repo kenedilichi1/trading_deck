@@ -10,17 +10,16 @@ from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.research.domain.config import BacktestConfig
-from desk.research.domain.engine import run_backtest
 from desk.research.domain.regimes import RegimeBucketStats, compute_regime_breakdown
 from desk.research.domain.stress import (
     MonteCarloSummary,
     StressScenarioResult,
-    run_cost_stress,
+    run_cost_stress_with_trades,
 )
 from desk.shared.domain.record import Record
 from desk.strategies.domain.blocks.base import BlockDefinition
-from desk.strategies.domain.spec import StrategySpec, build_strategy
-from desk.strategies.infrastructure.spec_file import load_spec_file
+from desk.strategies.domain.spec import build_strategy
+from desk.strategies.infrastructure.spec_file import discover_specs
 
 
 class ResearchStrategyOption(Record):
@@ -42,27 +41,6 @@ class ResearchStressResponse(Record):
     warnings: tuple[str, ...]
 
 
-def _discover_specs(
-    strategies_root: Path,
-) -> list[tuple[Literal["baseline", "inbox"], StrategySpec]]:
-    found: list[tuple[Literal["baseline", "inbox"], StrategySpec]] = []
-    folders: tuple[tuple[str, Literal["baseline", "inbox"]], ...] = (
-        ("baselines", "baseline"),
-        ("inbox", "inbox"),
-    )
-    for folder_name, group in folders:
-        folder = strategies_root / folder_name
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.yaml")):
-            try:
-                spec = StrategySpec.model_validate(load_spec_file(path))
-            except Exception:
-                continue
-            found.append((group, spec))
-    return found
-
-
 def research_lab_router(
     store_factory: Callable[[], BarStore],
     registry_factory: Callable[[], Mapping[str, BlockDefinition]],
@@ -79,7 +57,7 @@ def research_lab_router(
         sym = symbol.strip().upper()
         strat_name = strategy.strip()
         pairs = tuple(sorted(INSTRUMENTS))
-        discovered = _discover_specs(strategies_root)
+        discovered = discover_specs(strategies_root)
         options = tuple(
             ResearchStrategyOption(name=spec.name, group=group, timeframe=str(spec.timeframe))
             for group, spec in discovered
@@ -160,10 +138,10 @@ def research_lab_router(
 
         try:
             built = build_strategy(spec, registry_factory())
-            cfg = BacktestConfig()
-            scenarios, mc = run_cost_stress(built, window, INSTRUMENTS[sym], cfg)
-            baseline_res = run_backtest(built, window, INSTRUMENTS[sym], cfg)
-            regimes = compute_regime_breakdown(baseline_res.trades, window)
+            scenarios, mc, baseline_trades = run_cost_stress_with_trades(
+                built, window, INSTRUMENTS[sym], BacktestConfig()
+            )
+            regimes = compute_regime_breakdown(baseline_trades, window)
         except Exception as exc:
             return ResearchStressResponse(
                 symbol=sym,

@@ -16,6 +16,7 @@ from typing import Any
 
 from desk.entrypoints.api.live_charts import _read_dotenv
 from desk.operations.application.live_runner import LiveRunner
+from desk.risk.domain.book import RiskBook
 from desk.risk.domain.drawdown_throttle import drawdown_throttle
 from desk.risk.infrastructure.policy_file import (
     RISK_POLICY_PATH,
@@ -27,6 +28,7 @@ from desk.risk.infrastructure.sqlite_risk_books import SqliteRiskBooks
 from desk.shared.infrastructure.database import connect, migrate
 from desk.trading.domain.intent import OrderIntent
 from desk.trading.infrastructure.ctrader.accounts import (
+    JSON_PORT,
     AccountDiscoveryError,
     fetch_account_list,
 )
@@ -169,12 +171,14 @@ def _run_dry_run_loop(
             acct = broker.account()
             positions = broker.positions()
             book = risk_books.load(account_id)
+            updated = RiskBook.start(acct, when) if book is None else book.update(acct, when)
+            risk_books.save(updated)
             dd_pct = Decimal("0")
-            if book is not None and book.peak_equity.amount > 0:
+            if updated.peak_equity.amount > 0:
                 dd_pct = max(
                     Decimal("0"),
-                    (book.peak_equity.amount - acct.equity.amount)
-                    / book.peak_equity.amount
+                    (updated.peak_equity.amount - acct.equity.amount)
+                    / updated.peak_equity.amount
                     * Decimal("100"),
                 )
             throttle = drawdown_throttle(dd_pct)
@@ -236,7 +240,7 @@ def _preflight(args: argparse.Namespace, env: Mapping[str, str]) -> CTraderConfi
         return None
 
     print(
-        f"preflight OK: mode={cfg.account_mode.upper()} host={cfg.host}:{cfg.port} "
+        f"preflight OK: mode={cfg.account_mode.upper()} host={cfg.host}:{JSON_PORT} "
         f"account_id={cfg.account_id} leverage_cap={policy.leverage.max_leverage}:1"
     )
     return cfg
