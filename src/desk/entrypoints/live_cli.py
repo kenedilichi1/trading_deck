@@ -34,6 +34,7 @@ from desk.trading.infrastructure.ctrader.broker import CTraderBroker
 from desk.trading.infrastructure.ctrader.config import (
     DEFAULT_REDIRECT_URI,
     AccountModeMismatchError,
+    CTraderConfig,
     CTraderConfigError,
     load_ctrader_config,
 )
@@ -207,10 +208,87 @@ def _run_dry_run_loop(
         conn.close()
 
 
-def _handle_live(args: argparse.Namespace) -> int:
-    env = (
-        _read_dotenv(args.env_file) if (args.probe or args.dry_run or args.run_loop) else os.environ
+def _preflight(args: argparse.Namespace, env: Mapping[str, str]) -> CTraderConfig | None:
+    try:
+        policy = load_risk_policy(args.risk_config)
+    except RiskPolicyError as e:
+        print(f"RISK CONFIG INVALID - refusing to start\n{e}", file=sys.stderr)
+        return None
+
+    if kill_switch_engaged(policy):
+        print(
+            "KILL SWITCH ENGAGED - refusing to start (clear in System -> Clear kill switch)",
+            file=sys.stderr,
+        )
+        return None
+
+    if policy.leverage.max_leverage is None:
+        print(
+            "leverage.max_leverage is not set in config/risk.yaml - refusing to start",
+            file=sys.stderr,
+        )
+        return None
+
+    try:
+        cfg = load_ctrader_config(env, account_mode=policy.account_mode)
+    except CTraderConfigError as e:
+        print(f"CTRADER CONFIG INVALID - refusing to start\n{e}", file=sys.stderr)
+        return None
+
+    print(
+        f"preflight OK: mode={cfg.account_mode.upper()} host={cfg.host}:{cfg.port} "
+        f"account_id={cfg.account_id} leverage_cap={policy.leverage.max_leverage}:1"
     )
+    return cfg
+
+
+def _probe_broker(inner_broker: CTraderBroker, *, dry_run: bool) -> int:
+    broker = DryRunBroker(inner_broker) if dry_run else inner_broker
+    acct = broker.account()
+    positions = broker.positions()
+    quote = broker.quote("EURUSD")
+    label = "dry-run OK (writes blocked, 0 orders sent)" if dry_run else "probe OK"
+    print(
+        f"{label}: account={acct.account_id} balance={acct.balance} "
+        f"equity={acct.equity} open_positions={len(positions)}"
+    )
+    print(f"EURUSD quote: bid={quote.bid} ask={quote.ask} time={quote.time.isoformat()}")
+    return 0
+
+
+def _run_connected(args: argparse.Namespace, cfg: CTraderConfig) -> int:
+    transport: JsonCTraderTransport | None = None
+    try:
+        transport = JsonCTraderTransport(cfg)
+        inner_broker = CTraderBroker(
+            config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
+        )
+        if args.run_loop:
+            # Shadow/dry-run by default: wraps broker so zero orders can be sent.
+            return _run_dry_run_loop(
+                broker=DryRunBroker(inner_broker),
+                account_id=f"ctrader-{cfg.account_id}",
+                db_path=args.db,
+                risk_config=args.risk_config,
+                max_ticks=args.max_ticks,
+                interval_seconds=args.interval_seconds,
+            )
+        return _probe_broker(inner_broker, dry_run=bool(args.dry_run))
+    except AccountModeMismatchError as e:
+        print(f"ACCOUNT MODE MISMATCH - refusing to continue\n{e}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        kind = "DRY-RUN FAILED" if (args.dry_run or args.run_loop) else "PROBE FAILED"
+        print(f"{kind}: {e}", file=sys.stderr)
+        return 1
+    finally:
+        if transport is not None:
+            transport.close()
+
+
+def _handle_live(args: argparse.Namespace) -> int:
+    connects = bool(args.probe or args.dry_run or args.run_loop)
+    env = _read_dotenv(args.env_file) if connects else os.environ
     if args.auth_url:
         return _print_auth_url(env)
     if args.exchange_code:
@@ -218,77 +296,13 @@ def _handle_live(args: argparse.Namespace) -> int:
     if args.list_accounts:
         return _list_accounts(env, args.risk_config)
 
-    try:
-        policy = load_risk_policy(args.risk_config)
-    except RiskPolicyError as e:
-        print(f"RISK CONFIG INVALID - refusing to start\n{e}", file=sys.stderr)
+    cfg = _preflight(args, env)
+    if cfg is None:
         return 1
-
-    if kill_switch_engaged(policy):
-        print(
-            "KILL SWITCH ENGAGED - refusing to start (clear in System -> Clear kill switch)",
-            file=sys.stderr,
-        )
-        return 1
-
-    if policy.leverage.max_leverage is None:
-        print(
-            "leverage.max_leverage is not set in config/risk.yaml - refusing to start",
-            file=sys.stderr,
-        )
-        return 1
-
-    try:
-        cfg = load_ctrader_config(env, account_mode=policy.account_mode)
-    except CTraderConfigError as e:
-        print(f"CTRADER CONFIG INVALID - refusing to start\n{e}", file=sys.stderr)
-        return 1
-
-    print(
-        f"preflight OK: mode={cfg.account_mode.upper()} host={cfg.host}:{cfg.port} "
-        f"account_id={cfg.account_id} leverage_cap={policy.leverage.max_leverage}:1"
-    )
     if args.check_only:
         return 0
-
-    if args.probe or args.dry_run or args.run_loop:
-        transport: JsonCTraderTransport | None = None
-        try:
-            transport = JsonCTraderTransport(cfg)
-            inner_broker = CTraderBroker(
-                config=cfg, transport=transport, now=lambda: datetime.now(tz=UTC)
-            )
-            if args.run_loop:
-                # Shadow/dry-run by default: wraps broker so zero orders can be sent.
-                return _run_dry_run_loop(
-                    broker=DryRunBroker(inner_broker),
-                    account_id=f"ctrader-{cfg.account_id}",
-                    db_path=args.db,
-                    risk_config=args.risk_config,
-                    max_ticks=args.max_ticks,
-                    interval_seconds=args.interval_seconds,
-                )
-            broker = DryRunBroker(inner_broker) if args.dry_run else inner_broker
-            acct = broker.account()
-            positions = broker.positions()
-            quote = broker.quote("EURUSD")
-            label = "dry-run OK (writes blocked, 0 orders sent)" if args.dry_run else "probe OK"
-            print(
-                f"{label}: account={acct.account_id} balance={acct.balance} "
-                f"equity={acct.equity} open_positions={len(positions)}"
-            )
-            print(f"EURUSD quote: bid={quote.bid} ask={quote.ask} time={quote.time.isoformat()}")
-            return 0
-        except AccountModeMismatchError as e:
-            print(f"ACCOUNT MODE MISMATCH - refusing to continue\n{e}", file=sys.stderr)
-            return 1
-        except Exception as e:
-            kind = "DRY-RUN FAILED" if (args.dry_run or args.run_loop) else "PROBE FAILED"
-            print(f"{kind}: {e}", file=sys.stderr)
-            return 1
-        finally:
-            if transport is not None:
-                transport.close()
+    if connects:
+        return _run_connected(args, cfg)
 
     print(
         "cTrader live socket loop waits for Spotware SDK transport credentials; "
