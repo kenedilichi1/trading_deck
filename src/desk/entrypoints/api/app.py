@@ -414,9 +414,19 @@ def _install_data_routes(
     ) -> StagedFileResponse:
         """Stage a raw CSV or ZIP file for a subsequent data_import job."""
         clean_name = _validated_import_name(batch_id, filename)
-        body = await request.body()
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > _MAX_IMPORT_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"file exceeds {_MAX_IMPORT_BYTES // (1024 * 1024)} MB limit",
+                )
+            chunks.append(chunk)
+        body = b"".join(chunks)
         _store_import(data_root, batch_id, clean_name, body)
-        return StagedFileResponse(batch_id=batch_id, filename=clean_name, size=len(body))
+        return StagedFileResponse(batch_id=batch_id, filename=clean_name, size=total)
 
     @app.get("/api/research-split")
     def get_research_split() -> ResearchSplit | None:
