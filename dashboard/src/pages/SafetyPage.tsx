@@ -1,3 +1,4 @@
+import { RelativeTime } from "@/components/ui/Numbers";
 import { PageHeader } from "../components/ui/Layout";
 import {
   Alert,
@@ -28,7 +29,6 @@ import { api } from "../api/client";
 import type { ShellContext } from "../components/Shell";
 import { Empty, Loaded } from "../components/States";
 import { runWords } from "../lib/mode";
-import { shortDateTime } from "../lib/plainEnglish";
 import { SessionNotice, useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
 
@@ -261,7 +261,7 @@ export function SafetyPage() {
                                 <Text size="sm">{e.detail}</Text>
                               </Group>
                               <Text size="xs" c="dimmed">
-                                {shortDateTime(e.time)} UTC
+                                <RelativeTime past iso={e.time} />
                               </Text>
                             </Group>
                           </Stack>
@@ -289,7 +289,8 @@ export function SafetyPage() {
             • Every trade must have a stop-loss order.
           </Text>
           <Text size="xs" c="dimmed">
-            • Whether the desk trades real money is set by hand, never from the dashboard.
+            • Whether the desk trades real money is set by hand, never from the
+            dashboard.
           </Text>
           <Text size="xs" c="dimmed">
             • Daily, weekly, and total drawdown limits stop new trades

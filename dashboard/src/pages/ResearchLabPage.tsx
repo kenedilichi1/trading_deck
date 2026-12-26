@@ -1,3 +1,4 @@
+import { Money } from "@/components/ui/Numbers";
 import { strategyMeta, timeframeWords } from "@/lib/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
@@ -199,7 +200,7 @@ export function ResearchLabPage() {
                         {sc.slippage_pips.toFixed(2)}
                       </Table.Td>
                       <Table.Td ta="right">
-                        ${sc.commission_per_lot.toFixed(2)}
+                        <Money value={sc.commission_per_lot} tone="none" />
                       </Table.Td>
                       <Table.Td ta="right">{sc.trades}</Table.Td>
                       <Table.Td ta="right">
@@ -344,8 +345,7 @@ export function ResearchLabPage() {
                                 }
                                 fw={600}
                               >
-                                {r.net_pnl >= 0 ? "+" : ""}$
-                                {r.net_pnl.toFixed(2)}
+                                <Money value={r.net_pnl} signed />
                               </Table.Td>
                               <Table.Td ta="right">
                                 {r.average_r.toFixed(3)}R

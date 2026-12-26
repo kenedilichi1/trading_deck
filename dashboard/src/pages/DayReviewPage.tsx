@@ -1,3 +1,4 @@
+import { Price } from "@/components/ui/Numbers";
 import { strategyMeta } from "@/lib/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
@@ -12,11 +13,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import {
-  IconAlertTriangle,
-  IconCheck,
-  IconRefresh,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconRefresh } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -219,7 +216,21 @@ export function DayReviewPage() {
                         <Stack gap={4}>
                           {s.signals.map((sig) => (
                             <Text key={`${sig.time}-${sig.side}-px`} size="xs">
-                              {sig.entry_price} / {sig.stop_price ?? "none"}
+                              <Price
+                                value={sig.entry_price}
+                                precision={5}
+                                symbol={symbol}
+                              />{" "}
+                              /{" "}
+                              {sig.stop_price ? (
+                                <Price
+                                  value={sig.stop_price}
+                                  precision={5}
+                                  symbol={symbol}
+                                />
+                              ) : (
+                                "no stop"
+                              )}
                             </Text>
                           ))}
                         </Stack>
