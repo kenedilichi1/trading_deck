@@ -1,5 +1,5 @@
 import { Price } from "@/components/ui/Numbers";
-import { strategyMeta } from "@/lib/plainEnglish";
+import { pairLabel, plainBlockReason, plainDate, strategyMeta } from "@/lib/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -136,7 +136,7 @@ export function DayReviewPage() {
               <IconCheck size={18} />
             )
           }
-          title={`Consensus for ${data.symbol} on ${data.review_date}`}
+          title={`Consensus for ${pairLabel(data.symbol)} on ${plainDate(data.review_date ?? "")}`}
         >
           <Text size="sm">{data.consensus.note}</Text>
         </Alert>
@@ -149,7 +149,7 @@ export function DayReviewPage() {
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Strategy</Table.Th>
-                  <Table.Th>TF</Table.Th>
+                  <Table.Th>Timeframe</Table.Th>
                   <Table.Th>Signals</Table.Th>
                   <Table.Th>Entry / Stop</Table.Th>
                   <Table.Th>Status / Notes</Table.Th>
@@ -199,7 +199,7 @@ export function DayReviewPage() {
                               </Text>
                               {sig.blocked_by && (
                                 <Badge size="xs" color="yellow" variant="light">
-                                  blocked: {sig.blocked_by}
+                                  {plainBlockReason(sig.blocked_by)}
                                 </Badge>
                               )}
                             </Group>

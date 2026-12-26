@@ -74,3 +74,11 @@ describe("plainDate and plainRunLabel", () => {
     expect(plainRunLabel("my own thing")).toBe("my own thing");
   });
 });
+
+import { plainBlockReason } from "@/lib/plainEnglish";
+
+describe("plainBlockReason", () => {
+  it("turns a filter name into words", () => {
+    expect(plainBlockReason("adx_regime")).toBe("Blocked by the adx regime filter");
+  });
+});

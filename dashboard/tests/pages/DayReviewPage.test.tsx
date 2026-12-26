@@ -80,7 +80,7 @@ describe("DayReviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByText(/Consensus for EURUSD on 2026-01-11/)).toBeInTheDocument();
+      expect(screen.getByText(/Consensus for EUR\/USD on 11 Jan 2026/)).toBeInTheDocument();
     });
     expect(screen.getByText(/possible opposing hedge/)).toBeInTheDocument();
     expect(screen.getByText("Asian Sweep")).toBeInTheDocument();

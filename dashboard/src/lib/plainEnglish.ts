@@ -261,3 +261,8 @@ export function plainRunLabel(label: string): string {
   if (!m) return label;
   return `${strategyMeta(m[1]).title} · ${pairLabel(m[2] ?? "")}`;
 }
+
+/** A strategy filter's internal name ("adx_regime") as a sentence. */
+export function plainBlockReason(name: string): string {
+  return `Blocked by the ${name.replaceAll("_", " ").toLowerCase()} filter`;
+}

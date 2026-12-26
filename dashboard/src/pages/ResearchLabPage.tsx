@@ -124,7 +124,7 @@ export function ResearchLabPage() {
             onChange={(v) => {
               if (v) setStrategy(v);
             }}
-            w={260}
+            w={340}
             aria-label="Strategy"
           />
           <Select
@@ -186,9 +186,9 @@ export function ResearchLabPage() {
                     <Table.Th ta="right">Trades</Table.Th>
                     <Table.Th ta="right">Win rate</Table.Th>
                     <Table.Th ta="right">Net return</Table.Th>
-                    <Table.Th ta="right">Expectancy (R)</Table.Th>
-                    <Table.Th ta="right">Max DD</Table.Th>
-                    <Table.Th ta="right">PF</Table.Th>
+                    <Table.Th ta="right">Average per trade (R)</Table.Th>
+                    <Table.Th ta="right">Worst drop</Table.Th>
+                    <Table.Th ta="right">Profit factor</Table.Th>
                     <Table.Th ta="center">Status</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
@@ -323,7 +323,7 @@ export function ResearchLabPage() {
                             <Table.Th ta="right">Win rate</Table.Th>
                             <Table.Th ta="right">Net P&amp;L</Table.Th>
                             <Table.Th ta="right">Avg R</Table.Th>
-                            <Table.Th ta="right">PF</Table.Th>
+                            <Table.Th ta="right">Profit factor</Table.Th>
                           </Table.Tr>
                         </Table.Thead>
                         <Table.Tbody>
