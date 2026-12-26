@@ -26,7 +26,7 @@ export function KillSwitchControl({
     return (
       <Group gap="xs" wrap="nowrap" data-testid="kill-state" title={reason ?? undefined}>
         <IconAlertOctagon size={18} color="var(--desk-loss)" aria-hidden="true" />
-        <Text size="sm" fw={600} c="red" style={{ whiteSpace: "nowrap" }}>
+        <Text size="sm" fw={600} c="red" className="hide-narrow" style={{ whiteSpace: "nowrap" }}>
           Trading stopped
         </Text>
         <Anchor component={Link} to={{ pathname: "/safety", search }} size="sm" style={{ whiteSpace: "nowrap" }}>
@@ -65,6 +65,7 @@ export function KillSwitchControl({
       color="red"
       size="compact-md"
       leftSection={<IconPlayerStop size={16} />}
+      aria-label="Stop trading"
       loading={busy}
       disabled={!run}
       title={run ? "Stop all new trading now. Open trades keep their stop-loss." : "Nothing to stop: no run yet."}
@@ -72,7 +73,7 @@ export function KillSwitchControl({
         void stop();
       }}
     >
-      Stop trading
+      <span className="hide-narrow">Stop trading</span>
     </Button>
   );
 }

@@ -36,9 +36,10 @@ export function StatusChip({
       size="md"
       data-testid="status-light"
       data-status={status}
+      aria-label={label ?? defaultLabel}
       leftSection={<Icon size={14} aria-hidden="true" />}
     >
-      {label ?? defaultLabel}
+      <span className="hide-narrow">{label ?? defaultLabel}</span>
     </Badge>
   );
 }

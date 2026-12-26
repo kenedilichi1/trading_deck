@@ -88,3 +88,10 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Narrow screens: the top bar keeps the mode, the status light and the stop button, as icons. */
+@media (max-width: 48em) {
+  .hide-narrow {
+    display: none;
+  }
+}

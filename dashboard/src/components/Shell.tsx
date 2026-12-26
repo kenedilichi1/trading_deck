@@ -69,7 +69,7 @@ export function ModeBadge({ mode }: { mode: AccountMode | null }) {
         leftSection={<IconBroadcast size={14} aria-hidden="true" />}
         data-testid="mode-badge"
         data-mode="live"
-        style={{ letterSpacing: "0.04em" }}
+        style={{ letterSpacing: "0.04em", flexShrink: 0 }}
       >
         LIVE · Real money
       </Badge>
@@ -82,6 +82,7 @@ export function ModeBadge({ mode }: { mode: AccountMode | null }) {
       size="md"
       data-testid="mode-badge"
       data-mode={mode ?? "demo"}
+      style={{ flexShrink: 0 }}
     >
       {mode === "unknown" ? "Mode unknown" : "Demo · Practice money"}
     </Badge>
@@ -314,6 +315,7 @@ export function Shell() {
               aria-label="Toggle navigation"
             />
             <Text
+              visibleFrom="sm"
               component={Link}
               to={{ pathname: "/", search }}
               fw={700}
