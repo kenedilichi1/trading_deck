@@ -11,6 +11,7 @@ from fastapi import APIRouter, Query
 from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.bar import StoredTimeframe, Timeframe
+from desk.market_data.domain.bars import to_utc
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
@@ -97,8 +98,7 @@ def _build_strategy_markers(
         _LOG.warning("strategy markers skipped for %s", spec.name, exc_info=True)
         return ()
 
-    idx = pd.DatetimeIndex(work_frame.index)
-    idx_utc = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    idx_utc = to_utc(pd.DatetimeIndex(work_frame.index))
     markers: list[ChartMarkerItem] = []
     seen_day_side: set[tuple[object, Side]] = set()
     for i in range(len(work_frame)):
@@ -183,11 +183,7 @@ def _build_news_markers(
     """Return high-impact calendar event markers overlapping the visible bar window."""
     if intelligence_db is None or not intelligence_db.is_file() or len(visible_index) == 0:
         return ()
-    idx_utc = (
-        visible_index.tz_localize("UTC")
-        if visible_index.tz is None
-        else visible_index.tz_convert("UTC")
-    )
+    idx_utc = to_utc(visible_index)
     start = idx_utc[0].to_pydatetime()
     end = idx_utc[-1].to_pydatetime()
     currencies = {symbol[:3].upper(), symbol[3:6].upper()} if len(symbol) >= 6 else {symbol.upper()}
@@ -207,7 +203,7 @@ def _build_news_markers(
         if ev.impact != "high" or ev.currency.upper() not in currencies:
             continue
         ev_ts = pd.Timestamp(ev.scheduled_at)
-        ev_utc = ev_ts.tz_localize("UTC") if ev_ts.tzinfo is None else ev_ts.tz_convert("UTC")
+        ev_utc = to_utc(ev_ts)
         pos = int(idx_utc.searchsorted(ev_utc, side="right")) - 1
         bar_ts = iso_utc(pd.Timestamp(idx_utc[max(0, min(pos, len(idx_utc) - 1))]))
         short_title = ev.title[:22].strip()

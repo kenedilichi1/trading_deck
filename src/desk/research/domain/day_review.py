@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from desk.market_data.domain.bar import Timeframe
+from desk.market_data.domain.bars import to_utc
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
@@ -68,8 +69,7 @@ class DayConsensus(Record):
 
 
 def _utc_index(frame: pd.DataFrame) -> pd.DatetimeIndex:
-    idx = pd.DatetimeIndex(frame.index)
-    return idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    return to_utc(pd.DatetimeIndex(frame.index))
 
 
 def latest_day(bars: pd.DataFrame) -> date | None:

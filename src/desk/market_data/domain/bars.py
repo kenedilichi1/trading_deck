@@ -31,6 +31,14 @@ class InvalidBars(ValueError):
     pass
 
 
+def to_utc[Moments: (pd.DatetimeIndex, pd.Timestamp)](moments: Moments) -> Moments:
+    """`moments` in UTC: a naive time is read as UTC (never as local time), an aware one is
+    converted to the same instant. Takes an index or a single timestamp."""
+    if moments.tzinfo is None:
+        return moments.tz_localize("UTC")
+    return moments.tz_convert("UTC")
+
+
 def empty_bars() -> pd.DataFrame:
     index = pd.DatetimeIndex([], tz="UTC", name="time")
     return pd.DataFrame({c: pd.Series(dtype=np.float64) for c in BAR_COLUMNS}, index=index)

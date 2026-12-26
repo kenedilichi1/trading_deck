@@ -2,7 +2,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from desk.market_data.domain.bars import BAR_COLUMNS, InvalidBars, empty_bars, validate_bars
+from desk.market_data.domain.bars import (
+    BAR_COLUMNS,
+    InvalidBars,
+    empty_bars,
+    to_utc,
+    validate_bars,
+)
 
 
 def frame(rows: int = 3, **overrides: list[float]) -> pd.DataFrame:
@@ -65,3 +71,37 @@ def test_validation_does_not_mutate_input() -> None:
     df = frame(volume=[1, 2, 3])
     validate_bars(df)
     assert df["volume"].dtype == np.int64
+
+
+# --- to_utc: a naive time is UTC, an aware one is converted ------------------------------
+
+
+def test_a_naive_index_is_labelled_utc_keeping_its_wall_times() -> None:
+    naive = pd.DatetimeIndex(["2026-01-05 10:00", "2026-01-05 11:00"], name="time")
+    result = to_utc(naive)
+    assert str(result.tz) == "UTC"
+    assert list(result.strftime("%H:%M")) == ["10:00", "11:00"]
+    assert result.name == "time"
+
+
+def test_a_utc_index_is_returned_unchanged() -> None:
+    utc = pd.date_range("2026-01-05", periods=3, freq="h", tz="UTC")
+    assert to_utc(utc).equals(utc)
+
+
+def test_an_index_in_another_zone_is_converted_to_the_same_instants() -> None:
+    new_york = pd.date_range("2026-01-05 09:00", periods=2, freq="h", tz="America/New_York")
+    result = to_utc(new_york)
+    assert str(result.tz) == "UTC"
+    assert list(result.strftime("%H:%M")) == ["14:00", "15:00"]
+    assert bool((result == new_york).all())  # the same instants, only the zone differs
+
+
+def test_a_naive_timestamp_is_labelled_utc() -> None:
+    assert to_utc(pd.Timestamp("2026-01-05 10:00")) == pd.Timestamp("2026-01-05 10:00", tz="UTC")
+
+
+def test_a_timestamp_in_another_zone_is_converted() -> None:
+    result = to_utc(pd.Timestamp("2026-01-05 09:00", tz="America/New_York"))
+    assert result.hour == 14
+    assert str(result.tz) == "UTC"
