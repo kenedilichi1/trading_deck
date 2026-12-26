@@ -15,7 +15,13 @@ import {
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconArrowLeft, IconArrowRight, IconCheck, IconDownload, IconSparkles } from "@tabler/icons-react";
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconCheck,
+  IconDownload,
+  IconSparkles,
+} from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { api } from "../api/client";
@@ -43,14 +49,20 @@ const QUICK_BALANCES = [100, 500, 1000, 10000];
 export function GetStartedPage() {
   const navigate = useNavigate();
   const { active: hasSession } = useSession();
-  const { riskSettings, reloadRisk } = useOutletContext<ShellContext>();
+  const { riskSettings, reloadRisk, mode } = useOutletContext<ShellContext>();
   const { prefs, save: savePrefs } = usePreferences();
 
   const [step, setStep] = useState(0);
-  const [balanceInput, setBalanceInput] = useState<string | number>(parseBalance(prefs.account_balance));
+  const [balanceInput, setBalanceInput] = useState<string | number>(
+    parseBalance(prefs.account_balance),
+  );
   const [modeChoice, setModeChoice] = useState<"demo" | "live">("demo");
   const [selectedPreset, setSelectedPreset] = useState<RiskPreset["id"]>(() =>
-    riskSettings?.valid ? (matchPreset(riskSettings.fields) === "custom" ? "very_careful" : (matchPreset(riskSettings.fields) as RiskPreset["id"])) : "very_careful",
+    riskSettings?.valid
+      ? matchPreset(riskSettings.fields) === "custom"
+        ? "very_careful"
+        : (matchPreset(riskSettings.fields) as RiskPreset["id"])
+      : "very_careful",
   );
   const [preview, setPreview] = useState<RiskPreview | null>(null);
   const [confirmWord, setConfirmWord] = useState("");
@@ -70,8 +82,7 @@ export function GetStartedPage() {
   const strategiesApi = useApi(api.strategies, "wizard-strategies");
 
   const balance = parseBalance(balanceInput);
-  const activePreset =
-    RISK_PRESETS.find((p) => p.id === selectedPreset) ??
+  const activePreset = RISK_PRESETS.find((p) => p.id === selectedPreset) ??
     RISK_PRESETS[0] ?? {
       id: "very_careful" as const,
       name: "Very careful",
@@ -83,22 +94,29 @@ export function GetStartedPage() {
       maxRiskPct: 1.5,
     };
   const hasData =
-    dataStatus.state.status === "ready" && dataStatus.state.data.timeframes.some((t) => t.bars > 0);
+    dataStatus.state.status === "ready" &&
+    dataStatus.state.data.timeframes.some((t) => t.bars > 0);
   const runningDownload =
     jobsApi.state.status === "ready"
-      ? jobsApi.state.data.find((j) => j.kind === "data_fetch" && isJobActive(j))
+      ? jobsApi.state.data.find(
+          (j) => j.kind === "data_fetch" && isJobActive(j),
+        )
       : undefined;
 
   const starterStrategy =
     strategiesApi.state.status === "ready"
-      ? strategiesApi.state.data.strategies.find((s) => s.name === "london_breakout" && s.ok) ??
-        strategiesApi.state.data.strategies.find((s) => s.ok)
+      ? (strategiesApi.state.data.strategies.find(
+          (s) => s.name === "london_breakout" && s.ok,
+        ) ?? strategiesApi.state.data.strategies.find((s) => s.ok))
       : undefined;
 
   const saveAccountStep = async () => {
     setActionError(null);
     try {
-      await savePrefs({ account_balance: String(balance), account_path: "demo" });
+      await savePrefs({
+        account_balance: String(balance),
+        account_path: "demo",
+      });
       setStep(1);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
@@ -187,9 +205,16 @@ export function GetStartedPage() {
     try {
       await api.startJob({
         kind: "backtest",
-        params: { spec: starterStrategy.path, baselines: false, pair: starterStrategy.pairs[0] ?? "EURUSD" },
+        params: {
+          spec: starterStrategy.path,
+          baselines: false,
+          pair: starterStrategy.pairs[0] ?? "EURUSD",
+        },
       });
-      await savePrefs({ account_balance: String(balance), wizard_completed: true });
+      await savePrefs({
+        account_balance: String(balance),
+        wizard_completed: true,
+      });
       notifications.show({
         color: "indigo",
         title: "Testing starter strategy",
@@ -208,7 +233,8 @@ export function GetStartedPage() {
       <Stack gap={4}>
         <Title order={2}>Get started</Title>
         <Text c="dimmed" size="sm">
-          Four short steps to set up your trading desk. You can re-run this guide anytime from Home.
+          Four short steps to set up your trading desk. You can re-run this
+          guide anytime from Home.
         </Text>
       </Stack>
 
@@ -232,7 +258,8 @@ export function GetStartedPage() {
             <Stack gap={4}>
               <Title order={3}>How much money is this account?</Title>
               <Text size="sm" c="dimmed">
-                We use this balance to show every safety limit in dollars. It does not move any real money.
+                We use this balance to show every safety limit in dollars. It
+                does not move any real money.
               </Text>
             </Stack>
 
@@ -264,24 +291,44 @@ export function GetStartedPage() {
               ))}
             </Group>
 
-            <Stack gap="xs">
-              <Text size="sm" fw={500}>
-                Demo or real money?
-              </Text>
-              <SegmentedControl
-                value={modeChoice}
-                onChange={(v) => {
-                  setModeChoice(v === "live" ? "live" : "demo");
-                }}
-                data={[
-                  { label: "Demo (recommended — practice money)", value: "demo" },
-                  { label: "Real money (available later)", value: "live", disabled: true },
-                ]}
-              />
-              <Text size="xs" c="dimmed">
-                Demo mode is always on by default so you can test safely. Real money waits for broker setup.
-              </Text>
-            </Stack>
+            {mode === "live" ? (
+              <Stack gap="xs">
+                <Text size="sm" fw={500}>
+                  Real money
+                </Text>
+                <Text size="xs" c="dimmed">
+                  This desk is in Live mode. That is set by hand in the safety
+                  settings file and cannot be changed here.
+                </Text>
+              </Stack>
+            ) : (
+              <Stack gap="xs">
+                <Text size="sm" fw={500}>
+                  Demo or real money?
+                </Text>
+                <SegmentedControl
+                  value={modeChoice}
+                  onChange={(v) => {
+                    setModeChoice(v === "live" ? "live" : "demo");
+                  }}
+                  data={[
+                    {
+                      label: "Demo (recommended — practice money)",
+                      value: "demo",
+                    },
+                    {
+                      label: "Real money (available later)",
+                      value: "live",
+                      disabled: true,
+                    },
+                  ]}
+                />
+                <Text size="xs" c="dimmed">
+                  Demo mode is always on by default so you can test safely. Real
+                  money waits for broker setup.
+                </Text>
+              </Stack>
+            )}
 
             <Group justify="flex-end">
               <Button
@@ -305,7 +352,8 @@ export function GetStartedPage() {
             <Stack gap={4}>
               <Title order={3}>How careful do you want to be?</Title>
               <Text size="sm" c="dimmed">
-                Limits shown in dollars for your {formatDollars(balance)} account.
+                Limits shown in dollars for your {formatDollars(balance)}{" "}
+                account.
               </Text>
             </Stack>
 
@@ -317,7 +365,9 @@ export function GetStartedPage() {
                     key={preset.id}
                     style={{
                       cursor: "pointer",
-                      borderColor: selected ? "var(--mantine-color-indigo-6)" : undefined,
+                      borderColor: selected
+                        ? "var(--mantine-color-indigo-6)"
+                        : undefined,
                       borderWidth: selected ? 2 : 1,
                     }}
                     onClick={() => {
@@ -340,20 +390,43 @@ export function GetStartedPage() {
                       <Stack gap={2} mt="xs">
                         <Text size="sm">
                           Per trade:{" "}
-                          <strong>{formatDollars(dollarsFromPct(balance, preset.perTradePct), { exact: true })}</strong>{" "}
-                          <Text span size="xs" c="dimmed">({formatPct(preset.perTradePct)})</Text>
+                          <strong>
+                            {formatDollars(
+                              dollarsFromPct(balance, preset.perTradePct),
+                              { exact: true },
+                            )}
+                          </strong>{" "}
+                          <Text span size="xs" c="dimmed">
+                            ({formatPct(preset.perTradePct)})
+                          </Text>
                         </Text>
                         <Text size="sm">
                           Per day:{" "}
-                          <strong>{formatDollars(dollarsFromPct(balance, preset.dailyPct), { exact: true })}</strong>
+                          <strong>
+                            {formatDollars(
+                              dollarsFromPct(balance, preset.dailyPct),
+                              { exact: true },
+                            )}
+                          </strong>
                         </Text>
                         <Text size="sm">
                           Per week:{" "}
-                          <strong>{formatDollars(dollarsFromPct(balance, preset.weeklyPct), { exact: true })}</strong>
+                          <strong>
+                            {formatDollars(
+                              dollarsFromPct(balance, preset.weeklyPct),
+                              { exact: true },
+                            )}
+                          </strong>
                         </Text>
                         <Text size="sm">
                           Stop at:{" "}
-                          <strong>{formatDollars(dollarsFromPct(balance, preset.maxDrawdownPct), { exact: true })}</strong> down
+                          <strong>
+                            {formatDollars(
+                              dollarsFromPct(balance, preset.maxDrawdownPct),
+                              { exact: true },
+                            )}
+                          </strong>{" "}
+                          down
                         </Text>
                       </Stack>
                     </Stack>
@@ -362,7 +435,12 @@ export function GetStartedPage() {
               })}
             </SimpleGrid>
 
-            <RealityCheckCard balance={balance} riskPct={activePreset.perTradePct} compact />
+            <RealityCheckCard
+              balance={balance}
+              riskPct={activePreset.perTradePct}
+              compact
+              mode={mode}
+            />
 
             {riskError && (
               <Alert color="red" variant="light" role="alert">
@@ -371,7 +449,11 @@ export function GetStartedPage() {
             )}
 
             {preview && (
-              <Alert color={preview.increases_risk ? "yellow" : "indigo"} variant="light" title="Confirm your new limits">
+              <Alert
+                color={preview.increases_risk ? "yellow" : "indigo"}
+                variant="light"
+                title="Confirm your new limits"
+              >
                 <Stack gap="xs">
                   <Text size="sm">
                     {preview.increases_risk
@@ -451,16 +533,27 @@ export function GetStartedPage() {
             <Stack gap={4}>
               <Title order={3}>Download price history</Title>
               <Text size="sm" c="dimmed">
-                Strategies need past EUR/USD prices to test on. Downloading 3 months takes about a minute.
+                Strategies need past EUR/USD prices to test on. Downloading 3
+                months takes about a minute.
               </Text>
             </Stack>
 
             {hasData ? (
-              <Alert color="teal" variant="light" icon={<IconCheck size={18} />} title="EUR/USD data is ready">
-                You already have price history stored. You can update it anytime from Market data.
+              <Alert
+                color="teal"
+                variant="light"
+                icon={<IconCheck size={18} />}
+                title="EUR/USD data is ready"
+              >
+                You already have price history stored. You can update it anytime
+                from Market data.
               </Alert>
             ) : (
-              <Alert color="indigo" variant="light" title="No EUR/USD price history yet">
+              <Alert
+                color="indigo"
+                variant="light"
+                title="No EUR/USD price history yet"
+              >
                 Click Download to fetch the last 3 months of EUR/USD prices.
               </Alert>
             )}
@@ -471,7 +564,12 @@ export function GetStartedPage() {
                   Downloading EUR/USD…
                 </Text>
                 <Progress
-                  value={runningDownload.progress !== null && runningDownload.progress !== undefined ? runningDownload.progress * 100 : 100}
+                  value={
+                    runningDownload.progress !== null &&
+                    runningDownload.progress !== undefined
+                      ? runningDownload.progress * 100
+                      : 100
+                  }
                   animated
                   size="lg"
                 />
@@ -524,7 +622,8 @@ export function GetStartedPage() {
             <Stack gap={4}>
               <Title order={3}>Try your first strategy</Title>
               <Text size="sm" c="dimmed">
-                We recommend starting with a simple, well-known baseline so you can see how results look.
+                We recommend starting with a simple, well-known baseline so you
+                can see how results look.
               </Text>
             </Stack>
 
@@ -532,12 +631,16 @@ export function GetStartedPage() {
               <Card bg="var(--mantine-color-default-hover)">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Title order={4}>{strategyMeta(starterStrategy.name).title}</Title>
+                    <Title order={4}>
+                      {strategyMeta(starterStrategy.name).title}
+                    </Title>
                     <Badge color="indigo" variant="light">
                       Recommended starter
                     </Badge>
                   </Group>
-                  <Text size="sm">{strategyMeta(starterStrategy.name).idea}</Text>
+                  <Text size="sm">
+                    {strategyMeta(starterStrategy.name).idea}
+                  </Text>
                   <Text size="xs" c="dimmed">
                     EUR/USD · {timeframeWords(starterStrategy.timeframe)}
                   </Text>
@@ -545,7 +648,8 @@ export function GetStartedPage() {
               </Card>
             ) : (
               <Alert color="yellow" variant="light">
-                No starter strategy is ready yet. Check the Strategies page for details.
+                No starter strategy is ready yet. Check the Strategies page for
+                details.
               </Alert>
             )}
 
@@ -563,7 +667,9 @@ export function GetStartedPage() {
                 <Button
                   variant="light"
                   onClick={() => {
-                    void savePrefs({ wizard_completed: true }).then(() => navigate("/"));
+                    void savePrefs({ wizard_completed: true }).then(() =>
+                      navigate("/"),
+                    );
                   }}
                 >
                   Go to Home

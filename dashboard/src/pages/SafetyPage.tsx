@@ -26,6 +26,7 @@ import { useOutletContext } from "react-router-dom";
 import { api } from "../api/client";
 import type { ShellContext } from "../components/Shell";
 import { Empty, Loaded } from "../components/States";
+import { runWords } from "../lib/mode";
 import { shortDateTime } from "../lib/plainEnglish";
 import { SessionNotice, useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
@@ -33,7 +34,7 @@ import { useApi } from "../lib/useApi";
 const CLEAR_WORD = "CLEAR";
 
 export function SafetyPage() {
-  const { run, reloadOverview } = useOutletContext<ShellContext>();
+  const { run, reloadOverview, mode } = useOutletContext<ShellContext>();
   const { active: hasSession } = useSession();
   const [dialog, setDialog] = useState<"stop" | "resume" | null>(null);
   const [reason, setReason] = useState("");
@@ -121,7 +122,7 @@ export function SafetyPage() {
               <Stack gap={2}>
                 <Title order={3}>No active trading run yet</Title>
                 <Text size="sm" c="dimmed">
-                  Once you start a practice run or connect the desk, the emergency stop button controls
+                  Once you start a {runWords(mode).lower} or connect the desk, the emergency stop button controls
                   it directly here.
                 </Text>
               </Stack>

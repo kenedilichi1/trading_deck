@@ -203,7 +203,7 @@ export const GLOSSARY = {
   stopLoss: "An automatic exit price that caps your loss if the trade moves against you. Every trade has one.",
   leverageCap: "A safety ceiling on how large trades can be relative to your account balance. Setting it turns trading on.",
   backtest: "A fast simulation on past price history to see whether a strategy made or lost money.",
-  practiceRun: "A full dry run of the whole trading desk—including every safety rule and decision log—with fake money.",
+  practiceRun: "A full replay of the whole trading desk on saved prices, including every safety rule and decision log. It places no real orders.",
   drawdown: "How far your account has fallen from its highest balance so far.",
   currencyCap: "Limits how much total risk you can have open on one currency (like EUR or USD) across multiple trades.",
   newsPause: "Pauses new trades around major economic announcements when prices can jump suddenly.",

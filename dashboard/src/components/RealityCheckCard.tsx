@@ -1,5 +1,6 @@
 import { Alert, Badge, Group, List, Stack, Table, Text, ThemeIcon } from "@mantine/core";
 import { IconCheck, IconInfoCircle, IconScale, IconX } from "@tabler/icons-react";
+import type { AccountMode } from "../api/types";
 import { GLOSSARY } from "../lib/plainEnglish";
 import { buildRealityCheck, formatDollars, formatPct } from "../lib/riskMath";
 import { HelpTip } from "./HelpTip";
@@ -9,11 +10,13 @@ export function RealityCheckCard({
   riskPct,
   stopRange = [10, 30],
   compact = false,
+  mode = "demo",
 }: {
   balance: number;
   riskPct: number;
   stopRange?: readonly [number, number];
   compact?: boolean;
+  mode?: AccountMode;
 }) {
   const check = buildRealityCheck(balance, riskPct, stopRange);
   const color = check.refusesAlmostAll ? "yellow" : check.tight ? "blue" : "teal";
@@ -78,8 +81,17 @@ export function RealityCheckCard({
               }
             >
               <List.Item>
-                <strong>Practice on demo first (recommended).</strong> Demo money costs nothing, so
-                the real-money size question can wait until a strategy proves itself.
+                {mode === "demo" ? (
+                  <>
+                    <strong>Practice on demo first (recommended).</strong> Demo money costs nothing,
+                    so the real-money size question can wait until a strategy proves itself.
+                  </>
+                ) : (
+                  <>
+                    <strong>Test it as a simulation first (recommended).</strong> A simulation on saved
+                    prices risks nothing, so the size question can wait until a strategy proves itself.
+                  </>
+                )}
               </List.Item>
               <List.Item>
                 <strong>Allow about 1–2% per trade</strong> on the smallest size, with a tight daily

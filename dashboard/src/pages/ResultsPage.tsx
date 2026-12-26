@@ -28,7 +28,8 @@ import { useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { Job, Outcome, ReportDetail, ReportSummary, RunInfo, TradeView } from "../api/types";
-import { JOB_PLAIN_NAME, isJobActive } from "../components/ActivityMonitor";
+import { isJobActive, jobName } from "../components/ActivityMonitor";
+import { runWords } from "../lib/mode";
 import { CandleChart, type ChartLine, type ChartMarker } from "../components/CandleChart";
 import { HelpTip } from "../components/HelpTip";
 import { MoneyChart } from "../components/MoneyChart";
@@ -162,6 +163,7 @@ function jobSummaryText(job: Job): string | null {
 
 function ActivityTab() {
   const navigate = useNavigate();
+  const { mode } = useOutletContext<ShellContext>();
   const { active: hasSession } = useSession();
   const { state, reload } = useApi(
     () => api.jobs(30),
@@ -189,7 +191,7 @@ function ActivityTab() {
               void navigate("/strategies");
             }}
           >
-            Downloads, history tests, and practice runs show up here while they work and after they finish.
+            Downloads, history tests, and {runWords(mode).lowerPlural} show up here while they work and after they finish.
           </Empty>
         ) : (
           <Stack gap="sm">
@@ -206,7 +208,7 @@ function ActivityTab() {
                       <Stack gap={2}>
                         <Group gap="xs">
                           <Text fw={600} size="sm">
-                            {JOB_PLAIN_NAME[job.kind]}
+                            {jobName(job.kind, mode)}
                           </Text>
                           <Badge
                             size="xs"
@@ -503,6 +505,7 @@ function ReportView({ detail }: { detail: ReportDetail }) {
 }
 
 function ReplayView({ runInfo }: { runInfo: RunInfo }) {
+  const { mode } = useOutletContext<ShellContext>();
   const equityApi = useApi(() => api.equity(runInfo.id), `res-eq:${runInfo.id}`);
   const tradesApi = useApi(() => api.trades(runInfo.id), `res-tr:${runInfo.id}`);
   const [outcomeFilter, setOutcomeFilter] = useState<string>("all");
@@ -533,7 +536,7 @@ function ReplayView({ runInfo }: { runInfo: RunInfo }) {
             <Group gap="xs">
               <Title order={3}>{runInfo.label}</Title>
               <Badge variant="light" color="indigo">
-                {runInfo.kind === "replay" ? "Practice run" : "Live desk"}
+                {runInfo.kind === "replay" ? runWords(mode).title : "Live desk"}
               </Badge>
             </Group>
           </Group>
@@ -724,7 +727,8 @@ function ReplayView({ runInfo }: { runInfo: RunInfo }) {
 export function ResultsPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { runs } = useOutletContext<ShellContext>();
+  const { runs, mode } = useOutletContext<ShellContext>();
+  const words = runWords(mode);
   const reportsApi = useApi(api.reports, "results-reports");
   const reports = reportsApi.state.status === "ready" ? reportsApi.state.data : [];
 
@@ -747,7 +751,7 @@ export function ResultsPage() {
         <Stack gap={4}>
           <Title order={2}>Results</Title>
           <Text c="dimmed" size="sm">
-            See whether each test or practice run made or lost money, and why every trade happened.
+            See whether each test or {words.lower} made or lost money, and why every trade happened.
           </Text>
         </Stack>
 
@@ -762,7 +766,7 @@ export function ResultsPage() {
           }}
           data={[
             { label: `History tests (${reports.length})`, value: "report" },
-            { label: `Practice runs (${runs.length})`, value: "run" },
+            { label: `${words.plural} (${runs.length})`, value: "run" },
             { label: "Activity", value: "activity" },
           ]}
         />
@@ -808,18 +812,18 @@ export function ResultsPage() {
         )
       ) : runs.length === 0 ? (
         <Empty
-          title="No practice runs yet"
-          actionLabel="Start a practice run"
+          title={`No ${words.lowerPlural} yet`}
+          actionLabel={`Start a ${words.lower}`}
           onAction={() => {
             void navigate("/strategies");
           }}
         >
-          A practice run replays the full desk with fake money and records every trade and decision.
+          {words.blurb} Every trade and decision is recorded.
         </Empty>
       ) : (
         <Stack gap="md">
           <Select
-            label="Choose a practice run"
+            label={`Choose a ${words.lower}`}
             maw={420}
             value={selectedRunId}
             onChange={(v) => {
@@ -827,14 +831,14 @@ export function ResultsPage() {
             }}
             data={runs.map((r) => ({
               value: r.id,
-              label: `${r.label} (${r.kind === "replay" ? "practice run" : "desk"}) · ${r.trades} trades`,
+              label: `${r.label} (${r.kind === "replay" ? words.lower : "desk"}) · ${r.trades} trades`,
             }))}
           />
           {activeRun ? (
             <ReplayView runInfo={activeRun} />
           ) : (
             <Empty actionLabel="Go to Strategies" onAction={() => void navigate("/strategies")}>
-              Pick a run above or start a new practice run.
+              Pick a run above or start a new {words.lower}.
             </Empty>
           )}
         </Stack>

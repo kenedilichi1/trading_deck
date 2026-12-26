@@ -52,6 +52,8 @@ export interface ShellContext {
   riskSettings: RiskSettingsView | null;
   deskStatus: DeskStatus;
   deskStatusText: string;
+  /** The account mode every piece of mode-dependent wording keys off. */
+  mode: AccountMode;
   reloadOverview: () => void;
   reloadRuns: () => void;
   reloadRisk: () => void;
@@ -127,7 +129,6 @@ function deriveStatus(
   risk: RiskSettingsView | null,
   mode: AccountMode,
 ): { status: DeskStatus; text: string } {
-  const modeText = mode === "live" ? "real money" : "demo";
 
   if (overview?.kill_switch.engaged) {
     const why = overview.kill_switch.reason
@@ -168,7 +169,10 @@ function deriveStatus(
           : "custom";
   return {
     status: "ready",
-    text: `Ready: practising on ${modeText} with ${presetLabel} limits.`,
+    text:
+      mode === "live"
+        ? `Ready: live on real money with ${presetLabel} limits.`
+        : `Ready: practising on demo with ${presetLabel} limits.`,
   };
 }
 
@@ -352,7 +356,7 @@ export function Shell() {
             </Tooltip>
             <StatusChip status={status} />
             <Box visibleFrom="md">
-              <ActivityBadge />
+              <ActivityBadge mode={mode} />
             </Box>
             <Button
               variant="default"
@@ -428,6 +432,7 @@ export function Shell() {
                     riskSettings,
                     deskStatus: status,
                     deskStatusText: text,
+                  mode,
                     reloadOverview: overviewApi.reload,
                     reloadRuns: runsApi.reload,
                     reloadRisk: riskApi.reload,

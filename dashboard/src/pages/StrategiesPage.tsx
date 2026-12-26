@@ -25,6 +25,8 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useState } from "react";
+import type { AccountMode } from "../api/types";
+import { runWords } from "../lib/mode";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { api } from "../api/client";
 import type { StrategyEntry } from "../api/types";
@@ -39,11 +41,13 @@ import { useApi } from "../lib/useApi";
 
 function RunStrategyModal({
   mode,
+  accountMode,
   strategy,
   defaultBalance,
   onClose,
 }: {
   mode: "backtest" | "replay";
+  accountMode: AccountMode;
   strategy: StrategyEntry;
   defaultBalance: number;
   onClose: () => void;
@@ -56,6 +60,7 @@ function RunStrategyModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const meta = strategyMeta(strategy.name);
+  const words = runWords(accountMode);
 
   const dataApi = useApi(() => api.dataStatus(pair), `modal-data:${pair}`);
   const storedRange =
@@ -103,7 +108,7 @@ function RunStrategyModal({
         });
         notifications.show({
           color: "indigo",
-          title: `Starting practice run`,
+          title: `Starting ${words.lower}`,
           message: `${meta.title} is replaying ${pairLabel(pair)} with ${formatDollars(Number(balance))}.`,
         });
       }
@@ -120,13 +125,13 @@ function RunStrategyModal({
     <Modal
       opened
       onClose={onClose}
-      title={mode === "backtest" ? `Test ${meta.title} on history` : `Practice run: ${meta.title}`}
+      title={mode === "backtest" ? `Test ${meta.title} on history` : `${words.title}: ${meta.title}`}
     >
       <Stack gap="md">
         <Text size="sm" c="dimmed">
           {mode === "backtest"
             ? "Runs quickly on saved price history to show if this idea made or lost money."
-            : "Simulates the entire trading desk bar-by-bar—including every safety check and decision reason—using fake money."}
+            : `Replays the entire trading desk bar by bar, including every safety check and decision reason. ${accountMode === "demo" ? "It uses fake money." : "It places no orders and never touches your account."}`}
         </Text>
 
         {noData ? (
@@ -192,7 +197,7 @@ function RunStrategyModal({
 
         {mode === "replay" && (
           <NumberInput
-            label="Practice starting balance (USD)"
+            label={words.balanceLabel}
             prefix="$"
             min={1}
             thousandSeparator=","
@@ -221,7 +226,7 @@ function RunStrategyModal({
               void submit();
             }}
           >
-            {mode === "backtest" ? "Start test" : "Start practice run"}
+            {mode === "backtest" ? "Start test" : `Start ${words.lower}`}
           </Button>
         </Group>
       </Stack>
@@ -232,7 +237,7 @@ function RunStrategyModal({
 export function StrategiesPage() {
   const navigate = useNavigate();
   const { active: hasSession } = useSession();
-  const { riskSettings } = useOutletContext<ShellContext>();
+  const { riskSettings, mode } = useOutletContext<ShellContext>();
   const { balance } = usePreferences();
   const { state } = useApi(api.strategies, "strategies");
 
@@ -273,7 +278,7 @@ export function StrategiesPage() {
             <HelpTip text={GLOSSARY.backtest} label="What is a history test?" />
           </Group>
           <Text c="dimmed" size="sm">
-            Pick an idea to test on past prices or run in a full practice simulation.
+            Pick an idea to test on past prices or replay in a full {runWords(mode).lower}.
           </Text>
         </Stack>
         <Button
@@ -413,7 +418,7 @@ export function StrategiesPage() {
                               setModal({ mode: "replay", entry });
                             }}
                           >
-                            Practice run
+                            {runWords(mode).title}
                           </Button>
                         </Group>
                         {entry.name && (
@@ -462,6 +467,7 @@ export function StrategiesPage() {
       {modal && (
         <RunStrategyModal
           mode={modal.mode}
+          accountMode={mode}
           strategy={modal.entry}
           defaultBalance={balance}
           onClose={() => {

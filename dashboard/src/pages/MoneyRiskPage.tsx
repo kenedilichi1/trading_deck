@@ -282,7 +282,7 @@ function HistorySection({ version, balance }: { version: number; balance: number
 
 export function MoneyRiskPage() {
   const { active: hasSession } = useSession();
-  const { reloadRisk } = useOutletContext<ShellContext>();
+  const { reloadRisk, mode } = useOutletContext<ShellContext>();
   const { prefs, balance, save: savePrefs } = usePreferences();
 
   const [version, setVersion] = useState(0);
@@ -584,7 +584,7 @@ export function MoneyRiskPage() {
             </Stack>
 
             {/* Live reality check */}
-            <RealityCheckCard balance={effectiveBalance} riskPct={perTradePct} />
+            <RealityCheckCard balance={effectiveBalance} riskPct={perTradePct} mode={mode} />
 
             {error && !preview && (
               <Alert color="red" variant="light" role="alert">
@@ -796,7 +796,7 @@ export function MoneyRiskPage() {
                   • Every order must include a stop-loss — this can never be turned off.
                 </Text>
                 <Text size="xs" c="dimmed">
-                  • Account mode (Demo / Live) cannot be switched from the dashboard.
+                  • Whether the desk trades real money is set by hand in the safety settings file, never from the dashboard.
                 </Text>
                 <Text size="xs" c="dimmed">
                   • Severe market shocks always block new trades automatically.

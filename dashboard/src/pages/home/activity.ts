@@ -1,5 +1,7 @@
 import type { Job, ReportSummary } from "../../api/types";
-import { JOB_PLAIN_NAME } from "../../components/ActivityMonitor";
+import { jobName } from "../../components/ActivityMonitor";
+import type { AccountMode } from "../../api/types";
+import { runWords } from "../../lib/mode";
 import { pairLabel, spanWords, strategyMeta } from "../../lib/plainEnglish";
 import { formatDollars } from "../../lib/riskMath";
 
@@ -8,8 +10,8 @@ const outcome = (n: number) =>
   n >= 0 ? `made ${dollars(n)}` : `lost ${dollars(n)}`;
 
 /** One plain sentence for a finished or running job. */
-export function activitySentence(job: Job): string {
-  const name = JOB_PLAIN_NAME[job.kind];
+export function activitySentence(job: Job, mode: AccountMode | null): string {
+  const name = jobName(job.kind, mode);
   if (job.kind === "data_fetch" && job.result?.kind === "data_fetch") {
     const r = job.result;
     return `Downloaded ${pairLabel(r.symbol)} (${r.fetched.length} days)${r.failed.length === 0 ? " ✓" : `, ${r.failed.length} failed`}`;
@@ -20,7 +22,7 @@ export function activitySentence(job: Job): string {
       return `Test of ${strategyMeta(first.strategy).title} finished: ${outcome(first.metrics.net_pnl)}`;
   }
   if (job.kind === "replay" && job.result?.kind === "replay") {
-    return `Practice run of ${strategyMeta(job.result.strategy).title} finished: ${outcome(Number(job.result.net_pnl))}`;
+    return `${runWords(mode).title} of ${strategyMeta(job.result.strategy).title} finished: ${outcome(Number(job.result.net_pnl))}`;
   }
   if (job.status === "running") return `${name} is running…`;
   if (job.status === "failed") return `${name} stopped with an error`;

@@ -294,7 +294,7 @@ export function DataPage() {
       <Stack gap={4}>
         <Title order={2}>Market data</Title>
         <Text c="dimmed" size="sm">
-          Price history used for testing and practice runs. Press Update to fetch what is missing and
+          Price history used for testing and replays of the desk. Press Update to fetch what is missing and
           keep bars in sync automatically.
         </Text>
       </Stack>

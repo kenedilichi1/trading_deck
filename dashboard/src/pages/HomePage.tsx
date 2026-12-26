@@ -27,6 +27,7 @@ import type { ShellContext } from "../components/Shell";
 import { Money, RelativeTime } from "../components/ui/Numbers";
 import { Stat } from "../components/ui/Layout";
 import { GLOSSARY, shortDateTime } from "../lib/plainEnglish";
+import { runWords } from "../lib/mode";
 import { usePreferences } from "../lib/preferences";
 import { dollarsFromPct, readNumericField } from "../lib/riskMath";
 import { useNow } from "../lib/useNow";
@@ -58,6 +59,7 @@ export function HomePage() {
     riskSettings,
     deskStatus,
     deskStatusText,
+    mode,
   } = useOutletContext<ShellContext>();
   const { balance: prefBalance } = usePreferences();
 
@@ -115,7 +117,7 @@ export function HomePage() {
     },
     {
       done: hasReplay,
-      label: "Start a practice run",
+      label: `Start a ${runWords(mode).lower}`,
       to: "/strategies",
       icon: IconPlayerPlay,
     },
@@ -322,7 +324,7 @@ export function HomePage() {
                   <Stack key={job.id} gap={4}>
                     {idx > 0 && <Divider />}
                     <Group justify="space-between" wrap="nowrap">
-                      <Text size="sm">{activitySentence(job)}</Text>
+                      <Text size="sm">{activitySentence(job, mode)}</Text>
                       <Badge
                         size="xs"
                         variant="light"

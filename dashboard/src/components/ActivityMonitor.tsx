@@ -4,18 +4,23 @@ import { IconActivity, IconCheck, IconX } from "@tabler/icons-react";
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import { ACTIVE_STATUSES, type Job } from "../api/types";
+import { ACTIVE_STATUSES, type AccountMode, type Job } from "../api/types";
+import { runWords } from "../lib/mode";
 import { useApi } from "../lib/useApi";
 
-export const JOB_PLAIN_NAME: Record<Job["kind"], string> = {
+const JOB_NAMES: Record<Exclude<Job["kind"], "replay">, string> = {
   data_fetch: "Market data download",
   data_import: "Market data import",
   rebuild_bars: "Price bar repair",
   strategy_validate: "Strategy check",
   backtest: "History test",
-  replay: "Practice run",
   intelligence_refresh: "News & macro refresh",
 };
+
+/** What a job is called on screen. A replay is a "practice run" on demo and a "simulation" when Live. */
+export function jobName(kind: Job["kind"], mode: AccountMode | null): string {
+  return kind === "replay" ? runWords(mode).title : JOB_NAMES[kind];
+}
 
 export const isJobActive = (job: Job): boolean => ACTIVE_STATUSES.includes(job.status);
 
@@ -35,7 +40,7 @@ function jobStatusText(job: Job): string {
 }
 
 /** Top-bar badge showing background tasks, plus toast notices when a task finishes or fails. */
-export function ActivityBadge() {
+export function ActivityBadge({ mode }: { mode: AccountMode | null }) {
   const navigate = useNavigate();
   const prevStatus = useRef<Map<string, Job["status"]>>(new Map());
   const { state } = useApi(
@@ -58,14 +63,14 @@ export function ActivityBadge() {
           notifications.show({
             color: "teal",
             icon: <IconCheck size={16} />,
-            title: `${JOB_PLAIN_NAME[job.kind]} finished`,
+            title: `${jobName(job.kind, mode)} finished`,
             message: "Open Results to see what happened.",
           });
         } else if (job.status === "failed") {
           notifications.show({
             color: "red",
             icon: <IconX size={16} />,
-            title: `${JOB_PLAIN_NAME[job.kind]} stopped`,
+            title: `${jobName(job.kind, mode)} stopped`,
             message: job.error ?? "Open Results → Activity to see what went wrong.",
           });
         }
@@ -115,7 +120,7 @@ export function ActivityBadge() {
               <Stack key={job.id} gap={4}>
                 <Group justify="space-between" wrap="nowrap">
                   <Text size="xs" fw={500} truncate>
-                    {JOB_PLAIN_NAME[job.kind]}
+                    {jobName(job.kind, mode)}
                   </Text>
                   <Badge
                     size="xs"
