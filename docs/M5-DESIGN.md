@@ -59,7 +59,7 @@ All non-negotiable rules hold:
 
 ## M5c — Runner & runbook
 
-1. **`src/desk/entrypoints/live_cli.py`:**
+1. **`src/desk/entrypoints/cli/live.py`:**
    - Registers `desk live` command (defaults to `--risk-config config/risk.yaml`, `--db runtime/desk.db`).
    - Fails closed if: risk policy invalid, kill switch engaged, `leverage.max_leverage` unset, or cTrader credentials missing/mismatched.
    - Connects `CTraderBroker` with host chosen strictly from `policy.account_mode`.

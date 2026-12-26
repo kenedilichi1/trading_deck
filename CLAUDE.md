@@ -37,12 +37,12 @@ strategies/
 src/desk/          the Python package (src layout), one folder per bounded context:
   shared/          kernel (Money, Price, Side, UTC time) + SQLite connection and migrations
   market_data/     instruments, quotes, bars
-  strategies/      signals; specs, blocks, validator (M1)
+  strategies/      signals; specs, blocks, validator (M1). No presentation: chart overlays live in entrypoints/api
   assessment/      bull/bear case, desk head (M4)
   risk/            risk policy + loader; risk manager (M2)
   trading/         orders, positions, fills; Broker port; paper broker; cTrader (M5)
   journal/         decisions; Journal port; SQLite journal
-  entrypoints/     CLI; API (M3). The only place that wires adapters together
+  entrypoints/     cli/ (the `desk` command), api/ (FastAPI: routes/, jobs/), runners/ (use cases both call). The only place that wires adapters together
   each context:    domain/ (pure, no I/O) · application/ (use cases, ports) · infrastructure/ (adapters)
 tests/             mirrors src/desk/ (tests/trading/domain/ tests src/desk/trading/domain/ ...); factories.py builds valid records
 dashboard/         React + lightweight-charts (M3)

@@ -8,8 +8,8 @@ One user today does not mean a small design. The structure has to allow more acc
 
 - **Ports and adapters for every external dependency.** Broker, journal storage, market data, news sources and the clock each sit behind a port (a `Protocol`) with swappable adapters. Paper becomes cTrader, SQLite becomes Postgres, and a scraper becomes a paid feed, each as a change in one place.
 - **Everything is keyed by account.** Fills, positions and (from M2) risk state carry an `account_id`, so several brokers and accounts, demo and live, can run side by side without their records colliding.
-- **Contexts talk through their public types only.** Import-linter enforces this in CI, so any context can later become its own service.
-- **Domain events from M2.** They are dispatched in-process at first, behind a small publisher port, so moving to a message queue later is an adapter change.
+- **Contexts depend downwards only.** Import-linter enforces the layer order in CI (see the context map), so a context never reaches up. Contexts do import each other's `domain` modules directly (a strategy's `Signal`, the risk `RiskPolicy`); that is deliberate for one process, and there is no separate public-API layer. Splitting a context into its own service later means putting a port in front of the types its callers use.
+- **An append-only event log.** Fills, loss-limit hits, kill-switch changes and reconciliations are written to the `events` table through an `EventRecorder` port. There is no publisher or message queue; adding one is an adapter behind that port.
 - **Deterministic core.** Time and data come in through ports, so the same code runs live, replays history, and backtests.
 
 Things added only when a real need appears: microservices, a message broker, Kubernetes. They cost money and attention now, and the seams above keep them cheap to add later.
@@ -33,17 +33,34 @@ Things added only when a real need appears: microservices, a message broker, Kub
 ### Context map
 
 ```
-entrypoints                      wires adapters into application services
+entrypoints                      delivery (CLI, HTTP) and the only place adapters are wired in
 operations                       runs the desk loop and replays over every context below
-journal                          records decisions and fills
-risk                             reads assessments, positions, account state
-assessment                       reads signals (and, from M4, intelligence scores)
-strategies | trading             independent of each other
+journal | research               journal records decisions and fills; research backtests and reviews
+risk                             the policy and the risk manager, which has the final say
+assessment                       the desk head: bull case, bear case, vetoes, size multiplier
+strategies | trading | intelligence   independent of each other
 market_data                      instruments, quotes, bars
 shared                           kernel: Money, Price, Side, UTC time; SQLite plumbing
 ```
 
-Each context may depend only on contexts below it. This is the first import-linter contract in `pyproject.toml`; `intelligence` and `research` slot in when they are created. `trading` knows nothing about why an order exists. The decision pipeline (signal → assessment → risk verdict → order → journal) is an application service, wired in `entrypoints`.
+Each context may depend only on contexts below it, and contexts on the same row know nothing of each other. This is the first import-linter contract in `pyproject.toml`. `trading` knows nothing about why an order exists. The decision pipeline (signal → assessment → risk verdict → order → journal) is an application service in `operations`, wired in `entrypoints`.
+
+### Inside `entrypoints`
+
+`entrypoints` is delivery, not a bounded context, but it has its own dependency direction, enforced by two more contracts:
+
+```
+entrypoints/
+  cli/        the `desk` command; each subcommand is a module. May start the API (`desk dashboard`)
+  api/        the dashboard's FastAPI app
+    app.py        wires routes, jobs and security together
+    routes/       one module per page or resource; thin, they call read models and use cases
+    jobs/         background jobs: models (what is asked, what is left), manager (the queue), runner
+    security.py, spec_paths.py, spec_views.py, chart_overlays.py    leaves the layers above share
+  runners/    the use cases the CLI and the job runner both call (backtest, replay, data, env)
+```
+
+`cli` may use `api`, `api` may use `runners`, never the reverse; inside `api`, `app` uses `routes`, `routes` use `jobs`, and nothing in `jobs` imports a route. Chart overlays (colours, line styles) are presentation, so they live here, not in a domain.
 
 ## Layers inside a context
 
@@ -68,7 +85,7 @@ A context gets a layer folder only when it has something to put in it.
 - **Aggregates** guard rules that span several changes. Examples: `Position` (`with_stop` only tightens and never removes the stop), and from M2 the `RiskBook` (daily/weekly P&L, peak equity, kill-switch state).
 - **Ports** (in `application/`): `Broker` (trading) and `Journal` (journal) today; market data, news sources, clock and event publisher as their milestones arrive.
 - **Money and sizes** are exact: `Money` and `Decimal` everywhere, rounded to the currency's minor unit when they hit a balance. Floats only for scores.
-- **Domain events** come in from M2, where the journal and alerts need them: `OrderFilled`, `StopLossHit`, `LossLimitBreached`, `KillSwitchEngaged`.
+- **Events** are recorded, not published: the `events` table keeps fills, loss-limit hits, kill-switch changes and reconciliations, written through the `EventRecorder` port.
 
 ## Ubiquitous language
 
