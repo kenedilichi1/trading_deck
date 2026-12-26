@@ -77,7 +77,7 @@ export function ActivityBadge({ mode }: { mode: AccountMode | null }) {
       }
       seen.set(job.id, job.status);
     }
-  }, [state]);
+  }, [state, mode]);
 
   return (
     <Popover width={320} position="bottom-end" shadow="md" withArrow>
