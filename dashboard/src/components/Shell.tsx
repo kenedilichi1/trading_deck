@@ -22,7 +22,7 @@ import {
 } from "@tabler/icons-react";
 import { Suspense, useEffect, useRef } from "react";
 import { Link, Outlet, useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
+import { api, type CTraderAccountView } from "../api/client";
 import type {
   AccountMode,
   Overview,
@@ -40,6 +40,7 @@ import { KillSwitchControl } from "./shell/KillSwitchControl";
 import { Sidebar } from "./shell/Sidebar";
 import { Loading } from "./States";
 import { FreshnessChip, StatusChip, type DeskStatusKind } from "./ui/Chips";
+import { describeBalance } from "../lib/balance";
 import { describeFetchAge } from "../lib/freshness";
 import { useNow } from "../lib/useNow";
 
@@ -56,6 +57,9 @@ export interface ShellContext {
   deskStatusText: string;
   /** The account mode every piece of mode-dependent wording keys off. */
   mode: AccountMode;
+  /** The broker account when connected (one shared fetch), and whether it is still loading. */
+  broker: CTraderAccountView | null;
+  brokerLoading: boolean;
   reloadOverview: () => void;
   reloadRuns: () => void;
   reloadRisk: () => void;
@@ -257,26 +261,19 @@ export function Shell() {
   }, [live]);
 
   // Where the balance comes from matters: the broker's figure, a practice run's, or the owner's plan.
-  const balanceSource: "broker" | "run" | "planned" =
-    broker?.balance != null
-      ? "broker"
-      : overview?.balance != null
-        ? "run"
-        : "planned";
-  const balanceNumber =
-    balanceSource === "broker"
-      ? Number(broker?.balance)
-      : balanceSource === "run"
-        ? Number(overview?.balance)
-        : prefBalance;
-  const displayBalance = formatDollars(balanceNumber, {
-    exact: balanceNumber < 1000,
+  const balanceInfo = describeBalance({
+    broker,
+    runBalance: overview?.balance != null ? Number(overview.balance) : null,
+    planned: prefBalance,
+    brokerLoading: brokerApi.state.status === "loading",
   });
-  const balanceLabel = {
-    broker: "Balance at your broker",
-    run: "Balance of the run on screen",
-    planned: "Planned balance from your settings. Not connected to a broker.",
-  }[balanceSource];
+  const balanceSource = balanceInfo.source;
+  const displayBalance = formatDollars(balanceInfo.amount, {
+    exact: balanceInfo.amount < 1000,
+  });
+  const balanceLabel = [balanceInfo.hint, balanceInfo.note]
+    .filter(Boolean)
+    .join(". ");
 
   const clock = useNow(15_000);
   const balanceFreshness =
@@ -451,6 +448,8 @@ export function Shell() {
                     deskStatus: status,
                     deskStatusText: text,
                     mode,
+                    broker,
+                    brokerLoading: brokerApi.state.status === "loading",
                     reloadOverview: overviewApi.reload,
                     reloadRuns: runsApi.reload,
                     reloadRisk: riskApi.reload,
