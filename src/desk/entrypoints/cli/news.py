@@ -8,13 +8,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from desk.entrypoints.runners.snapshot import snapshot_settings
+from desk.entrypoints.runners.intelligence import (
+    default_cot_feeds,
+    default_news_feeds,
+    default_rate_feeds,
+    snapshot_settings,
+)
 from desk.intelligence.application.ingest import refresh_intelligence, snapshot_for_pair
 from desk.intelligence.application.ports import CotFeed, NewsFeed, RateFeed
 from desk.intelligence.infrastructure.calendar_io import parse_calendar_csv, parse_calendar_json
-from desk.intelligence.infrastructure.cot_feed import CFTC_FIN_FUT_URL, HttpCftcCotFeed
-from desk.intelligence.infrastructure.rate_feeds import FredRateFeed, parse_rates_csv
-from desk.intelligence.infrastructure.rss_feeds import ecb_press_feed, fed_press_feed
+from desk.intelligence.infrastructure.rate_feeds import parse_rates_csv
 from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import RiskPolicyError, load_risk_policy
@@ -25,29 +28,14 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _default_news_feeds() -> tuple[NewsFeed, ...]:
-    return (fed_press_feed(), ecb_press_feed())
-
-
-def _default_rate_feeds() -> tuple[RateFeed, ...]:
-    return (
-        FredRateFeed(currency="USD", series_id="DFF"),
-        FredRateFeed(currency="EUR", series_id="ECBDFR"),
-    )
-
-
-def _default_cot_feeds() -> tuple[CotFeed, ...]:
-    return (HttpCftcCotFeed(url=CFTC_FIN_FUT_URL),)
-
-
 def register(
     subparsers: Any,  # argparse's _SubParsersAction, which has no public type
     *,
     policy_loader: Callable[[], RiskPolicy] = load_risk_policy,
     clock: Callable[[], datetime] = _utc_now,
-    news_feeds_factory: Callable[[], Sequence[NewsFeed]] = _default_news_feeds,
-    rate_feeds_factory: Callable[[], Sequence[RateFeed]] = _default_rate_feeds,
-    cot_feeds_factory: Callable[[], Sequence[CotFeed]] = _default_cot_feeds,
+    news_feeds_factory: Callable[[], Sequence[NewsFeed]] = default_news_feeds,
+    rate_feeds_factory: Callable[[], Sequence[RateFeed]] = default_rate_feeds,
+    cot_feeds_factory: Callable[[], Sequence[CotFeed]] = default_cot_feeds,
 ) -> None:
     cli = _NewsCli(
         policy_loader=policy_loader,

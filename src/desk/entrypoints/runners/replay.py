@@ -23,8 +23,8 @@ from desk.assessment.infrastructure.config_file import (
     AssessmentConfigError,
     load_assessment_config,
 )
+from desk.entrypoints.runners.intelligence import snapshot_settings
 from desk.entrypoints.runners.progress import SILENT, Cancelled, Reporter, RunFailed
-from desk.entrypoints.runners.snapshot import snapshot_settings
 from desk.intelligence.application.ingest import snapshot_for_pair
 from desk.intelligence.application.market_events import IntelligenceMarketEvents
 from desk.intelligence.application.rate_series import align_rate_differential

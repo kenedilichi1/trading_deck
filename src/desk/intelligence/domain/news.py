@@ -136,7 +136,9 @@ _EVENT_TAG_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bpolicy\s+rate\b",
             r"\bdeposit\s+facility\b",
             r"\bfed\s+funds\b",
-            r"\bmonetary\s+policy\s+decision\b",
+            r"\bmonetary\s+policy\s+(decisions?|statement)\b",
+            r"\bfomc\s+statement\b",
+            r"\bimplementation\s+note\b",
             r"\b(holds|keeps|raises|cuts)\s+rates?\b",
         )
     ),
@@ -338,8 +340,17 @@ def make_item_id(source: str, external_key: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _extract_currencies(text: str) -> tuple[str, ...]:
-    found: set[str] = set()
+# An official feed speaks for one currency, whatever its titles happen to mention: the ECB's
+# "Monetary policy decisions" never says "euro". Keyed by the source name the feed reports.
+_ISSUER_CURRENCIES: dict[str, tuple[str, ...]] = {
+    "ecb_rss": ("EUR",),
+    "fed_rss": ("USD",),
+    "fed_speech": ("USD",),
+}
+
+
+def _extract_currencies(text: str, source: str = "") -> tuple[str, ...]:
+    found: set[str] = set(_ISSUER_CURRENCIES.get(source.strip().lower(), ()))
     for currency, patterns in _CURRENCY_PATTERNS.items():
         if any(pattern.search(text) for pattern in patterns):
             found.add(currency)
@@ -393,11 +404,7 @@ def classify_news(
     url: str = "",
 ) -> NewsItem:
     """Deterministically tag currencies, event lexicon, hawkish/dovish tone, and severity."""
-    combined = f"{title}\n{summary}".strip()
-    currencies = _extract_currencies(combined)
-    event_tags = _extract_event_tags(combined)
-    tone_score = _score_tone(combined)
-    severity = _classify_severity(combined, event_tags)
+    currencies, event_tags, tone_score, severity = _classification(source, title, summary)
     return NewsItem(
         item_id=make_item_id(source, external_key),
         source=source,
@@ -410,6 +417,36 @@ def classify_news(
         event_tags=event_tags,
         tone_score=tone_score,
         severity=severity,
+    )
+
+
+def _classification(
+    source: str, title: str, summary: str
+) -> tuple[tuple[str, ...], tuple[str, ...], float, NewsSeverity]:
+    combined = f"{title}\n{summary}".strip()
+    event_tags = _extract_event_tags(combined)
+    return (
+        _extract_currencies(combined, source),
+        event_tags,
+        _score_tone(combined),
+        _classify_severity(combined, event_tags),
+    )
+
+
+def reclassify_news(item: NewsItem) -> NewsItem:
+    """`item` with its currencies, tags, tone and severity worked out again by today's rules.
+
+    Everything else about it, its id and when it was fetched included, stays as it was."""
+    currencies, event_tags, tone_score, severity = _classification(
+        item.source, item.title, item.summary
+    )
+    return item.model_copy(
+        update={
+            "currencies": currencies,
+            "event_tags": event_tags,
+            "tone_score": tone_score,
+            "severity": severity,
+        }
     )
 
 

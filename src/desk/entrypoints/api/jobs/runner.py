@@ -29,6 +29,7 @@ from desk.entrypoints.api.jobs.models import (
 from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.spec_views import spec_file_view
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
+from desk.entrypoints.runners.intelligence import default_intelligence_feeds
 from desk.entrypoints.runners.progress import Reporter
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
@@ -40,9 +41,6 @@ from desk.entrypoints.runners.research import (
 )
 from desk.intelligence.application.ingest import refresh_intelligence
 from desk.intelligence.application.ports import CotFeed, NewsFeed, RateFeed
-from desk.intelligence.infrastructure.cot_feed import CFTC_FIN_FUT_URL, HttpCftcCotFeed
-from desk.intelligence.infrastructure.rate_feeds import FredRateFeed
-from desk.intelligence.infrastructure.rss_feeds import ecb_press_feed, fed_press_feed
 from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
@@ -55,19 +53,6 @@ FETCH_CHUNK_DAYS = 7  # a fetch is checked for cancelling, and reports progress,
 IntelligenceFeedsFactory = Callable[
     [], tuple[Sequence[NewsFeed], Sequence[RateFeed], Sequence[CotFeed]]
 ]
-
-
-def default_intelligence_feeds() -> tuple[
-    tuple[NewsFeed, ...], tuple[RateFeed, ...], tuple[CotFeed, ...]
-]:
-    return (
-        (fed_press_feed(), ecb_press_feed()),
-        (
-            FredRateFeed(currency="USD", series_id="DFF"),
-            FredRateFeed(currency="EUR", series_id="ECBDFR"),
-        ),
-        (HttpCftcCotFeed(url=CFTC_FIN_FUT_URL),),
-    )
 
 
 class DeskJobRunner:

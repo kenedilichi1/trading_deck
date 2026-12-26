@@ -11,6 +11,7 @@ from desk.entrypoints import cli
 from desk.entrypoints.cli import news as cli_news
 from desk.entrypoints.cli import replay as replay_cli
 from desk.entrypoints.cli import research as research_cli
+from desk.entrypoints.runners.intelligence import default_cot_feeds
 from desk.intelligence.domain.calendar import CalendarEvent, make_event_id
 from desk.intelligence.domain.macro import CotObservation, RateObservation
 from desk.intelligence.domain.news import NewsItem, classify_news
@@ -632,7 +633,7 @@ def test_backtest_rejects_carry_strategy_when_one_pair_currency_missing_from_rat
 def test_cli_news_uses_official_socrata_cftc_url() -> None:
     from desk.intelligence.infrastructure import cot_feed
 
-    feeds = cli_news._default_cot_feeds()
+    feeds = default_cot_feeds()
     assert len(feeds) == 1
     feed = feeds[0]
     assert isinstance(feed, cot_feed.HttpCftcCotFeed)
