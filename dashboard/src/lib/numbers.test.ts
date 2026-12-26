@@ -12,16 +12,28 @@ describe("pipSize", () => {
 
 describe("splitPrice", () => {
   it("keeps the pip digits big and the fractional pip small", () => {
-    expect(splitPrice("1.10234", 5, "EURUSD")).toEqual({ head: "1.1023", pipette: "4" });
-    expect(splitPrice(151.234, 3, "USDJPY")).toEqual({ head: "151.23", pipette: "4" });
+    expect(splitPrice("1.10234", 5, "EURUSD")).toEqual({
+      head: "1.1023",
+      pipette: "4",
+    });
+    expect(splitPrice(151.234, 3, "USDJPY")).toEqual({
+      head: "151.23",
+      pipette: "4",
+    });
   });
 
   it("has no small digit when the price has no fractional pip", () => {
-    expect(splitPrice("1.1023", 4, "EURUSD")).toEqual({ head: "1.1023", pipette: "" });
+    expect(splitPrice("1.1023", 4, "EURUSD")).toEqual({
+      head: "1.1023",
+      pipette: "",
+    });
   });
 
   it("pads to the precision so trailing zeros stay visible", () => {
-    expect(splitPrice("1.1", 5, "EURUSD")).toEqual({ head: "1.1000", pipette: "0" });
+    expect(splitPrice("1.1", 5, "EURUSD")).toEqual({
+      head: "1.1000",
+      pipette: "0",
+    });
   });
 });
 

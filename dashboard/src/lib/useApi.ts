@@ -44,15 +44,27 @@ export function useApi<T>(
     latest
       .current()
       .then((data) => {
-        if (current) setSettled({ key: requestKey, state: { status: "ready", data }, at: Date.now() });
+        if (current)
+          setSettled({
+            key: requestKey,
+            state: { status: "ready", data },
+            at: Date.now(),
+          });
       })
       .catch((error: unknown) => {
-        const message = error instanceof ApiError ? error.message : String(error);
+        const message =
+          error instanceof ApiError ? error.message : String(error);
         if (!current) return;
         setSettled((previous) =>
-          polling && previous?.key === requestKey && previous.state.status === "ready"
+          polling &&
+          previous?.key === requestKey &&
+          previous.state.status === "ready"
             ? { ...previous } // keep what is on screen, and keep refreshing
-            : { key: requestKey, state: { status: "error", message }, at: Date.now() },
+            : {
+                key: requestKey,
+                state: { status: "error", message },
+                at: Date.now(),
+              },
         );
       });
     return () => {
@@ -63,7 +75,8 @@ export function useApi<T>(
   useEffect(() => {
     if (settled?.state.status !== "ready") return;
     const rule = latestRefresh.current;
-    const delay = typeof rule === "function" ? rule(settled.state.data) : (rule ?? null);
+    const delay =
+      typeof rule === "function" ? rule(settled.state.data) : (rule ?? null);
     if (delay === null) return;
     const timer = setTimeout(() => {
       setPoll((n) => n + 1);

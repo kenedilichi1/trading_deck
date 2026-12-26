@@ -102,4 +102,21 @@ describe("CandleChart", () => {
     expect(drawn.series.filter((s) => s.kind === "line")).toHaveLength(1);
     expect(drawn.series[1]?.data).toHaveLength(2);
   });
+
+  it("draws session bands as a background column series, one coloured column per bar", () => {
+    const sessions = [
+      { time: "2026-12-01T10:00:00Z", value: 1, color: "rgba(250, 176, 5, 0.13)" },
+      { time: "2026-12-01T10:15:00Z", value: 1, color: "transparent" },
+    ];
+    render(<CandleChart bars={BARS} sessions={sessions} label="EURUSD chart" />);
+    const bands = drawn.series.find((x) => x.kind === "histogram");
+    expect(bands).toBeDefined();
+    expect(bands?.data).toHaveLength(2);
+    expect((bands?.data[0] as { color: string }).color).toBe("rgba(250, 176, 5, 0.13)");
+  });
+
+  it("draws no session series when there are no bands", () => {
+    render(<CandleChart bars={BARS} label="EURUSD chart" />);
+    expect(drawn.series.some((x) => x.kind === "histogram")).toBe(false);
+  });
 });

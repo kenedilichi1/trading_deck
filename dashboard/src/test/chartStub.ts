@@ -36,6 +36,7 @@ export function resetDrawn(): void {
 export const CandlestickSeries = { kind: "candlestick" };
 export const AreaSeries = { kind: "area" };
 export const LineSeries = { kind: "line" };
+export const HistogramSeries = { kind: "histogram" };
 export const ColorType = { Solid: "solid" };
 export const LineStyle = { Solid: 0, Dotted: 1, Dashed: 2 };
 
@@ -74,6 +75,9 @@ export function createChart(): unknown {
           record.priceLines = record.priceLines.filter((l) => l !== line);
         },
       };
+    },
+    priceScale() {
+      return { applyOptions() {} };
     },
     removeSeries() {
       drawn.removedSeries += 1;

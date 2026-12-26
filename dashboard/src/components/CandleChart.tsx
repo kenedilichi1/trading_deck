@@ -2,6 +2,7 @@ import {
   CandlestickSeries,
   createChart,
   createSeriesMarkers,
+  HistogramSeries,
   LineSeries,
   LineStyle,
   type IChartApi,
@@ -23,6 +24,12 @@ export interface ChartMarker {
   shape: "arrowUp" | "arrowDown" | "circle";
   color: string;
   text: string;
+}
+
+export interface SessionBand {
+  time: string;
+  value: number;
+  color: string;
 }
 
 export interface ChartLine {
@@ -67,18 +74,31 @@ export function CandleChart(props: {
   markers?: ChartMarker[];
   lines?: ChartLine[];
   overlays?: ChartOverlay[];
+  /** Background columns that shade trading sessions: one coloured column per bar. */
+  sessions?: SessionBand[];
   precision?: number;
   height?: number;
   title?: string;
   label: string;
 }) {
-  const { bars, markers, lines, overlays, precision = 5, height = 380, title, label } = props;
+  const {
+    bars,
+    markers,
+    lines,
+    overlays,
+    sessions,
+    precision = 5,
+    height = 380,
+    title,
+    label,
+  } = props;
   const host = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const overlaySeriesRef = useRef<ISeriesApi<"Line">[]>([]);
+  const sessionSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const hasFittedRef = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [hovered, setHovered] = useState<OhlcReadout | null>(null);
@@ -103,7 +123,10 @@ export function CandleChart(props: {
     const element = host.current;
     if (element === null) return;
     const colors = chartColors();
-    const chart = createChart(element, { ...chartOptions(), height: effectiveHeight });
+    const chart = createChart(element, {
+      ...chartOptions(),
+      height: effectiveHeight,
+    });
     const series = chart.addSeries(CandlestickSeries, {
       upColor: colors.up,
       downColor: colors.down,
@@ -161,6 +184,7 @@ export function CandleChart(props: {
       chart.unsubscribeCrosshairMove(onCrosshair);
       priceLinesRef.current = [];
       overlaySeriesRef.current = [];
+      sessionSeriesRef.current = null;
       markersRef.current = null;
       seriesRef.current = null;
       chartRef.current = null;
@@ -262,6 +286,33 @@ export function CandleChart(props: {
     });
   }, [overlays]);
 
+  // 8. Shade trading sessions behind the candles (an invisible scale that always spans the full height).
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    if (sessionSeriesRef.current) {
+      chart.removeSeries(sessionSeriesRef.current);
+      sessionSeriesRef.current = null;
+    }
+    if (!sessions || sessions.length === 0) return;
+    const series = chart.addSeries(HistogramSeries, {
+      priceScaleId: "sessions",
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    chart
+      .priceScale("sessions")
+      .applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+    series.setData(
+      sessions.map((b) => ({
+        time: seconds(b.time),
+        value: b.value,
+        color: b.color,
+      })),
+    );
+    sessionSeriesRef.current = series;
+  }, [sessions]);
+
   return (
     <div className="candle-chart-shell">
       <div
@@ -276,16 +327,31 @@ export function CandleChart(props: {
           marginBottom: "0.35rem",
         }}
       >
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            alignItems: "center",
+          }}
+        >
           {title ? <strong>{title}</strong> : null}
           {readout ? (
             <span style={{ fontVariantNumeric: "tabular-nums", opacity: 0.85 }}>
-              O {readout.open.toFixed(precision)} · H {readout.high.toFixed(precision)} · L{" "}
-              {readout.low.toFixed(precision)} · C {readout.close.toFixed(precision)}
+              O {readout.open.toFixed(precision)} · H{" "}
+              {readout.high.toFixed(precision)} · L{" "}
+              {readout.low.toFixed(precision)} · C{" "}
+              {readout.close.toFixed(precision)}
             </span>
           ) : null}
           {overlays && overlays.length > 0 ? (
-            <span style={{ display: "inline-flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <span
+              style={{
+                display: "inline-flex",
+                gap: "0.5rem",
+                flexWrap: "wrap",
+              }}
+            >
               {overlays.map((o) => (
                 <span key={o.id} style={{ color: o.color, fontWeight: 500 }}>
                   ● {o.label}
