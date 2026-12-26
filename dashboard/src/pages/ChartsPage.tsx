@@ -1,28 +1,22 @@
-import { Alert, Button, Card, Group, Stack, Text } from "@mantine/core";
+import { Stack } from "@mantine/core";
 import { useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { api, type ChartBarsQuery, type LiveTimeframe } from "@/api/client";
-import {
-  CandleChart,
-  type ChartMarker,
-  type ChartOverlay,
-} from "@/components/CandleChart";
-import { ErrorNote, Loading } from "@/components/States";
+import { type ChartMarker, type ChartOverlay } from "@/components/CandleChart";
 import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
 import { strategyMeta } from "@/lib/plainEnglish";
 import { sessionBands } from "@/lib/sessions";
 import { useNow } from "@/lib/useNow";
 import { useApi } from "@/lib/useApi";
+import { LivePanel } from "./charts/LivePanel";
+import { StoredPanel } from "./charts/StoredPanel";
 import { ChartHeader } from "./charts/ChartHeader";
 import { LiveControls, StoredControls } from "./charts/ChartControls";
-import { EventList } from "./charts/EventList";
 import {
   LIVE_TIMEFRAMES,
   STORED_TIMEFRAMES,
-  formatBarTime,
   initialChartState,
 } from "./charts/helpers";
-import { ReplayControls } from "./charts/ReplayControls";
 import { StrategyCard } from "./charts/StrategyCard";
 import { useChartOverlays } from "./charts/useChartOverlays";
 import { useLiveChart } from "./charts/useLiveChart";
@@ -58,7 +52,6 @@ const toOverlays = (
 export function ChartsPage({
   defaultMode = "live",
 }: { defaultMode?: "stored" | "live" } = {}) {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initial = initialChartState(searchParams);
 
@@ -270,97 +263,30 @@ export function ChartsPage({
       />
 
       {mode === "live" ? (
-        <>
-          {live.loading && <Loading />}
-          {live.error && (
-            <ErrorNote
-              message={live.error}
-              hint="The broker price feed is not answering right now (it is normal at the weekend). Switch to Stored History to see saved prices, or press Refresh later."
-            />
-          )}
-          {live.view?.warnings.map((w) => (
-            <Alert key={w} color="yellow" variant="light" title="cTrader feed">
-              <Text size="sm">{w}</Text>
-            </Alert>
-          ))}
-          {!live.loading && live.bars.length > 0 && (
-            <Card withBorder radius="md" p="md">
-              <CandleChart
-                bars={live.bars}
-                overlays={liveOverlays}
-                markers={allMarkers}
-                lines={overlays.lines}
-                sessions={sessionData}
-                sessionTimeframe={shownTimeframe}
-                precision={live.view?.precision ?? 5}
-                height={520}
-                title={`${symbol} · ${liveTimeframe}${live.view?.strategy ? ` · ${live.view.strategy}` : ""} · ${live.bars.length} bars (${formatBarTime(live.bars[0]?.time ?? "")} → ${formatBarTime(live.bars.at(-1)?.time ?? "")})`}
-                label={`${symbol} ${liveTimeframe} live price chart`}
-              />
-            </Card>
-          )}
-          {!live.loading && live.bars.length > 0 && (
-            <EventList events={overlays.events} />
-          )}
-        </>
+        <LivePanel
+          live={live}
+          symbol={symbol}
+          timeframe={liveTimeframe}
+          overlays={liveOverlays}
+          markers={allMarkers}
+          lines={overlays.lines}
+          events={overlays.events}
+          sessions={sessionData}
+        />
       ) : (
-        <>
-          {chartApi.state.status === "loading" && <Loading />}
-          {chartApi.state.status === "error" && (
-            <ErrorNote message={chartApi.state.message} />
-          )}
-          {data?.warnings.map((w) => (
-            <Alert key={w} color="yellow" variant="light" title="Heads up">
-              <Group justify="space-between" wrap="wrap">
-                <Text size="sm">{w}</Text>
-                {data.bars.length === 0 && (
-                  <Button
-                    size="xs"
-                    variant="light"
-                    onClick={() => {
-                      void navigate("/data");
-                    }}
-                  >
-                    Open Market data
-                  </Button>
-                )}
-              </Group>
-            </Alert>
-          ))}
-          {data && data.bars.length > 0 && (
-            <>
-              <Card withBorder radius="md" p="md">
-                <CandleChart
-                  bars={visibleBars}
-                  overlays={visibleOverlays}
-                  markers={allMarkers}
-                  lines={overlays.lines}
-                  sessions={sessionData}
-                  sessionTimeframe={shownTimeframe}
-                  precision={data.precision}
-                  height={480}
-                  title={`${data.symbol} · ${data.timeframe}${data.strategy ? ` · ${data.strategy}` : ""}`}
-                  label={`${data.symbol} ${data.timeframe} price chart`}
-                />
-              </Card>
-              <EventList events={overlays.events} />
-              <ReplayControls
-                playing={replay.playing}
-                speed={replay.speed}
-                onSpeed={replay.setSpeed}
-                cursor={replay.cursor}
-                effectiveCount={replay.effectiveCount}
-                totalBars={data.bars.length}
-                cutoffTime={cutoffTime}
-                onTogglePlay={replay.togglePlay}
-                onStep={replay.step}
-                onReset={replay.reset}
-                onShowAll={replay.showAll}
-                onSeek={replay.seek}
-              />
-            </>
-          )}
-        </>
+        <StoredPanel
+          state={chartApi.state}
+          data={data}
+          timeframe={shownTimeframe}
+          visibleBars={visibleBars}
+          overlays={visibleOverlays}
+          markers={allMarkers}
+          lines={overlays.lines}
+          events={overlays.events}
+          sessions={sessionData}
+          replay={replay}
+          cutoffTime={cutoffTime}
+        />
       )}
       {selectedStrategy && <StrategyCard strategy={selectedStrategy} />}
     </Stack>
