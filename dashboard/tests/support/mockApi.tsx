@@ -3,8 +3,8 @@ import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import { deskTheme } from "../theme";
-import { RUN_ID } from "./fixtures";
+import { deskTheme } from "@/theme";
+import { RUN_ID } from "@tests/support/fixtures";
 
 export interface Call {
   method: string;

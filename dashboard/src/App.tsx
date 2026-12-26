@@ -1,18 +1,21 @@
+import { lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import { PreferencesProvider } from "./lib/preferences";
 import { SessionProvider } from "./lib/session";
-import { ChartsPage } from "./pages/ChartsPage";
-import { DataPage } from "./pages/DataPage";
-import { DayReviewPage } from "./pages/DayReviewPage";
-import { GetStartedPage } from "./pages/GetStartedPage";
-import { HomePage } from "./pages/HomePage";
-import { MoneyRiskPage } from "./pages/MoneyRiskPage";
-import { NewsPage } from "./pages/News";
-import { ResearchLabPage } from "./pages/ResearchLabPage";
-import { ResultsPage } from "./pages/ResultsPage";
-import { SafetyPage } from "./pages/SafetyPage";
-import { StrategiesPage } from "./pages/StrategiesPage";
+
+/** Each page is its own chunk, loaded when first opened. */
+const ChartsPage = lazy(() => import("./pages/ChartsPage").then((m) => ({ default: m.ChartsPage })));
+const DataPage = lazy(() => import("./pages/DataPage").then((m) => ({ default: m.DataPage })));
+const DayReviewPage = lazy(() => import("./pages/DayReviewPage").then((m) => ({ default: m.DayReviewPage })));
+const GetStartedPage = lazy(() => import("./pages/GetStartedPage").then((m) => ({ default: m.GetStartedPage })));
+const HomePage = lazy(() => import("./pages/HomePage").then((m) => ({ default: m.HomePage })));
+const MoneyRiskPage = lazy(() => import("./pages/MoneyRiskPage").then((m) => ({ default: m.MoneyRiskPage })));
+const ResearchLabPage = lazy(() => import("./pages/ResearchLabPage").then((m) => ({ default: m.ResearchLabPage })));
+const ResultsPage = lazy(() => import("./pages/ResultsPage").then((m) => ({ default: m.ResultsPage })));
+const SafetyPage = lazy(() => import("./pages/SafetyPage").then((m) => ({ default: m.SafetyPage })));
+const StrategiesPage = lazy(() => import("./pages/StrategiesPage").then((m) => ({ default: m.StrategiesPage })));
+const NewsPage = lazy(() => import("./pages/News").then((m) => ({ default: m.NewsPage })));
 
 export function App() {
   return (

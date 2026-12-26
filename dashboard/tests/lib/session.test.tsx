@@ -1,11 +1,11 @@
 import { MantineProvider } from "@mantine/core";
 import { render, screen, waitFor } from "@testing-library/react";
 import { HashRouter, MemoryRouter, useLocation } from "react-router-dom";
-import { App } from "../App";
-import * as ctl from "../test/controlFixtures";
-import * as fx from "../test/fixtures";
-import { mockApi, SESSION_CSRF, withoutSignIn, withSession } from "../test/mockApi";
-import { deskTheme } from "../theme";
+import { App } from "@/App";
+import * as ctl from "@tests/support/controlFixtures";
+import * as fx from "@tests/support/fixtures";
+import { mockApi, SESSION_CSRF, withoutSignIn, withSession } from "@tests/support/mockApi";
+import { deskTheme } from "@/theme";
 
 const shellRoutes = {
   "GET /api/preferences": {

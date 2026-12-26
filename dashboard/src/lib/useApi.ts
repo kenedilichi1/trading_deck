@@ -9,6 +9,8 @@ export type ApiState<T> =
 interface Settled<T> {
   key: string;
   state: { status: "error"; message: string } | { status: "ready"; data: T };
+  /** When this result arrived (ms since epoch). */
+  at: number;
 }
 
 /** Milliseconds until the next refresh of `data`, or null to stop refreshing. */
@@ -22,7 +24,7 @@ export function useApi<T>(
   fetcher: () => Promise<T>,
   key: string,
   refresh?: Refresh<T>,
-): { state: ApiState<T>; reload: () => void } {
+): { state: ApiState<T>; reload: () => void; updatedAt: string | null } {
   const [tick, setTick] = useState(0);
   const [poll, setPoll] = useState(0);
   const [settled, setSettled] = useState<Settled<T> | null>(null);
@@ -42,15 +44,27 @@ export function useApi<T>(
     latest
       .current()
       .then((data) => {
-        if (current) setSettled({ key: requestKey, state: { status: "ready", data } });
+        if (current)
+          setSettled({
+            key: requestKey,
+            state: { status: "ready", data },
+            at: Date.now(),
+          });
       })
       .catch((error: unknown) => {
-        const message = error instanceof ApiError ? error.message : String(error);
+        const message =
+          error instanceof ApiError ? error.message : String(error);
         if (!current) return;
         setSettled((previous) =>
-          polling && previous?.key === requestKey && previous.state.status === "ready"
+          polling &&
+          previous?.key === requestKey &&
+          previous.state.status === "ready"
             ? { ...previous } // keep what is on screen, and keep refreshing
-            : { key: requestKey, state: { status: "error", message } },
+            : {
+                key: requestKey,
+                state: { status: "error", message },
+                at: Date.now(),
+              },
         );
       });
     return () => {
@@ -61,7 +75,8 @@ export function useApi<T>(
   useEffect(() => {
     if (settled?.state.status !== "ready") return;
     const rule = latestRefresh.current;
-    const delay = typeof rule === "function" ? rule(settled.state.data) : (rule ?? null);
+    const delay =
+      typeof rule === "function" ? rule(settled.state.data) : (rule ?? null);
     if (delay === null) return;
     const timer = setTimeout(() => {
       setPoll((n) => n + 1);
@@ -76,5 +91,9 @@ export function useApi<T>(
   }, []);
   const state: ApiState<T> =
     settled?.key === requestKey ? settled.state : { status: "loading" };
-  return { state, reload };
+  const updatedAt =
+    settled?.key === requestKey && settled.state.status === "ready"
+      ? new Date(settled.at).toISOString()
+      : null;
+  return { state, reload, updatedAt };
 }

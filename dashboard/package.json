@@ -17,6 +17,7 @@
     "@mantine/core": "^9.9.1",
     "@mantine/hooks": "^9.9.1",
     "@mantine/notifications": "^9.9.1",
+    "@mantine/spotlight": "^9.9.2",
     "@tabler/icons-react": "^3.60.0",
     "lightweight-charts": "^5.4.0",
     "react": "^19.3.1",

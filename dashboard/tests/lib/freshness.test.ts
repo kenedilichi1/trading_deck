@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeFreshness, describeStoredHistory } from "./freshness";
+import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
 
 const at = (iso: string) => new Date(iso);
 

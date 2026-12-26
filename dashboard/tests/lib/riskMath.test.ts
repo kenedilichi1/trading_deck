@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SettingField } from "../api/types";
+import type { SettingField } from "@/api/types";
 import {
   RISK_PRESETS,
   buildRealityCheck,
@@ -9,7 +9,7 @@ import {
   matchPreset,
   presetChanges,
   strategyTradeability,
-} from "./riskMath";
+} from "@/lib/riskMath";
 
 function field(path: string, value: SettingField["value"]): SettingField {
   return { path, label: path, value, editable: true, kind: "percent", choices: [] };

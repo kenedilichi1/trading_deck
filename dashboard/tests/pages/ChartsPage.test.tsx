@@ -1,10 +1,13 @@
 import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type ChartBarsView, type LiveChartView } from "../api/client";
-import { drawn, resetDrawn } from "../test/chartStub";
-import { ChartsPage } from "./ChartsPage";
+import { api, type ChartBarsView, type LiveChartView } from "@/api/client";
+import { drawn, resetDrawn } from "@tests/support/chartStub";
+import type { CalendarEventView } from "@/api/types";
+import { overview } from "@tests/support/fixtures";
+import { ChartsPage } from "@/pages/ChartsPage";
 
 const SAMPLE_VIEW: ChartBarsView = {
   symbol: "EURUSD",
@@ -162,6 +165,102 @@ describe("ChartsPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Show signals" }));
     await waitFor(() => {
       expect(drawn.series[0]?.markers).toHaveLength(0);
+    });
+  });
+
+  describe("trading sessions, news events, positions and shortcuts", () => {
+    const highEvent: CalendarEventView = {
+      event_id: "c1",
+      source: "official_schedule",
+      currency: "USD",
+      title: "Non-Farm Payrolls",
+      impact: "high",
+      scheduled_at: "2026-12-01T10:30:00Z",
+      actual: null,
+      forecast: null,
+      previous: null,
+      unit: "K",
+      in_blackout: false,
+    };
+
+    it("shades the trading sessions by default and lets the owner switch it off", async () => {
+      vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
+      renderPage();
+      await waitFor(() => {
+        expect(drawn.series.some((x) => x.kind === "histogram" && x.data.length === 2)).toBe(true);
+      });
+      const before = drawn.removedSeries;
+      fireEvent.click(screen.getByRole("switch", { name: "Show trading sessions" }));
+      await waitFor(() => {
+        expect(drawn.removedSeries).toBeGreaterThan(before);
+      });
+    });
+
+    it("marks news events on the bar they happened, coloured by severity", async () => {
+      vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
+      vi.spyOn(api, "intelligenceCalendar").mockResolvedValue({ events: [highEvent] });
+      vi.spyOn(api, "intelligenceNews").mockResolvedValue({ items: [] });
+      renderPage();
+      await waitFor(() => {
+        const marks = drawn.series[0]?.markers as { text: string; color: string; time: number }[];
+        expect(marks).toHaveLength(1);
+        expect(marks[0]?.text).toContain("Non-Farm Payrolls");
+        expect(marks[0]?.color).toBe("#e03131");
+      });
+      fireEvent.click(screen.getByRole("switch", { name: "Show news events" }));
+      await waitFor(() => {
+        expect(drawn.series[0]?.markers).toHaveLength(0);
+      });
+    });
+
+    it("switches timeframe with the number keys, but not while typing", async () => {
+      const user = userEvent.setup();
+      const spy = vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
+      renderPage();
+      await waitFor(() => {
+        expect(spy).toHaveBeenCalledTimes(1);
+      });
+      await user.keyboard("3");
+      await waitFor(() => {
+        expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ timeframe: "H4" }));
+      });
+      const calls = spy.mock.calls.length;
+      const box = document.createElement("input");
+      document.body.appendChild(box);
+      box.focus();
+      await user.keyboard("1");
+      expect(spy.mock.calls.length).toBe(calls);
+      box.remove();
+    });
+
+    it("draws the entry and stop of an open trade on that pair's chart", async () => {
+      vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
+      render(
+        <MantineProvider>
+          <MemoryRouter>
+            <Routes>
+              <Route
+                element={
+                  <Outlet context={{ overview, run: "r", overviewUpdatedAt: null }} />
+                }
+              >
+                <Route index element={<ChartsPage defaultMode="stored" />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </MantineProvider>,
+      );
+      await waitFor(() => {
+        const titles = (drawn.series[0]?.priceLines ?? []).map((l) => l.title);
+        expect(titles).toEqual(expect.arrayContaining(["Entry", "Stop-loss"]));
+      });
+    });
+
+    it("shows the pair and how current the price is in the header", async () => {
+      vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
+      renderPage();
+      expect(await screen.findByRole("heading", { level: 1, name: /EUR\/USD/ })).toBeInTheDocument();
+      expect(await screen.findByTestId("freshness")).toBeInTheDocument();
     });
   });
 

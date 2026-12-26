@@ -1,6 +1,7 @@
 import "@mantine/core/styles.css";
 import "@mantine/charts/styles.css";
 import "@mantine/notifications/styles.css";
+import "@mantine/spotlight/styles.css";
 import "./styles.css";
 
 import { MantineProvider } from "@mantine/core";
@@ -16,7 +17,7 @@ if (root === null) throw new Error("index.html has no #root element");
 
 createRoot(root).render(
   <StrictMode>
-    <MantineProvider theme={deskTheme} defaultColorScheme="auto">
+    <MantineProvider theme={deskTheme} defaultColorScheme="dark">
       <Notifications position="bottom-right" autoClose={5000} />
       <HashRouter>
         <App />

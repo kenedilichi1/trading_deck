@@ -15,7 +15,6 @@ import {
 } from "@mantine/core";
 import {
   IconArrowLeft,
-  IconChartCandle,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlayerSkipForward,
@@ -23,15 +22,38 @@ import {
   IconRotateClockwise,
 } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, type ChartBarsQuery, type LiveChartView, type LiveTimeframe } from "../api/client";
+import {
+  useNavigate,
+  useOutletContext,
+  useSearchParams,
+} from "react-router-dom";
+import {
+  api,
+  type ChartBarsQuery,
+  type LiveChartView,
+  type LiveTimeframe,
+} from "../api/client";
 import type { BarsView } from "../api/types";
-import { CandleChart, type ChartMarker, type ChartOverlay } from "../components/CandleChart";
+import {
+  CandleChart,
+  type ChartLine,
+  type ChartMarker,
+  type ChartOverlay,
+} from "../components/CandleChart";
 import { ErrorNote, Loading } from "../components/States";
-import { describeFreshness, describeStoredHistory, type Freshness } from "../lib/freshness";
+import { describeFreshness, describeStoredHistory } from "../lib/freshness";
+import { FreshnessChip } from "../components/ui/Chips";
+import { Price } from "../components/ui/Numbers";
+import type { ShellContext } from "../components/Shell";
+import { eventMarkers } from "../lib/chartEvents";
+import { pairLabel } from "../lib/plainEnglish";
+import { SESSION_COLOR, SESSION_LABEL, sessionBands } from "../lib/sessions";
 import { useApi } from "../lib/useApi";
 
-const STORED_TIMEFRAMES: { label: string; value: NonNullable<ChartBarsQuery["timeframe"]> }[] = [
+const STORED_TIMEFRAMES: {
+  label: string;
+  value: NonNullable<ChartBarsQuery["timeframe"]>;
+}[] = [
   { label: "M15", value: "M15" },
   { label: "H1", value: "H1" },
   { label: "H4", value: "H4" },
@@ -88,7 +110,10 @@ function formatBarTime(iso: string): string {
   return iso.replace("T", " ").replace("Z", " UTC");
 }
 
-function mergeBars(existing: BarsView["bars"], incoming: BarsView["bars"]): BarsView["bars"] {
+function mergeBars(
+  existing: BarsView["bars"],
+  incoming: BarsView["bars"],
+): BarsView["bars"] {
   const byTime = new Map<string, BarsView["bars"][number]>();
   for (const bar of existing) byTime.set(bar.time, bar);
   for (const bar of incoming) byTime.set(bar.time, bar);
@@ -99,12 +124,16 @@ function bucketStartIso(tickIso: string, tf: LiveTimeframe): string {
   const ms = Date.parse(tickIso);
   const d = new Date(ms);
   if (tf === "MN1") {
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().replace(".000Z", "Z");
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1))
+      .toISOString()
+      .replace(".000Z", "Z");
   }
   if (tf === "W1") {
     const day = d.getUTCDay();
     const diff = day === 0 ? 6 : day - 1;
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff))
+    return new Date(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff),
+    )
       .toISOString()
       .replace(".000Z", "Z");
   }
@@ -117,7 +146,9 @@ function bucketStartIso(tickIso: string, tf: LiveTimeframe): string {
     D1: 86_400_000,
   };
   const step = periodMs[tf];
-  return new Date(Math.floor(ms / step) * step).toISOString().replace(".000Z", "Z");
+  return new Date(Math.floor(ms / step) * step)
+    .toISOString()
+    .replace(".000Z", "Z");
 }
 
 function applyTickToBars(
@@ -135,7 +166,14 @@ function applyTickToBars(
   if (!last || last.time < bucket) {
     return [
       ...bars,
-      { time: bucket, open: formatted, high: formatted, low: formatted, close: formatted, volume: 1 },
+      {
+        time: bucket,
+        open: formatted,
+        high: formatted,
+        low: formatted,
+        close: formatted,
+        volume: 1,
+      },
     ];
   }
   if (last.time !== bucket) return bars;
@@ -143,36 +181,23 @@ function applyTickToBars(
   const nextLow = Math.min(Number(last.low), px).toFixed(precision);
   return [
     ...bars.slice(0, -1),
-    { ...last, high: nextHigh, low: nextLow, close: formatted, volume: last.volume + 1 },
+    {
+      ...last,
+      high: nextHigh,
+      low: nextLow,
+      close: formatted,
+      volume: last.volume + 1,
+    },
   ];
 }
 
-/** How current the newest price on the chart is: quiet when it is, an alert when it is not. */
-function FreshnessNote({ freshness }: { freshness: Freshness }) {
-  if (freshness.level === "none") return null;
-  if (freshness.level === "fresh") {
-    return (
-      <Text size="xs" c="dimmed" data-testid="freshness" data-level="fresh">
-        {freshness.text}
-      </Text>
-    );
-  }
-  return (
-    <Alert
-      color={freshness.level === "closed" ? "blue" : "yellow"}
-      variant="light"
-      data-testid="freshness"
-      data-level={freshness.level}
-    >
-      <Text size="sm">{freshness.text}</Text>
-    </Alert>
-  );
-}
-
-export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | "live" } = {}) {
+export function ChartsPage({
+  defaultMode = "live",
+}: { defaultMode?: "stored" | "live" } = {}) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialSymbol = searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD";
+  const initialSymbol =
+    searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD";
   const initialStrategy = searchParams.get("strategy")?.trim() || "";
   const rawTf = searchParams.get("timeframe")?.trim().toUpperCase() || "";
   const validStoredTf = STORED_TIMEFRAMES.some((t) => t.value === rawTf)
@@ -184,12 +209,16 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
 
   const [mode, setMode] = useState<"stored" | "live">(defaultMode);
   const [symbol, setSymbol] = useState(initialSymbol);
-  const [timeframe, setTimeframe] = useState<NonNullable<ChartBarsQuery["timeframe"]>>(validStoredTf);
-  const [liveTimeframe, setLiveTimeframe] = useState<LiveTimeframe>(validLiveTf);
+  const [timeframe, setTimeframe] =
+    useState<NonNullable<ChartBarsQuery["timeframe"]>>(validStoredTf);
+  const [liveTimeframe, setLiveTimeframe] =
+    useState<LiveTimeframe>(validLiveTf);
   const [limit, setLimit] = useState("300");
   const [strategy, setStrategy] = useState<string>(initialStrategy);
   const [indicators, setIndicators] = useState<string[]>([]);
   const [showSignals, setShowSignals] = useState(true);
+  const [showSessions, setShowSessions] = useState(true);
+  const [showEvents, setShowEvents] = useState(true);
 
   // Replay playback state (stored mode only)
   const [playing, setPlaying] = useState(false);
@@ -217,7 +246,9 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     ask: string | null;
     dir: "up" | "down" | "flat";
   } | null>(null);
-  const [streamState, setStreamState] = useState<"connecting" | "live" | "error">("connecting");
+  const [streamState, setStreamState] = useState<
+    "connecting" | "live" | "error"
+  >("connecting");
   const livePrecisionRef = useRef<number>(5);
   useEffect(() => {
     livePrecisionRef.current = liveView?.precision ?? 5;
@@ -247,7 +278,9 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
           timeframe: liveTimeframe,
           count: 600,
           ...(strategy ? { strategy } : {}),
-          ...(indicators.length > 0 ? { indicators: indicators.join(",") } : {}),
+          ...(indicators.length > 0
+            ? { indicators: indicators.join(",") }
+            : {}),
         });
         setLiveView(res);
         setLiveBars((prev) => (replace ? res.bars : mergeBars(prev, res.bars)));
@@ -276,7 +309,9 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         ...(indicators.length > 0 ? { indicators: indicators.join(",") } : {}),
       });
       if (res.warnings.length > 0) {
-        setLiveView((prev) => (prev ? { ...prev, warnings: res.warnings } : res));
+        setLiveView((prev) =>
+          prev ? { ...prev, warnings: res.warnings } : res,
+        );
       }
       setLiveBars((prev) => mergeBars(res.bars, prev));
     } catch (e) {
@@ -299,8 +334,15 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
 
   // Real-time SSE spot quote stream updates the forming candle immediately on every tick.
   useEffect(() => {
-    if (mode !== "live" || !liveAutoRefresh || typeof EventSource !== "function") return;
-    const es = new EventSource(`/api/charts/stream?symbol=${encodeURIComponent(symbol)}`);
+    if (
+      mode !== "live" ||
+      !liveAutoRefresh ||
+      typeof EventSource !== "function"
+    )
+      return;
+    const es = new EventSource(
+      `/api/charts/stream?symbol=${encodeURIComponent(symbol)}`,
+    );
     es.addEventListener("status", (ev) => {
       try {
         const msg = JSON.parse((ev as MessageEvent<string>).data) as {
@@ -335,13 +377,15 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
                 ? "up"
                 : curPx < prevPx
                   ? "down"
-                  : prev?.dir ?? "flat"
+                  : (prev?.dir ?? "flat")
               : "flat";
           return { bid: tick.bid, ask: tick.ask, dir };
         });
         if (px) {
           const precision = livePrecisionRef.current;
-          setLiveBars((prev) => applyTickToBars(prev, tick.time, px, liveTimeframe, precision));
+          setLiveBars((prev) =>
+            applyTickToBars(prev, tick.time, px, liveTimeframe, precision),
+          );
         }
       } catch {
         // Ignore malformed tick frames.
@@ -358,10 +402,52 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
   const data = chartApi.state.status === "ready" ? chartApi.state.data : null;
   const totalBars = data?.bars.length ?? 0;
 
+  // News and calendar events, shown as markers; open trades, shown as entry and stop lines.
+  const calendarApi = useApi(
+    () => api.intelligenceCalendar({ days_back: 30, days_ahead: 7 }),
+    "charts-calendar",
+  );
+  const newsApi = useApi(
+    () => api.intelligenceNews({ limit: 300 }),
+    "charts-news",
+  );
+  const shell = useOutletContext<ShellContext | undefined>();
+
   const resetPlayback = () => {
     setPlaying(false);
     setCursor(null);
   };
+
+  // Number keys pick a timeframe (1 = shortest). Ignored while typing or with a modifier held.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target;
+      if (
+        el instanceof HTMLElement &&
+        (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      const index = Number(e.key) - 1;
+      if (!Number.isInteger(index) || index < 0) return;
+      if (mode === "live") {
+        const next = LIVE_TIMEFRAMES[index];
+        if (next) setLiveTimeframe(next.value);
+      } else {
+        const next = STORED_TIMEFRAMES[index];
+        if (next) {
+          resetPlayback();
+          setTimeframe(next.value);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [mode]);
 
   // Advance playback cursor while playing.
   useEffect(() => {
@@ -382,7 +468,8 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     };
   }, [playing, speed, totalBars]);
 
-  const effectiveCount = cursor === null ? totalBars : Math.max(1, Math.min(cursor, totalBars));
+  const effectiveCount =
+    cursor === null ? totalBars : Math.max(1, Math.min(cursor, totalBars));
 
   const visibleBars = useMemo(() => {
     if (!data) return [];
@@ -413,12 +500,85 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     return all.filter((m) => m.time <= cutoffTime);
   }, [data, showSignals, cursor, cutoffTime]);
 
-  const pairOptions = (
-    mode === "live" ? liveView?.available_pairs : data?.available_pairs
-  )?.map((p) => ({ label: p, value: p })) ?? [{ label: "EURUSD", value: "EURUSD" }];
+  const shownBars = mode === "live" ? liveBars : visibleBars;
+  const shownTimeframe = mode === "live" ? liveTimeframe : timeframe;
+  const sessionData = useMemo(
+    () => (showSessions ? sessionBands(shownBars, shownTimeframe) : []),
+    [showSessions, shownBars, shownTimeframe],
+  );
+  const newsMarkers: ChartMarker[] = useMemo(() => {
+    if (!showEvents) return [];
+    return eventMarkers(
+      {
+        calendar:
+          calendarApi.state.status === "ready"
+            ? calendarApi.state.data.events
+            : [],
+        news: newsApi.state.status === "ready" ? newsApi.state.data.items : [],
+      },
+      symbol,
+      shownBars,
+      shownTimeframe,
+    );
+  }, [
+    showEvents,
+    calendarApi.state,
+    newsApi.state,
+    symbol,
+    shownBars,
+    shownTimeframe,
+  ]);
+  const allMarkers = useMemo(
+    () => [...visibleMarkers, ...newsMarkers],
+    [visibleMarkers, newsMarkers],
+  );
+  const tradeLines: ChartLine[] = useMemo(
+    () =>
+      (shell?.overview?.open_positions ?? [])
+        .filter((p) => p.symbol === symbol)
+        .flatMap((p) => [
+          { price: p.entry_price, title: "Entry", color: "#8f9bad" },
+          { price: p.stop_price, title: "Stop-loss", color: "#ff6b6b" },
+          ...(p.take_profit_price
+            ? [
+                {
+                  price: p.take_profit_price,
+                  title: "Target",
+                  color: "#3ddbb0",
+                },
+              ]
+            : []),
+        ]),
+    [shell?.overview?.open_positions, symbol],
+  );
+  const freshness =
+    mode === "live"
+      ? describeFreshness(
+          liveBars.at(-1)?.time ?? null,
+          new Date(nowMs),
+          liveTimeframe,
+        )
+      : describeStoredHistory(data?.bars.at(-1)?.time ?? null, new Date(nowMs));
+  const lastClose =
+    mode === "live"
+      ? (liveBars.at(-1)?.close ?? null)
+      : (data?.bars.at(-1)?.close ?? null);
+  const headerPrice =
+    mode === "live" ? (liveQuote?.bid ?? lastClose) : lastClose;
+  const pricePrecision =
+    mode === "live" ? (liveView?.precision ?? 5) : (data?.precision ?? 5);
+
+  const pairOptions = (mode === "live"
+    ? liveView?.available_pairs
+    : data?.available_pairs
+  )?.map((p) => ({ label: p, value: p })) ?? [
+    { label: "EURUSD", value: "EURUSD" },
+  ];
 
   const availableStrategies =
-    mode === "live" ? (liveView?.available_strategies ?? []) : (data?.available_strategies ?? []);
+    mode === "live"
+      ? (liveView?.available_strategies ?? [])
+      : (data?.available_strategies ?? []);
 
   const strategyOptions = [
     { label: "Price only (no strategy)", value: "" },
@@ -439,7 +599,8 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
     }));
   }, [liveView?.overlays]);
 
-  const selectedStrategy = availableStrategies.find((s) => s.name === strategy) ?? null;
+  const selectedStrategy =
+    availableStrategies.find((s) => s.name === strategy) ?? null;
 
   const handleStrategyChange = (value: string | null) => {
     resetPlayback();
@@ -492,43 +653,47 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
   return (
     <Stack gap="md">
       <Group justify="space-between" align="flex-end" wrap="wrap">
-        <div>
-          <Group gap="xs" align="center">
-            <IconChartCandle size={24} />
-            <Title order={2}>Charts</Title>
+        <Stack gap={6}>
+          <Group gap="sm" align="baseline" wrap="wrap">
+            <Title order={1}>{pairLabel(symbol)}</Title>
+            <Badge variant="light" color="gray" size="lg">
+              {shownTimeframe}
+            </Badge>
+            {headerPrice !== null && (
+              <Text fz={26} fw={700} component="span" aria-label="Latest price">
+                <Price
+                  value={headerPrice}
+                  precision={pricePrecision}
+                  symbol={symbol}
+                />
+              </Text>
+            )}
             {mode === "live" && (
-              <>
-                <Badge
-                  color={streamState === "live" ? "teal" : streamState === "error" ? "red" : "gray"}
-                  variant="filled"
-                  size="sm"
-                >
-                  {streamState === "live"
-                    ? "STREAMING · cTrader"
+              <Badge
+                color={
+                  streamState === "live"
+                    ? "teal"
                     : streamState === "error"
-                      ? "STREAM RETRYING"
-                      : "CONNECTING…"}
-                </Badge>
-                {liveQuote?.bid && (
-                  <Badge
-                    color={liveQuote.dir === "up" ? "green" : liveQuote.dir === "down" ? "red" : "gray"}
-                    variant="light"
-                    size="sm"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                  >
-                    BID {liveQuote.bid}
-                    {liveQuote.ask ? ` · ASK ${liveQuote.ask}` : ""}
-                  </Badge>
-                )}
-              </>
+                      ? "red"
+                      : "gray"
+                }
+                variant="light"
+                size="sm"
+              >
+                {streamState === "live"
+                  ? "Streaming from cTrader"
+                  : streamState === "error"
+                    ? "Stream retrying"
+                    : "Connecting…"}
+              </Badge>
             )}
           </Group>
-          <Text size="sm" c="dimmed">
-            {mode === "live"
-              ? "Live & historical candles directly from cTrader (M1 to MN1). Use Load older to walk back in time."
-              : "Inspect stored market data with strategy indicators, signal markers, and replay playback."}
+          <FreshnessChip freshness={freshness} />
+          <Text size="xs" c="dimmed">
+            Keys 1 to {mode === "live" ? 8 : 4} switch timeframe. Press Ctrl+K
+            to jump to another page.
           </Text>
-        </div>
+        </Stack>
         <Group gap="xs">
           <SegmentedControl
             size="xs"
@@ -685,29 +850,79 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
         </Group>
       </Card>
 
+      <Group gap="lg" wrap="wrap" align="center">
+        <Switch
+          label="Show trading sessions"
+          checked={showSessions}
+          onChange={(e) => {
+            setShowSessions(e.currentTarget.checked);
+          }}
+          aria-label="Show trading sessions"
+        />
+        <Switch
+          label="Show news events"
+          checked={showEvents}
+          onChange={(e) => {
+            setShowEvents(e.currentTarget.checked);
+          }}
+          aria-label="Show news events"
+        />
+        {showSessions && sessionData.length > 0 && (
+          <Group gap="xs" aria-label="Session colours">
+            {(Object.keys(SESSION_LABEL) as (keyof typeof SESSION_LABEL)[]).map(
+              (k) => (
+                <Badge
+                  key={k}
+                  variant="outline"
+                  size="sm"
+                  color="gray"
+                  leftSection={
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 2,
+                        background: SESSION_COLOR[k].replace(/0\.1\d/, "0.6"),
+                      }}
+                    />
+                  }
+                >
+                  {SESSION_LABEL[k]}
+                </Badge>
+              ),
+            )}
+          </Group>
+        )}
+        {showEvents && (
+          <Text size="xs" c="dimmed">
+            Dots on the chart: !! big news, ! smaller news
+          </Text>
+        )}
+      </Group>
+
       {mode === "live" && (
         <>
           {liveLoading && <Loading />}
-          {liveError && <ErrorNote message={liveError} />}
+          {liveError && (
+            <ErrorNote
+              message={liveError}
+              hint="The broker price feed is not answering right now (it is normal at the weekend). Switch to Stored History to see saved prices, or press Refresh later."
+            />
+          )}
           {liveView?.warnings.map((w) => (
             <Alert key={w} color="yellow" variant="light" title="cTrader feed">
               <Text size="sm">{w}</Text>
             </Alert>
           ))}
           {!liveLoading && liveBars.length > 0 && (
-            <FreshnessNote
-              freshness={describeFreshness(
-                liveBars.at(-1)?.time ?? null,
-                new Date(nowMs),
-                liveTimeframe,
-              )}
-            />
-          )}
-          {!liveLoading && liveBars.length > 0 && (
             <Card withBorder radius="md" p="md">
               <CandleChart
                 bars={liveBars}
                 overlays={liveOverlays}
+                markers={allMarkers}
+                lines={tradeLines}
+                sessions={sessionData}
                 precision={liveView?.precision ?? 5}
                 height={520}
                 title={`${symbol} · ${liveTimeframe}${liveView?.strategy ? ` · ${liveView.strategy}` : ""} · ${liveBars.length} bars (${formatBarTime(liveBars[0]?.time ?? "")} → ${formatBarTime(liveBars.at(-1)?.time ?? "")})`}
@@ -740,7 +955,9 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
       {mode === "stored" && (
         <>
           {chartApi.state.status === "loading" && <Loading />}
-          {chartApi.state.status === "error" && <ErrorNote message={chartApi.state.message} />}
+          {chartApi.state.status === "error" && (
+            <ErrorNote message={chartApi.state.message} />
+          )}
 
           {data &&
             data.warnings.map((w) => (
@@ -763,18 +980,14 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
             ))}
 
           {data && data.bars.length > 0 && (
-            <FreshnessNote
-              freshness={describeStoredHistory(data.bars.at(-1)?.time ?? null, new Date(nowMs))}
-            />
-          )}
-
-          {data && data.bars.length > 0 && (
             <>
               <Card withBorder radius="md" p="md">
                 <CandleChart
                   bars={visibleBars}
                   overlays={visibleOverlays}
-                  markers={visibleMarkers}
+                  markers={allMarkers}
+                  lines={tradeLines}
+                  sessions={sessionData}
                   precision={data.precision}
                   height={480}
                   title={`${data.symbol} · ${data.timeframe}${data.strategy ? ` · ${data.strategy}` : ""}`}
@@ -788,7 +1001,11 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
                     size="xs"
                     variant={playing ? "filled" : "light"}
                     leftSection={
-                      playing ? <IconPlayerPause size={14} /> : <IconPlayerPlay size={14} />
+                      playing ? (
+                        <IconPlayerPause size={14} />
+                      ) : (
+                        <IconPlayerPlay size={14} />
+                      )
                     }
                     onClick={handleTogglePlay}
                     aria-label={playing ? "Pause replay" : "Play replay"}
@@ -837,7 +1054,11 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
                     style={{ flex: 1, minWidth: 140 }}
                     aria-label="Replay position"
                   />
-                  <Badge variant="light" color={playing ? "teal" : "gray"} size="sm">
+                  <Badge
+                    variant="light"
+                    color={playing ? "teal" : "gray"}
+                    size="sm"
+                  >
                     Bar {effectiveCount} / {totalBars}
                     {cutoffTime ? ` · ${formatBarTime(cutoffTime)}` : ""}
                   </Badge>

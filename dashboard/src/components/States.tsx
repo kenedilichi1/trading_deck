@@ -1,20 +1,11 @@
-import { Alert, Button, Card, Group, Skeleton, Stack, Text, ThemeIcon } from "@mantine/core";
+import { Alert, Button, Card, Stack, Text, ThemeIcon } from "@mantine/core";
 import { IconAlertTriangle, IconInbox } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import type { ApiState } from "../lib/useApi";
+import { Skeletons } from "./ui/Skeletons";
 
 export function Loading() {
-  return (
-    <Stack gap="md" aria-label="Loading" data-testid="loading">
-      <Skeleton height={28} width="35%" />
-      <Group grow>
-        <Skeleton height={110} radius="md" />
-        <Skeleton height={110} radius="md" />
-        <Skeleton height={110} radius="md" />
-      </Group>
-      <Skeleton height={220} radius="md" />
-    </Stack>
-  );
+  return <Skeletons.Page />;
 }
 
 export function Empty(props: {
@@ -24,7 +15,13 @@ export function Empty(props: {
   onAction?: () => void;
 }) {
   return (
-    <Card withBorder radius="md" padding="xl" ta="center" className="empty-state">
+    <Card
+      withBorder
+      radius="md"
+      padding="xl"
+      ta="center"
+      className="empty-state"
+    >
       <Stack align="center" gap="sm">
         <ThemeIcon size={44} radius="xl" variant="light" color="gray">
           <IconInbox size={22} />

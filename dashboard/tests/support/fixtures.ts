@@ -9,7 +9,7 @@ import type {
   SystemView,
   TradesView,
   TradeView,
-} from "../api/types";
+} from "@/api/types";
 
 export const RUN_ID = "replay:eurusd";
 
