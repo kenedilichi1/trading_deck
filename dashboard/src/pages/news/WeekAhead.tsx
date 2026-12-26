@@ -21,7 +21,8 @@ export function WeekAhead({ days, now }: { days: DayBucket[]; now: Date }) {
         </Group>
         {days.every((d) => d.events.length === 0) && (
           <Text size="sm" c="dimmed" data-testid="week-empty">
-            No releases scheduled in the next 7 days. Use Import calendar to add the release schedule.
+            No releases scheduled in the next 7 days. Use Import calendar to add
+            the release schedule.
           </Text>
         )}
         <Stack gap={0}>

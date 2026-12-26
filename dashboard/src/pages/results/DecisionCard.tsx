@@ -1,4 +1,13 @@
-import { Badge, Button, Card, Collapse, Group, SimpleGrid, Stack, Text } from "@mantine/core";
+import {
+  Badge,
+  Button,
+  Card,
+  Collapse,
+  Group,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { useState } from "react";
 import { api } from "@/api/client";
 import type { DecisionRow, ReasonView } from "@/api/types";
@@ -28,15 +37,33 @@ function sizeWords(multiplier: string): string | null {
 function headline(d: DecisionRow): string {
   const pair = pairLabel(d.symbol);
   const verb = d.side === "buy" ? "buy" : "sell";
-  if (d.outcome === "taken") return `${d.side === "buy" ? "Bought" : "Sold"} ${pair}`;
-  if (d.outcome === "skipped_by_desk") return `The desk skipped a ${verb} on ${pair}`;
+  if (d.outcome === "taken")
+    return `${d.side === "buy" ? "Bought" : "Sold"} ${pair}`;
+  if (d.outcome === "skipped_by_desk")
+    return `The desk skipped a ${verb} on ${pair}`;
   return `Blocked by a safety limit: a ${verb} on ${pair}`;
 }
 
-function CaseList({ title, testId, items, tone }: { title: string; testId: string; items: ReasonView[]; tone: string }) {
+function CaseList({
+  title,
+  testId,
+  items,
+  tone,
+}: {
+  title: string;
+  testId: string;
+  items: ReasonView[];
+  tone: string;
+}) {
   return (
     <Stack gap={4} data-testid={testId}>
-      <Text size="xs" fw={700} tt="uppercase" c={tone} style={{ letterSpacing: "0.05em" }}>
+      <Text
+        size="xs"
+        fw={700}
+        tt="uppercase"
+        c={tone}
+        style={{ letterSpacing: "0.05em" }}
+      >
         {title}
       </Text>
       {items.length === 0 ? (
@@ -57,31 +84,65 @@ function CaseList({ title, testId, items, tone }: { title: string; testId: strin
   );
 }
 
-function MoneyDetails({ run, decision }: { run: string; decision: DecisionRow }) {
-  const { state } = useApi(() => api.decision(run, decision.id), `decision:${run}:${decision.id}`);
-  if (state.status === "loading") return <Text size="sm" c="dimmed">Loading…</Text>;
-  if (state.status === "error") return <Text size="sm" c="red">{state.message}</Text>;
+function MoneyDetails({
+  run,
+  decision,
+}: {
+  run: string;
+  decision: DecisionRow;
+}) {
+  const { state } = useApi(
+    () => api.decision(run, decision.id),
+    `decision:${run}:${decision.id}`,
+  );
+  if (state.status === "loading")
+    return (
+      <Text size="sm" c="dimmed">
+        Loading…
+      </Text>
+    );
+  if (state.status === "error")
+    return (
+      <Text size="sm" c="red">
+        {state.message}
+      </Text>
+    );
   const d = state.data;
   const entry = Number(d.signal.reference_price);
   const stop = Number(d.signal.stop_price);
-  const atRisk = d.symbol.endsWith("USD") ? d.units * Math.abs(entry - stop) : null;
+  const atRisk = d.symbol.endsWith("USD")
+    ? d.units * Math.abs(entry - stop)
+    : null;
   const realised = d.fills.reduce((sum, f) => sum + Number(f.realized_pnl), 0);
   return (
     <Group gap="xl" data-testid="decision-money" wrap="wrap">
       {atRisk !== null && (
         <Stack gap={0}>
-          <Text size="xs" c="dimmed">Lost if the stop is hit</Text>
-          <Text fw={700}><Money value={atRisk} tone="none" /></Text>
+          <Text size="xs" c="dimmed">
+            Lost if the stop is hit
+          </Text>
+          <Text fw={700}>
+            <Money value={atRisk} tone="none" />
+          </Text>
         </Stack>
       )}
       <Stack gap={0}>
-        <Text size="xs" c="dimmed">Stop-loss is</Text>
-        <Text fw={600}><Pips unsigned value={Math.abs(pipsBetween(entry, stop, d.symbol))} /> from the entry</Text>
+        <Text size="xs" c="dimmed">
+          Stop-loss is
+        </Text>
+        <Text fw={600}>
+          <Pips unsigned value={Math.abs(pipsBetween(entry, stop, d.symbol))} />{" "}
+          from the entry
+        </Text>
       </Stack>
       {d.fills.length > 0 && (
         <Stack gap={0}>
-          <Text size="xs" c="dimmed">Made or lost so far</Text>
-          <Text fw={700}><Money value={realised} signed /></Text>
+          <Text size="xs" c="dimmed">
+            Made or lost so far
+          </Text>
+          <Text fw={700}>
+            <Money value={realised} signed />
+          </Text>
         </Stack>
       )}
     </Group>
@@ -90,10 +151,17 @@ function MoneyDetails({ run, decision }: { run: string; decision: DecisionRow })
 
 /** One decision, answered in plain words: what the strategy saw for and against, what the safety
  * rules said, and what happened. */
-export function DecisionCard({ decision, run }: { decision: DecisionRow; run: string }) {
+export function DecisionCard({
+  decision,
+  run,
+}: {
+  decision: DecisionRow;
+  run: string;
+}) {
   const [open, setOpen] = useState(false);
   const outcome = OUTCOME[decision.outcome];
-  const shrunk = decision.outcome === "taken" ? sizeWords(decision.size_multiplier) : null;
+  const shrunk =
+    decision.outcome === "taken" ? sizeWords(decision.size_multiplier) : null;
   return (
     <Card data-testid="decision-card" data-outcome={decision.outcome}>
       <Stack gap="sm">
@@ -116,14 +184,31 @@ export function DecisionCard({ decision, run }: { decision: DecisionRow; run: st
         </Group>
 
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
-          <CaseList title="The case for" testId="bull-case" items={decision.bull_case} tone="teal" />
-          <CaseList title="The case against" testId="bear-case" items={decision.bear_case} tone="red" />
+          <CaseList
+            title="The case for"
+            testId="bull-case"
+            items={decision.bull_case}
+            tone="teal"
+          />
+          <CaseList
+            title="The case against"
+            testId="bear-case"
+            items={decision.bear_case}
+            tone="red"
+          />
           <Stack gap={4} data-testid="risk-verdict">
-            <Text size="xs" fw={700} tt="uppercase" style={{ letterSpacing: "0.05em" }}>
+            <Text
+              size="xs"
+              fw={700}
+              tt="uppercase"
+              style={{ letterSpacing: "0.05em" }}
+            >
               Safety verdict
             </Text>
             {decision.reasons.length === 0 ? (
-              <Text size="sm" c="dimmed">Nothing recorded.</Text>
+              <Text size="sm" c="dimmed">
+                Nothing recorded.
+              </Text>
             ) : (
               decision.reasons.map((r) => (
                 <Text key={r} size="sm">
@@ -146,7 +231,9 @@ export function DecisionCard({ decision, run }: { decision: DecisionRow; run: st
             {open ? "Hide the money details" : "Show the money details"}
           </Button>
         </Group>
-        <Collapse expanded={open}>{open && <MoneyDetails run={run} decision={decision} />}</Collapse>
+        <Collapse expanded={open}>
+          {open && <MoneyDetails run={run} decision={decision} />}
+        </Collapse>
       </Stack>
     </Card>
   );

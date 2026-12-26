@@ -1,7 +1,6 @@
 import {
   Alert,
   Badge,
-  Box,
   Button,
   Card,
   Divider,
@@ -18,7 +17,6 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
-  IconAlertTriangle,
   IconCalendarEvent,
   IconCheck,
   IconNews,
@@ -28,248 +26,33 @@ import {
 } from "@tabler/icons-react";
 import { useRef, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { api } from "../api/client";
-import type {
-  CalendarEventView,
-  IntelligenceSummaryResponse,
-  ShockAlertView,
-  ShockView,
-} from "../api/types";
-import type { ShellContext } from "../components/Shell";
-import { Empty, ErrorNote, Loaded } from "../components/States";
-import { PageHeader } from "../components/ui/Layout";
+import { api } from "@/api/client";
+import type { ShellContext } from "@/components/Shell";
+import { Empty, ErrorNote, Loaded } from "@/components/States";
+import { PageHeader } from "@/components/ui/Layout";
 import {
   type BlackoutRule,
   blackoutWindows,
   currencyShocks,
   groupHeadlines,
   weekAhead,
-} from "../lib/newsNow";
-import { useNow } from "../lib/useNow";
+} from "@/lib/newsNow";
+import { useNow } from "@/lib/useNow";
 import { HeadlineGroups } from "./news/HeadlineGroups";
 import { MarketNow } from "./news/MarketNow";
 import { WeekAhead } from "./news/WeekAhead";
-import { pairLabel, shortDateTime } from "../lib/plainEnglish";
-import { SessionNotice, useSession } from "../lib/session";
-import { useApi } from "../lib/useApi";
-
-const PAIRS = ["EURUSD", "GBPUSD", "AUDUSD", "USDJPY"] as const;
-const CURRENCIES = ["", "EUR", "USD", "GBP", "AUD", "JPY"] as const;
-const MAX_CALENDAR_UPLOAD_BYTES = 5 * 1024 * 1024;
-
-function shockColor(level: ShockView["level"]): string {
-  switch (level) {
-    case "severe":
-      return "red";
-    case "elevated":
-      return "yellow";
-    case "none":
-      return "teal";
-  }
-}
-
-function shockLabel(level: ShockView["level"]): string {
-  switch (level) {
-    case "severe":
-      return "Severe";
-    case "elevated":
-      return "Elevated";
-    case "none":
-      return "Calm";
-  }
-}
-
-function impactColor(impact: CalendarEventView["impact"]): string {
-  switch (impact) {
-    case "high":
-      return "red";
-    case "medium":
-      return "yellow";
-    case "low":
-      return "gray";
-  }
-}
-
-function formatMetricNumber(
-  value: number | null | undefined,
-  unit: string,
-): string {
-  if (value === null || value === undefined) return "—";
-  return unit ? `${value}${unit}` : String(value);
-}
-
-function DirectionalBar({
-  label,
-  score,
-  detail,
-}: {
-  label: string;
-  score: number;
-  detail?: string;
-}) {
-  const clamped = Math.max(-1, Math.min(1, score));
-  const widthPct = Math.abs(clamped) * 50;
-  const isPositive = clamped >= 0;
-  const formattedScore = `${clamped >= 0 ? "+" : ""}${clamped.toFixed(2)}`;
-
-  return (
-    <Stack gap={4}>
-      <Group justify="space-between" wrap="nowrap" gap="xs">
-        <Text size="sm" fw={500}>
-          {label}
-        </Text>
-        <Group gap="xs" wrap="nowrap">
-          {detail && (
-            <Text size="xs" c="dimmed">
-              {detail}
-            </Text>
-          )}
-          <Text
-            size="xs"
-            fw={600}
-            c={clamped > 0.05 ? "teal" : clamped < -0.05 ? "red" : "dimmed"}
-          >
-            {formattedScore}
-          </Text>
-        </Group>
-      </Group>
-      <Box
-        role="meter"
-        aria-label={`${label} score`}
-        aria-valuemin={-1}
-        aria-valuemax={1}
-        aria-valuenow={Number(clamped.toFixed(2))}
-        style={{
-          position: "relative",
-          height: 8,
-          borderRadius: 999,
-          backgroundColor: "var(--mantine-color-default-border)",
-          overflow: "hidden",
-        }}
-      >
-        <Box
-          style={{
-            position: "absolute",
-            left: "50%",
-            top: 0,
-            bottom: 0,
-            width: 1,
-            backgroundColor: "var(--mantine-color-dimmed)",
-            opacity: 0.5,
-          }}
-        />
-        {widthPct > 0 && (
-          <Box
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: isPositive ? "50%" : `${50 - widthPct}%`,
-              width: `${widthPct}%`,
-              backgroundColor: isPositive
-                ? "var(--mantine-color-teal-6)"
-                : "var(--mantine-color-red-6)",
-              borderRadius: 999,
-            }}
-          />
-        )}
-      </Box>
-    </Stack>
-  );
-}
-
-function ShockCard({
-  shock,
-  inBlackout,
-}: {
-  shock: ShockView;
-  inBlackout: boolean;
-}) {
-  return (
-    <Card withBorder p="md" data-testid={`shock-card-${shock.currency}`}>
-      <Stack gap="xs">
-        <Group justify="space-between" align="center">
-          <Group gap="xs">
-            <Text fw={700} size="lg">
-              {shock.currency}
-            </Text>
-            <Badge color={shockColor(shock.level)} variant="light">
-              {shockLabel(shock.level)}
-            </Badge>
-          </Group>
-          {inBlackout && (
-            <Badge color="red" variant="filled">
-              BLACKOUT
-            </Badge>
-          )}
-        </Group>
-        {shock.reasons.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            No active shock triggers.
-          </Text>
-        ) : (
-          <Stack component="ul" gap={4} m={0} pl="md">
-            {shock.reasons.map((reason) => (
-              <Text component="li" key={reason} size="sm">
-                {reason}
-              </Text>
-            ))}
-          </Stack>
-        )}
-        <Text size="xs" c="dimmed">
-          Checked {shortDateTime(shock.evaluated_at)} UTC
-        </Text>
-      </Stack>
-    </Card>
-  );
-}
-
-function RecentAlertsCard({ alerts }: { alerts: ShockAlertView[] }) {
-  if (alerts.length === 0) return null;
-  return (
-    <Card withBorder p="md">
-      <Stack gap="xs">
-        <Group gap="xs">
-          <IconAlertTriangle size={18} />
-          <Text fw={600} size="sm">
-            Recent shock alerts
-          </Text>
-        </Group>
-        <Stack gap="xs">
-          {alerts.map((alert) => (
-            <Group
-              key={alert.alert_id}
-              justify="space-between"
-              wrap="wrap"
-              gap="xs"
-            >
-              <Group gap="xs" wrap="wrap">
-                <Badge
-                  size="sm"
-                  color={shockColor(alert.level)}
-                  variant="light"
-                >
-                  {alert.currency} · {shockLabel(alert.level)}
-                </Badge>
-                <Text size="sm">
-                  {alert.reasons.join("; ") || "Shock detected"}
-                </Text>
-              </Group>
-              <Text size="xs" c="dimmed">
-                {shortDateTime(alert.triggered_at)} UTC
-                {alert.dispatched_at ? " · Sent" : ""}
-              </Text>
-            </Group>
-          ))}
-        </Stack>
-      </Stack>
-    </Card>
-  );
-}
-
-function isCompletelyEmpty(summary: IntelligenceSummaryResponse): boolean {
-  return Object.values(summary.counts).every((count) => count === 0);
-}
+import { pairLabel, shortDateTime } from "@/lib/plainEnglish";
+import { SessionNotice, useSession } from "@/lib/session";
+import { useApi } from "@/lib/useApi";
+import {
+  PAIRS,
+  CURRENCIES,
+  MAX_CALENDAR_UPLOAD_BYTES,
+  impactColor,
+  formatMetricNumber,
+  isCompletelyEmpty,
+} from "./news/helpers";
+import { DirectionalBar, ShockCard, RecentAlertsCard } from "./news/PairDetail";
 
 export function NewsPage() {
   const navigate = useNavigate();
@@ -315,7 +98,8 @@ export function NewsPage() {
     (f) => f.path === "news_blackout.impact",
   )?.value;
   const rule: BlackoutRule = {
-    impact: impactField === "low" || impactField === "high" ? impactField : "medium",
+    impact:
+      impactField === "low" || impactField === "high" ? impactField : "medium",
     minutesBefore: numberField("news_blackout.minutes_before", 30),
     minutesAfter: numberField("news_blackout.minutes_after", 30),
   };
