@@ -5,42 +5,43 @@ import {
   Badge,
   Box,
   Burger,
+  Button,
   Group,
-  NavLink,
-  Stack,
   Text,
   Tooltip,
   useComputedColorScheme,
   useMantineColorScheme,
 } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
+import { useDisclosure, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import {
   IconAlertOctagon,
-  IconCalendarEvent,
-  IconChartBar,
-  IconChartCandle,
-  IconCompass,
-  IconDatabase,
-  IconFlask,
-  IconHome,
+  IconBroadcast,
   IconMoon,
-  IconNews,
-  IconShieldCheck,
-  IconSparkles,
+  IconSearch,
   IconSun,
-  IconWallet,
 } from "@tabler/icons-react";
-import { useEffect, useRef } from "react";
-import { Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Suspense, useEffect, useRef } from "react";
+import { Link, Outlet, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { AccountMode, Overview, RiskSettingsView, RunInfo } from "../api/types";
+import type {
+  AccountMode,
+  Overview,
+  RiskSettingsView,
+  RunInfo,
+} from "../api/types";
 import { usePreferences } from "../lib/preferences";
 import { formatDollars, readNumericField } from "../lib/riskMath";
 import { useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
 import { ActivityBadge } from "./ActivityMonitor";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { CommandPalette, openCommandPalette } from "./shell/CommandPalette";
+import { KillSwitchControl } from "./shell/KillSwitchControl";
+import { Sidebar } from "./shell/Sidebar";
+import { Loading } from "./States";
+import { StatusChip, type DeskStatusKind } from "./ui/Chips";
 
-export type DeskStatus = "ready" | "attention" | "stopped";
+export type DeskStatus = DeskStatusKind;
 
 export interface ShellContext {
   runs: RunInfo[];
@@ -54,26 +55,20 @@ export interface ShellContext {
   reloadRisk: () => void;
 }
 
-const NAV_ITEMS = [
-  { to: "/", label: "Home", icon: IconHome, end: true },
-  { to: "/get-started", label: "Get started", icon: IconCompass, end: false },
-  { to: "/risk", label: "My money & risk", icon: IconWallet, end: false },
-  { to: "/strategies", label: "Strategies", icon: IconSparkles, end: false },
-  { to: "/charts", label: "Charts", icon: IconChartCandle, end: false },
-  { to: "/day-review", label: "Day review", icon: IconCalendarEvent, end: false },
-  { to: "/research", label: "Research lab", icon: IconFlask, end: false },
-  { to: "/results", label: "Results", icon: IconChartBar, end: false },
-  { to: "/news", label: "News", icon: IconNews, end: false },
-  { to: "/data", label: "Market data", icon: IconDatabase, end: false },
-  { to: "/safety", label: "Safety", icon: IconShieldCheck, end: false },
-] as const;
-
 const REFRESH_MS = 5000;
 
 export function ModeBadge({ mode }: { mode: AccountMode | null }) {
   if (mode === "live") {
     return (
-      <Badge color="red" variant="filled" size="sm" data-testid="mode-badge" data-mode="live">
+      <Badge
+        color="red"
+        variant="filled"
+        size="lg"
+        leftSection={<IconBroadcast size={14} aria-hidden="true" />}
+        data-testid="mode-badge"
+        data-mode="live"
+        style={{ letterSpacing: "0.04em" }}
+      >
         LIVE · Real money
       </Badge>
     );
@@ -82,41 +77,11 @@ export function ModeBadge({ mode }: { mode: AccountMode | null }) {
     <Badge
       color={mode === "unknown" ? "gray" : "indigo"}
       variant="light"
-      size="sm"
+      size="md"
       data-testid="mode-badge"
       data-mode={mode ?? "demo"}
     >
-      {mode === "unknown" ? "Mode unknown" : "Demo"}
-    </Badge>
-  );
-}
-
-function StatusLight({ status }: { status: DeskStatus }) {
-  const color = status === "ready" ? "teal" : status === "attention" ? "yellow" : "red";
-  const label = status === "ready" ? "Ready" : status === "attention" ? "Needs attention" : "Stopped";
-  const dot = status === "ready" ? "#12b886" : status === "attention" ? "#fab005" : "#fa5252";
-  return (
-    <Badge
-      variant="light"
-      color={color}
-      size="sm"
-      data-testid="status-light"
-      data-status={status}
-      leftSection={
-        <Box
-          component="span"
-          aria-hidden="true"
-          style={{
-            display: "inline-block",
-            width: 8,
-            height: 8,
-            borderRadius: "50%",
-            backgroundColor: dot,
-          }}
-        />
-      }
-    >
-      {label}
+      {mode === "unknown" ? "Mode unknown" : "Demo · Practice money"}
     </Badge>
   );
 }
@@ -125,57 +90,90 @@ function SignInBanner() {
   const session = useSession();
   if (!session.loaded || session.active || !session.required) return null;
   return (
-    <Alert color="yellow" variant="light" mb="md" role="status" aria-label="Not signed in">
-      <strong>View-only mode.</strong> To change settings or start runs, open the dashboard using
-      your sign-in link.
+    <Alert
+      color="yellow"
+      variant="light"
+      mb="md"
+      role="status"
+      aria-label="Not signed in"
+    >
+      <strong>View-only mode.</strong> To change settings or start runs, open
+      the dashboard using your sign-in link.
     </Alert>
   );
+}
+
+/** Live if ANY source says live: a practice run on screen must never hide a live account. */
+export function deriveMode(
+  overview: Overview | null,
+  risk: RiskSettingsView | null,
+  brokerMode: string | null,
+): AccountMode {
+  const modeField = risk?.fields.find((f) => f.path === "account_mode")?.value;
+  if (
+    overview?.account_mode === "live" ||
+    modeField === "live" ||
+    brokerMode === "live"
+  )
+    return "live";
+  return overview?.account_mode ?? "demo";
 }
 
 function deriveStatus(
   overview: Overview | null,
   risk: RiskSettingsView | null,
-): { status: DeskStatus; text: string; mode: AccountMode } {
-  const modeField = risk?.fields.find((f) => f.path === "account_mode")?.value;
-  const mode: AccountMode =
-    overview?.account_mode ?? (modeField === "live" ? "live" : modeField === "demo" ? "demo" : "demo");
+  mode: AccountMode,
+): { status: DeskStatus; text: string } {
   const modeText = mode === "live" ? "real money" : "demo";
 
   if (overview?.kill_switch.engaged) {
-    const why = overview.kill_switch.reason ? ` (${overview.kill_switch.reason})` : "";
+    const why = overview.kill_switch.reason
+      ? ` (${overview.kill_switch.reason})`
+      : "";
     return {
       status: "stopped",
       text: `Stopped: trading is paused${why}. Open trades keep their stop-loss.`,
-      mode,
     };
   }
   if (risk && !risk.valid) {
     return {
       status: "attention",
       text: "Needs attention: your safety settings file could not be read. Open My money & risk to check it.",
-      mode,
     };
   }
-  if (risk && risk.fields.some((f) => f.path === "leverage.max_leverage" && f.value === null)) {
+  if (
+    risk &&
+    risk.fields.some(
+      (f) => f.path === "leverage.max_leverage" && f.value === null,
+    )
+  ) {
     return {
       status: "attention",
       text: "Needs attention: trading is currently turned off. Finish Get started or open My money & risk → Advanced.",
-      mode,
     };
   }
-  const riskPct = risk ? readNumericField(risk.fields, "per_trade.risk_pct") : null;
+  const riskPct = risk
+    ? readNumericField(risk.fields, "per_trade.risk_pct")
+    : null;
   const presetLabel =
-    riskPct === 1 ? "very careful" : riskPct === 2 ? "careful" : riskPct === 3 ? "standard" : "custom";
+    riskPct === 1
+      ? "very careful"
+      : riskPct === 2
+        ? "careful"
+        : riskPct === 3
+          ? "standard"
+          : "custom";
   return {
     status: "ready",
     text: `Ready: practising on ${modeText} with ${presetLabel} limits.`,
-    mode,
   };
 }
 
 function ColorSchemeButton() {
   const { setColorScheme } = useMantineColorScheme();
-  const computed = useComputedColorScheme("light", { getInitialValueInEffect: true });
+  const computed = useComputedColorScheme("light", {
+    getInitialValueInEffect: true,
+  });
   const isDark = computed === "dark";
   return (
     <Tooltip label={isDark ? "Switch to light mode" : "Switch to dark mode"}>
@@ -197,21 +195,21 @@ function ColorSchemeButton() {
 export function Shell() {
   const [opened, { toggle, close }] = useDisclosure();
   const [params] = useSearchParams();
-  const location = useLocation();
-  const navigate = useNavigate();
+  const isMobile = useMediaQuery("(max-width: 48em)");
+  const [navCollapsed, setNavCollapsed] = useLocalStorage<boolean>({
+    key: "desk-nav-collapsed",
+    defaultValue: false,
+  });
+  const collapsed = navCollapsed && !isMobile;
   const { balance: prefBalance } = usePreferences();
 
   const runsApi = useApi(api.runs, "runs");
   const riskApi = useApi(api.riskSettings, "shell-risk");
+  const brokerApi = useApi(api.ctraderAccount, "shell-ctrader", 30_000);
   const runs = runsApi.state.status === "ready" ? runsApi.state.data : [];
 
   const paramRun = params.get("run");
-  const selectedRun =
-    paramRun !== null && runs.some((r) => r.id === paramRun)
-      ? paramRun
-      : paramRun !== null
-        ? paramRun
-        : (runs[0]?.id ?? null);
+  const selectedRun = paramRun !== null ? paramRun : (runs[0]?.id ?? null);
 
   // Re-fetch runs if a URL references a brand-new replay run not yet listed.
   const reloadedFor = useRef<string | null>(null);
@@ -233,48 +231,96 @@ export function Shell() {
     selectedRun ? REFRESH_MS : undefined,
   );
 
-  const overview = overviewApi.state.status === "ready" ? overviewApi.state.data : null;
-  const riskSettings = riskApi.state.status === "ready" ? riskApi.state.data : null;
-  const { status, text, mode } = deriveStatus(overview, riskSettings);
+  const overview =
+    overviewApi.state.status === "ready" ? overviewApi.state.data : null;
+  const riskSettings =
+    riskApi.state.status === "ready" ? riskApi.state.data : null;
+  const broker =
+    brokerApi.state.status === "ready" && brokerApi.state.data.connected
+      ? brokerApi.state.data
+      : null;
+  const mode = deriveMode(overview, riskSettings, broker?.mode ?? null);
+  const { status, text } = deriveStatus(overview, riskSettings, mode);
+  const live = mode === "live";
+  const engaged = overview?.kill_switch.engaged === true;
 
-  const displayBalance =
-    overview?.balance !== null && overview?.balance !== undefined
-      ? formatDollars(Number(overview.balance), { exact: Number(overview.balance) < 1000 })
-      : formatDollars(prefBalance);
+  useEffect(() => {
+    document.title = live ? "LIVE · Trading Desk" : "Trading Desk";
+  }, [live]);
+
+  // Where the balance comes from matters: the broker's figure, a practice run's, or the owner's plan.
+  const balanceSource: "broker" | "run" | "planned" =
+    broker?.balance != null
+      ? "broker"
+      : overview?.balance != null
+        ? "run"
+        : "planned";
+  const balanceNumber =
+    balanceSource === "broker"
+      ? Number(broker?.balance)
+      : balanceSource === "run"
+        ? Number(overview?.balance)
+        : prefBalance;
+  const displayBalance = formatDollars(balanceNumber, {
+    exact: balanceNumber < 1000,
+  });
+  const balanceLabel = {
+    broker: "Balance at your broker",
+    run: "Balance of the run on screen",
+    planned: "Planned balance from your settings. Not connected to a broker.",
+  }[balanceSource];
 
   const search = selectedRun ? `?run=${encodeURIComponent(selectedRun)}` : "";
 
-  const isActiveNav = (to: string, end: boolean) => {
-    if (end) return location.pathname === "/";
-    if (to === "/risk" && location.pathname.startsWith("/settings")) return true;
-    if (
-      to === "/results" &&
-      (location.pathname.startsWith("/decisions") ||
-        location.pathname.startsWith("/journal") ||
-        location.pathname.startsWith("/jobs"))
-    ) {
-      return true;
-    }
-    if (to === "/safety" && location.pathname.startsWith("/system")) return true;
-    return location.pathname.startsWith(to);
-  };
-
   return (
     <AppShell
-      header={{ height: 60 }}
-      navbar={{ width: 240, breakpoint: "sm", collapsed: { mobile: !opened } }}
+      header={{ height: 64 }}
+      navbar={{
+        width: collapsed ? 68 : 232,
+        breakpoint: "sm",
+        collapsed: { mobile: !opened },
+      }}
       padding="lg"
     >
-      <AppShell.Header>
+      <a href="#main" className="skip-link">
+        Skip to content
+      </a>
+      {live && (
+        <div
+          className="live-frame"
+          data-testid="live-frame"
+          aria-hidden="true"
+        />
+      )}
+      <AppShell.Header
+        style={
+          live
+            ? {
+                borderBottom: "3px solid var(--desk-live)",
+                background: "var(--desk-live-soft)",
+              }
+            : undefined
+        }
+      >
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Toggle navigation" />
+            <Burger
+              opened={opened}
+              onClick={toggle}
+              hiddenFrom="sm"
+              size="sm"
+              aria-label="Toggle navigation"
+            />
             <Text
+              component={Link}
+              to={{ pathname: "/", search }}
               fw={700}
               size="md"
-              style={{ cursor: "pointer", letterSpacing: "-0.01em" }}
-              onClick={() => {
-                void navigate("/");
+              style={{
+                letterSpacing: "-0.01em",
+                color: "inherit",
+                textDecoration: "none",
+                whiteSpace: "nowrap",
               }}
             >
               Trading Desk
@@ -283,52 +329,75 @@ export function Shell() {
           </Group>
 
           <Group gap="sm" wrap="nowrap">
-            <Box visibleFrom="xs">
-              <Text size="sm" fw={600} data-testid="header-balance" aria-label="Account balance">
-                {displayBalance}
-              </Text>
+            <Tooltip label={balanceLabel}>
+              <Box
+                visibleFrom="xs"
+                data-testid="header-balance"
+                data-source={balanceSource}
+                aria-label={`Account balance. ${balanceLabel}`}
+              >
+                <Text size="sm" fw={700} className="num" component="span">
+                  {displayBalance}
+                </Text>
+                {balanceSource === "planned" && (
+                  <Text size="xs" c="dimmed" component="span" ml={4}>
+                    planned
+                  </Text>
+                )}
+              </Box>
+            </Tooltip>
+            <StatusChip status={status} />
+            <Box visibleFrom="md">
+              <ActivityBadge />
             </Box>
-            <StatusLight status={status} />
-            <ActivityBadge />
+            <Button
+              variant="default"
+              size="compact-md"
+              leftSection={<IconSearch size={14} />}
+              rightSection={
+                <Text size="xs" c="dimmed" visibleFrom="md">
+                  Ctrl K
+                </Text>
+              }
+              visibleFrom="sm"
+              onClick={openCommandPalette}
+              aria-label="Search pages"
+            >
+              Search
+            </Button>
             <ColorSchemeButton />
+            <KillSwitchControl
+              run={selectedRun}
+              engaged={engaged}
+              reason={overview?.kill_switch.reason ?? null}
+              search={search}
+              onChanged={overviewApi.reload}
+            />
           </Group>
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="sm">
-        <Stack gap={4} component="nav" aria-label="Pages">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = isActiveNav(item.to, item.end);
-            return (
-              <NavLink
-                key={item.to}
-                label={item.label}
-                leftSection={<Icon size={18} stroke={1.7} />}
-                active={active}
-                variant="light"
-                onClick={() => {
-                  close();
-                  void navigate({ pathname: item.to, search: item.to === "/" || item.to === "/results" || item.to === "/safety" ? search : "" });
-                }}
-              />
-            );
-          })}
-        </Stack>
-        <Box mt="auto" pt="md" px="xs">
-          <Text size="xs" c="dimmed" hiddenFrom="xs">
-            Balance: {displayBalance}
-          </Text>
-          <Text size="xs" c="dimmed">
-            {mode === "live" ? "Live trading account" : "Demo mode — no real money at risk"}
-          </Text>
-        </Box>
+      <AppShell.Navbar style={{ display: "flex", flexDirection: "column" }}>
+        <Sidebar
+          collapsed={collapsed}
+          onToggleCollapsed={() => {
+            setNavCollapsed((c) => !c);
+          }}
+          onNavigate={close}
+          search={search}
+          footer={
+            live
+              ? "Live trading account. Real money."
+              : "Demo mode: no real money at risk"
+          }
+        />
       </AppShell.Navbar>
+      <CommandPalette search={search} />
 
-      <AppShell.Main>
-        <Box maw={1160} mx="auto">
+      <AppShell.Main id="main">
+        <Box maw={1240} mx="auto">
           <SignInBanner />
-          {overview?.kill_switch.engaged && (
+          {engaged && (
             <Alert
               color="red"
               variant="filled"
@@ -338,24 +407,30 @@ export function Shell() {
               role="alert"
             >
               No new trades are being placed. Open trades keep their stop-loss.
-              {overview.kill_switch.reason ? ` Reason: ${overview.kill_switch.reason}` : ""}
+              {overview.kill_switch.reason
+                ? ` Reason: ${overview.kill_switch.reason}`
+                : ""}
             </Alert>
           )}
-          <Outlet
-            context={
-              {
-                runs,
-                run: selectedRun,
-                overview,
-                riskSettings,
-                deskStatus: status,
-                deskStatusText: text,
-                reloadOverview: overviewApi.reload,
-                reloadRuns: runsApi.reload,
-                reloadRisk: riskApi.reload,
-              } satisfies ShellContext
-            }
-          />
+          <ErrorBoundary>
+            <Suspense fallback={<Loading />}>
+              <Outlet
+                context={
+                  {
+                    runs,
+                    run: selectedRun,
+                    overview,
+                    riskSettings,
+                    deskStatus: status,
+                    deskStatusText: text,
+                    reloadOverview: overviewApi.reload,
+                    reloadRuns: runsApi.reload,
+                    reloadRisk: riskApi.reload,
+                  } satisfies ShellContext
+                }
+              />
+            </Suspense>
+          </ErrorBoundary>
         </Box>
       </AppShell.Main>
     </AppShell>

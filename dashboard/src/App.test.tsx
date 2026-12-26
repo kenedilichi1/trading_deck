@@ -1,6 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { preloadPages } from "./test/preloadPages";
 import { App } from "./App";
 import type { ReportDetail, ReportSummary } from "./api/types";
 import * as ctl from "./test/controlFixtures";
@@ -88,6 +89,10 @@ function baseRoutes(overrides: Record<string, unknown> = {}) {
   } as Parameters<typeof mockApi>[0];
 }
 
+beforeAll(async () => {
+  await preloadPages();
+}, 60_000);
+
 describe("Redesigned dashboard", () => {
   it("shows the 8 plain-English navigation links, status light, and Home cards", async () => {
     mockApi(baseRoutes());
@@ -166,9 +171,13 @@ describe("Redesigned dashboard", () => {
     mockApi(baseRoutes());
     renderAt(<App />, "/results");
 
-    await waitFor(() => {
-      expect(screen.getByText(/Over 3 months:/)).toBeInTheDocument();
-    });
+    // The page loads on demand (code splitting), so allow for its first load.
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Over 3 months:/)).toBeInTheDocument();
+      },
+      { timeout: 8000 },
+    );
     expect(screen.getByText(/36 trades/)).toBeInTheDocument();
     expect(screen.getByText(/Better than doing nothing: Yes/)).toBeInTheDocument();
   });
