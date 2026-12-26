@@ -1,4 +1,6 @@
-import { PageHeader } from "../components/ui/Layout";
+import { HelpTip } from "@/components/HelpTip";
+import { plainDate, pairLabel, shortDate } from "@/utils/plainEnglish";
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Accordion,
   Alert,
@@ -23,13 +25,12 @@ import {
   IconUpload,
 } from "@tabler/icons-react";
 import { useRef, useState } from "react";
-import { api } from "../api/client";
-import type { DataStatus, Job } from "../api/types";
-import { isJobActive } from "../components/ActivityMonitor";
-import { ErrorNote, Loaded } from "../components/States";
-import { pairLabel, shortDate } from "../lib/plainEnglish";
-import { SessionNotice, useSession } from "../lib/session";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import type { DataStatus, Job } from "@/types/api";
+import { isJobActive } from "@/utils/jobNames";
+import { ErrorNote, Loaded } from "@/components/States";
+import { SessionNotice, useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
 
 const DEFAULT_PAIRS = ["EURUSD", "GBPUSD", "AUDUSD", "USDJPY"];
 
@@ -339,25 +340,46 @@ export function DataPage() {
 
       <SessionNotice />
 
-      <Alert color="indigo" variant="light" icon={<IconClock size={18} />}>
-        Need 10 years of prices fast? Download yearly M1 ZIP files from
-        HistData.com and press Import ZIP / CSV below. You can select multiple
-        ZIP files at once.
+      <Alert
+        color="indigo"
+        variant="light"
+        icon={<IconClock size={18} />}
+        data-testid="import-tip"
+      >
+        <Group gap={6} wrap="nowrap" align="flex-start">
+          <Text size="sm">
+            Need years of prices in one go? Download the free yearly price files
+            from HistData.com (a free price-history website), then press Import
+            ZIP / CSV on a pair below. You can pick several files at once.
+          </Text>
+          <HelpTip text="Update downloads what is missing by itself but can take about an hour for ten years. Importing files you already downloaded is much faster." />
+        </Group>
       </Alert>
 
       {splitApi.state.status === "ready" && splitApi.state.data && (
-        <Alert color="teal" variant="light" icon={<IconLock size={18} />}>
-          Research split (config/research.yaml): Warm-up from{" "}
-          <strong>{splitApi.state.data.data_start}</strong>, Training{" "}
-          <strong>
-            {splitApi.state.data.train_start} to {splitApi.state.data.train_end}
-          </strong>
-          , Locked test{" "}
-          <strong>
-            {splitApi.state.data.locked_test_start} to{" "}
-            {splitApi.state.data.locked_test_end}
-          </strong>
-          . Backtests warn automatically if they touch the locked test window.
+        <Alert
+          color="teal"
+          variant="light"
+          icon={<IconLock size={18} />}
+          data-testid="locked-test-note"
+        >
+          <Group gap={6} wrap="nowrap" align="flex-start">
+            <Text size="sm">
+              A fair final check: prices from{" "}
+              <strong>
+                {plainDate(splitApi.state.data.train_start)} to{" "}
+                {plainDate(splitApi.state.data.train_end)}
+              </strong>{" "}
+              are for building and tuning strategies. Prices from{" "}
+              <strong>
+                {plainDate(splitApi.state.data.locked_test_start)} to{" "}
+                {plainDate(splitApi.state.data.locked_test_end)}
+              </strong>{" "}
+              are locked away for one honest final test. Tests warn you
+              automatically if they touch the locked part.
+            </Text>
+            <HelpTip text="A strategy tuned on the same prices it is judged on looks better than it really is. Keeping a final stretch untouched shows how it does on prices it has never seen." />
+          </Group>
         </Alert>
       )}
 

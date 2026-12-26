@@ -1,10 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
 import { App } from "@/App";
-import type {
-  CalendarEventView,
-  IntelligenceSummaryResponse,
-} from "@/api/types";
+import type { CalendarEventView, IntelligenceSummaryResponse } from "@/types/api";
 import * as ctl from "@tests/support/controlFixtures";
 import * as fx from "@tests/support/fixtures";
 import { mockApi, renderAt, withoutSignIn } from "@tests/support/mockApi";
@@ -205,5 +202,25 @@ describe("Home cockpit", () => {
     await waitFor(() => {
       expect(card).toHaveTextContent("$200.00");
     });
+    // The two numbers are shown together, each labelled, so they never read as a contradiction.
+    expect(card).toHaveTextContent("Broker");
+    expect(card).toHaveTextContent("planned balance of $100.00");
+  });
+
+  it("shows no planned-balance note when the broker and the plan agree", async () => {
+    mockApi(
+      routes({
+        "GET /api/overview": { body: { ...fx.overview, balance: null } },
+        "GET /api/ctrader/account": {
+          body: { connected: true, mode: "demo", account_id: "a", balance: "100.00", equity: "100.00", currency: "USD", open_positions: 0, error: null },
+        },
+      }),
+    );
+    renderAt(<App />, "/");
+    const card = await screen.findByTestId("balance-card");
+    await waitFor(() => {
+      expect(card).toHaveTextContent("Broker");
+    });
+    expect(card).not.toHaveTextContent("planned balance of");
   });
 });

@@ -2,7 +2,8 @@ import { MantineProvider } from "@mantine/core";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type DayReviewResponse } from "@/api/client";
+import { api } from "@/api/client";
+import type { DayReviewResponse } from "@/types/dayReview";
 import { DayReviewPage } from "@/pages/DayReviewPage";
 
 const SAMPLE: DayReviewResponse = {
@@ -80,10 +81,10 @@ describe("DayReviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByText(/Consensus for EURUSD on 2026-01-11/)).toBeInTheDocument();
+      expect(screen.getByText(/Consensus for EUR\/USD on 11 Jan 2026/)).toBeInTheDocument();
     });
     expect(screen.getByText(/possible opposing hedge/)).toBeInTheDocument();
-    expect(screen.getByText("asian_sweep")).toBeInTheDocument();
-    expect(screen.getByText("london_breakout")).toBeInTheDocument();
+    expect(screen.getByText("Asian Sweep")).toBeInTheDocument();
+    expect(screen.getByText("London Breakout")).toBeInTheDocument();
   });
 });

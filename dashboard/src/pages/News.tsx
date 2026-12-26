@@ -24,32 +24,21 @@ import {
 import { useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { api } from "@/api/client";
-import type { ShellContext } from "@/components/Shell";
+import type { ShellContext } from "@/types/shell";
 import { Empty, ErrorNote, Loaded } from "@/components/States";
-import { ImportCalendarModal } from "./news/ImportCalendarModal";
+import { ImportCalendarModal } from "@/features/news/components/ImportCalendarModal";
 import { PageHeader } from "@/components/ui/Layout";
-import {
-  type BlackoutRule,
-  blackoutWindows,
-  currencyShocks,
-  groupHeadlines,
-  weekAhead,
-} from "@/lib/newsNow";
-import { useNow } from "@/lib/useNow";
-import { HeadlineGroups } from "./news/HeadlineGroups";
-import { MarketNow } from "./news/MarketNow";
-import { WeekAhead } from "./news/WeekAhead";
-import { pairLabel, shortDateTime } from "@/lib/plainEnglish";
-import { SessionNotice, useSession } from "@/lib/session";
-import { useApi } from "@/lib/useApi";
-import {
-  PAIRS,
-  CURRENCIES,
-  impactColor,
-  formatMetricNumber,
-  isCompletelyEmpty,
-} from "./news/helpers";
-import { DirectionalBar, ShockCard, RecentAlertsCard } from "./news/PairDetail";
+import type { BlackoutRule } from "@/features/news/types/newsNow";
+import { blackoutWindows, currencyShocks, groupHeadlines, weekAhead } from "@/features/news/utils/newsNow";
+import { useNow } from "@/hooks/useNow";
+import { HeadlineGroups } from "@/features/news/components/HeadlineGroups";
+import { MarketNow } from "@/features/news/components/MarketNow";
+import { WeekAhead } from "@/features/news/components/WeekAhead";
+import { pairLabel, shortDateTime } from "@/utils/plainEnglish";
+import { SessionNotice, useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
+import { PAIRS, CURRENCIES, impactColor, formatMetricNumber, isCompletelyEmpty } from "@/features/news/utils/newsOptions";
+import { DirectionalBar, RecentAlertsCard } from "@/features/news/components/PairDetail";
 
 export function NewsPage() {
   const navigate = useNavigate();
@@ -200,8 +189,7 @@ export function NewsPage() {
         >
           <Group justify="space-between" wrap="wrap" gap="xs">
             <Text size="sm">
-              <strong>Feed refresh started</strong> (job {refreshFeedback.jobId}
-              ). Refreshing official news, policy rates, and positioning in the
+              <strong>Feed refresh started.</strong> Refreshing official news, policy rates, and positioning in the
               background.
             </Text>
             <Button
@@ -259,6 +247,9 @@ export function NewsPage() {
                   rule,
                 )}
                 now={now}
+                checkedAt={
+                  summaries[0]?.snapshot.base_shock.evaluated_at ?? null
+                }
               />
             )}
           </Loaded>
@@ -275,17 +266,6 @@ export function NewsPage() {
               const snap = summary.snapshot;
               return (
                 <Stack gap="md">
-                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                    <ShockCard
-                      shock={snap.base_shock}
-                      inBlackout={snap.base_blackout}
-                    />
-                    <ShockCard
-                      shock={snap.quote_shock}
-                      inBlackout={snap.quote_blackout}
-                    />
-                  </SimpleGrid>
-
                   <RecentAlertsCard alerts={summary.recent_alerts} />
 
                   <Card withBorder p="md" data-testid="macro-bias-panel">

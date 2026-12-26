@@ -1,21 +1,21 @@
 import { lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { Shell } from "./components/Shell";
-import { PreferencesProvider } from "./lib/preferences";
-import { SessionProvider } from "./lib/session";
+import { Shell } from "@/components/Shell";
+import { PreferencesProvider } from "@/providers/preferences";
+import { SessionProvider } from "@/providers/session";
 
 /** Each page is its own chunk, loaded when first opened. */
-const ChartsPage = lazy(() => import("./pages/ChartsPage").then((m) => ({ default: m.ChartsPage })));
-const DataPage = lazy(() => import("./pages/DataPage").then((m) => ({ default: m.DataPage })));
-const DayReviewPage = lazy(() => import("./pages/DayReviewPage").then((m) => ({ default: m.DayReviewPage })));
-const GetStartedPage = lazy(() => import("./pages/GetStartedPage").then((m) => ({ default: m.GetStartedPage })));
-const HomePage = lazy(() => import("./pages/HomePage").then((m) => ({ default: m.HomePage })));
-const MoneyRiskPage = lazy(() => import("./pages/MoneyRiskPage").then((m) => ({ default: m.MoneyRiskPage })));
-const ResearchLabPage = lazy(() => import("./pages/ResearchLabPage").then((m) => ({ default: m.ResearchLabPage })));
-const ResultsPage = lazy(() => import("./pages/ResultsPage").then((m) => ({ default: m.ResultsPage })));
-const SafetyPage = lazy(() => import("./pages/SafetyPage").then((m) => ({ default: m.SafetyPage })));
-const StrategiesPage = lazy(() => import("./pages/StrategiesPage").then((m) => ({ default: m.StrategiesPage })));
-const NewsPage = lazy(() => import("./pages/News").then((m) => ({ default: m.NewsPage })));
+const ChartsPage = lazy(() => import("@/pages/ChartsPage").then((m) => ({ default: m.ChartsPage })));
+const DataPage = lazy(() => import("@/pages/DataPage").then((m) => ({ default: m.DataPage })));
+const DayReviewPage = lazy(() => import("@/pages/DayReviewPage").then((m) => ({ default: m.DayReviewPage })));
+const GetStartedPage = lazy(() => import("@/pages/GetStartedPage").then((m) => ({ default: m.GetStartedPage })));
+const HomePage = lazy(() => import("@/pages/HomePage").then((m) => ({ default: m.HomePage })));
+const MoneyRiskPage = lazy(() => import("@/pages/MoneyRiskPage").then((m) => ({ default: m.MoneyRiskPage })));
+const ResearchLabPage = lazy(() => import("@/pages/ResearchLabPage").then((m) => ({ default: m.ResearchLabPage })));
+const ResultsPage = lazy(() => import("@/pages/ResultsPage").then((m) => ({ default: m.ResultsPage })));
+const SafetyPage = lazy(() => import("@/pages/SafetyPage").then((m) => ({ default: m.SafetyPage })));
+const StrategiesPage = lazy(() => import("@/pages/StrategiesPage").then((m) => ({ default: m.StrategiesPage })));
+const NewsPage = lazy(() => import("@/pages/News").then((m) => ({ default: m.NewsPage })));
 
 export function App() {
   return (

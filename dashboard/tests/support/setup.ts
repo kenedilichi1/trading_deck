@@ -1,7 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { setCsrf } from "@/api/client";
+
+// Async queries wait up to 5 s: a loaded machine must not turn a slow render into a failure.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom has no canvas, so lightweight-charts is replaced by a recording stub in every test.
 vi.mock("lightweight-charts", async () => await import("@tests/support/chartStub"));

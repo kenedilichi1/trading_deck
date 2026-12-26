@@ -22,21 +22,22 @@ import {
   IconWallet,
 } from "@tabler/icons-react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { api } from "../api/client";
-import type { ShellContext } from "../components/Shell";
-import { Money, RelativeTime } from "../components/ui/Numbers";
-import { Stat } from "../components/ui/Layout";
-import { GLOSSARY, shortDateTime } from "../lib/plainEnglish";
-import { runWords } from "../lib/mode";
-import { usePreferences } from "../lib/preferences";
-import { dollarsFromPct, readNumericField } from "../lib/riskMath";
-import { useNow } from "../lib/useNow";
-import { useApi } from "../lib/useApi";
-import { activitySentence, latestResult } from "./home/activity";
-import { Checklist } from "./home/Checklist";
-import { GaugeCard } from "./home/GaugeCard";
-import { CurrencyShocks, NextEvent, nextHighImpact } from "./home/MarketNow";
-import { OpenPositions } from "./home/OpenPositions";
+import { api } from "@/api/client";
+import type { ShellContext } from "@/types/shell";
+import { Money, RelativeTime } from "@/components/ui/Numbers";
+import { Stat } from "@/components/ui/Layout";
+import { GLOSSARY, shortDateTime } from "@/utils/plainEnglish";
+import { describeBalance } from "@/utils/balance";
+import { runWords } from "@/utils/mode";
+import { usePreferences } from "@/providers/preferences";
+import { dollarsFromPct, readNumericField } from "@/utils/riskMath";
+import { useNow } from "@/hooks/useNow";
+import { useApi } from "@/hooks/useApi";
+import { activitySentence, latestResult } from "@/features/home/utils/activity";
+import { Checklist } from "@/features/home/components/Checklist";
+import { GaugeCard } from "@/features/home/components/GaugeCard";
+import { CurrencyShocks, NextEvent, nextHighImpact } from "@/features/home/components/MarketNow";
+import { OpenPositions } from "@/features/home/components/OpenPositions";
 
 const STATUS_LOOK = {
   ready: { color: "teal", Icon: IconCircleCheck, title: "All good" },
@@ -60,12 +61,13 @@ export function HomePage() {
     deskStatus,
     deskStatusText,
     mode,
+    broker,
+    brokerLoading,
   } = useOutletContext<ShellContext>();
   const { balance: prefBalance } = usePreferences();
 
   const jobsApi = useApi(() => api.jobs(6), "home-jobs");
   const reportsApi = useApi(api.reports, "home-reports");
-  const ctraderApi = useApi(api.ctraderAccount, "home-ctrader-account", 30_000);
   const dataApi = useApi(() => api.dataStatus("EURUSD"), "home-data-eurusd");
   const intelApi = useApi(
     () => api.intelligenceSummary("EURUSD"),
@@ -81,10 +83,6 @@ export function HomePage() {
   const jobs = jobsApi.state.status === "ready" ? jobsApi.state.data : [];
   const reports =
     reportsApi.state.status === "ready" ? reportsApi.state.data : [];
-  const broker =
-    ctraderApi.state.status === "ready" && ctraderApi.state.data.connected
-      ? ctraderApi.state.data
-      : null;
   const hasData =
     dataApi.state.status === "ready" &&
     dataApi.state.data.timeframes.some((t) => t.bars > 0);
@@ -123,19 +121,13 @@ export function HomePage() {
     },
   ];
 
-  // The broker's balance wins; a practice run's balance is next; the planned one is the last resort.
-  const brokerBalance = broker?.balance != null ? Number(broker.balance) : null;
-  const balance =
-    brokerBalance ??
-    (overview?.balance != null ? Number(overview.balance) : prefBalance);
-  const balanceHint =
-    broker !== null
-      ? `${broker.mode === "live" ? "Live" : "Demo"} account at your broker${broker.equity ? ` · equity $${Number(broker.equity).toFixed(2)}` : ""}`
-      : overview?.balance != null
-        ? "Balance of the run on screen"
-        : ctraderApi.state.status === "loading"
-          ? "Checking your broker…"
-          : "Planned balance from your settings. Your broker is not connected.";
+  const balanceInfo = describeBalance({
+    broker,
+    runBalance: overview?.balance != null ? Number(overview.balance) : null,
+    planned: prefBalance,
+    brokerLoading,
+  });
+  const balance = balanceInfo.amount;
   const dayPnl = overview?.day.pnl != null ? Number(overview.day.pnl) : null;
   const dailyPct = riskSettings
     ? readNumericField(riskSettings.fields, "loss_limits.daily_pct")
@@ -200,8 +192,17 @@ export function HomePage() {
                 <Money value={balance} tone="none" compact={balance >= 1000} />
               </span>
             }
-            hint={balanceHint}
-            loading={ctraderApi.state.status === "loading" && overview === null}
+            hint={
+              <>
+                {balanceInfo.hint}
+                {balanceInfo.note && (
+                  <Text size="xs" c="yellow" mt={4}>
+                    {balanceInfo.note}
+                  </Text>
+                )}
+              </>
+            }
+            loading={brokerLoading && overview === null}
           />
         </div>
         <div data-testid="today-pnl">

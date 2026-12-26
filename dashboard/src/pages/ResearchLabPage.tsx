@@ -1,3 +1,5 @@
+import { Money } from "@/components/ui/Numbers";
+import { strategyMeta, timeframeWords } from "@/utils/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -22,9 +24,9 @@ import {
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
-import { ErrorNote, Loading } from "../components/States";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import { ErrorNote, Loading } from "@/components/States";
+import { useApi } from "@/hooks/useApi";
 
 const WINDOW_OPTIONS = [
   { value: "500", label: "500 bars" },
@@ -57,7 +59,7 @@ export function ResearchLabPage() {
   }));
   const strategyOptions = (data?.available_strategies ?? []).map((s) => ({
     value: s.name,
-    label: `${s.name} (${s.timeframe}${s.group === "inbox" ? " · inbox" : ""})`,
+    label: `${strategyMeta(s.name).title} (${timeframeWords(s.timeframe)}${s.group === "inbox" ? " · your own" : ""})`,
   }));
 
   return (
@@ -122,7 +124,7 @@ export function ResearchLabPage() {
             onChange={(v) => {
               if (v) setStrategy(v);
             }}
-            w={260}
+            w={340}
             aria-label="Strategy"
           />
           <Select
@@ -184,9 +186,9 @@ export function ResearchLabPage() {
                     <Table.Th ta="right">Trades</Table.Th>
                     <Table.Th ta="right">Win rate</Table.Th>
                     <Table.Th ta="right">Net return</Table.Th>
-                    <Table.Th ta="right">Expectancy (R)</Table.Th>
-                    <Table.Th ta="right">Max DD</Table.Th>
-                    <Table.Th ta="right">PF</Table.Th>
+                    <Table.Th ta="right">Average per trade (R)</Table.Th>
+                    <Table.Th ta="right">Worst drop</Table.Th>
+                    <Table.Th ta="right">Profit factor</Table.Th>
                     <Table.Th ta="center">Status</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
@@ -198,7 +200,7 @@ export function ResearchLabPage() {
                         {sc.slippage_pips.toFixed(2)}
                       </Table.Td>
                       <Table.Td ta="right">
-                        ${sc.commission_per_lot.toFixed(2)}
+                        <Money value={sc.commission_per_lot} tone="none" />
                       </Table.Td>
                       <Table.Td ta="right">{sc.trades}</Table.Td>
                       <Table.Td ta="right">
@@ -321,7 +323,7 @@ export function ResearchLabPage() {
                             <Table.Th ta="right">Win rate</Table.Th>
                             <Table.Th ta="right">Net P&amp;L</Table.Th>
                             <Table.Th ta="right">Avg R</Table.Th>
-                            <Table.Th ta="right">PF</Table.Th>
+                            <Table.Th ta="right">Profit factor</Table.Th>
                           </Table.Tr>
                         </Table.Thead>
                         <Table.Tbody>
@@ -343,8 +345,7 @@ export function ResearchLabPage() {
                                 }
                                 fw={600}
                               >
-                                {r.net_pnl >= 0 ? "+" : ""}$
-                                {r.net_pnl.toFixed(2)}
+                                <Money value={r.net_pnl} signed />
                               </Table.Td>
                               <Table.Td ta="right">
                                 {r.average_r.toFixed(3)}R

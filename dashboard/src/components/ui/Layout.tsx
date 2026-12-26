@@ -1,6 +1,6 @@
 import { Card, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
 import type { ReactNode } from "react";
-import { HelpTip } from "../HelpTip";
+import { HelpTip } from "@/components/HelpTip";
 
 /** The top of every page: one h1, a plain-words line under it, and the page's actions. */
 export function PageHeader({

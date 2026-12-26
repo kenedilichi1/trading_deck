@@ -1,3 +1,5 @@
+import { Price } from "@/components/ui/Numbers";
+import { pairLabel, plainBlockReason, plainDate, strategyMeta } from "@/utils/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -11,16 +13,12 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import {
-  IconAlertTriangle,
-  IconCheck,
-  IconRefresh,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconRefresh } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
-import { ErrorNote, Loading } from "../components/States";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import { ErrorNote, Loading } from "@/components/States";
+import { useApi } from "@/hooks/useApi";
 
 export function DayReviewPage() {
   const navigate = useNavigate();
@@ -138,7 +136,7 @@ export function DayReviewPage() {
               <IconCheck size={18} />
             )
           }
-          title={`Consensus for ${data.symbol} on ${data.review_date}`}
+          title={`Consensus for ${pairLabel(data.symbol)} on ${plainDate(data.review_date)}`}
         >
           <Text size="sm">{data.consensus.note}</Text>
         </Alert>
@@ -151,7 +149,7 @@ export function DayReviewPage() {
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Strategy</Table.Th>
-                  <Table.Th>TF</Table.Th>
+                  <Table.Th>Timeframe</Table.Th>
                   <Table.Th>Signals</Table.Th>
                   <Table.Th>Entry / Stop</Table.Th>
                   <Table.Th>Status / Notes</Table.Th>
@@ -164,7 +162,7 @@ export function DayReviewPage() {
                     <Table.Td>
                       <Group gap="xs">
                         <Text fw={600} size="sm">
-                          {s.name}
+                          {strategyMeta(s.name).title}
                         </Text>
                         <Badge size="xs" variant="light">
                           {s.group}
@@ -201,7 +199,7 @@ export function DayReviewPage() {
                               </Text>
                               {sig.blocked_by && (
                                 <Badge size="xs" color="yellow" variant="light">
-                                  blocked: {sig.blocked_by}
+                                  {plainBlockReason(sig.blocked_by)}
                                 </Badge>
                               )}
                             </Group>
@@ -218,7 +216,21 @@ export function DayReviewPage() {
                         <Stack gap={4}>
                           {s.signals.map((sig) => (
                             <Text key={`${sig.time}-${sig.side}-px`} size="xs">
-                              {sig.entry_price} / {sig.stop_price ?? "none"}
+                              <Price
+                                value={sig.entry_price}
+                                precision={5}
+                                symbol={symbol}
+                              />{" "}
+                              /{" "}
+                              {sig.stop_price ? (
+                                <Price
+                                  value={sig.stop_price}
+                                  precision={5}
+                                  symbol={symbol}
+                                />
+                              ) : (
+                                "no stop"
+                              )}
                             </Text>
                           ))}
                         </Stack>

@@ -1,3 +1,5 @@
+
+
 /** A recording stand-in for lightweight-charts: tests read what the app drew from `drawn`. */
 
 export interface SeriesRecord {

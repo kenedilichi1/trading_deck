@@ -1,9 +1,9 @@
 import { Alert, Badge, Group, List, Stack, Table, Text, ThemeIcon } from "@mantine/core";
 import { IconCheck, IconInfoCircle, IconScale, IconX } from "@tabler/icons-react";
-import type { AccountMode } from "../api/types";
-import { GLOSSARY } from "../lib/plainEnglish";
-import { buildRealityCheck, formatDollars, formatPct } from "../lib/riskMath";
-import { HelpTip } from "./HelpTip";
+import type { AccountMode } from "@/types/api";
+import { GLOSSARY } from "@/utils/plainEnglish";
+import { buildRealityCheck, formatDollars, formatPct } from "@/utils/riskMath";
+import { HelpTip } from "@/components/HelpTip";
 
 export function RealityCheckCard({
   balance,

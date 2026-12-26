@@ -3,7 +3,7 @@ import { notifications } from "@mantine/notifications";
 import { IconAlertOctagon, IconPlayerStop } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { api } from "@/api/client";
 
 /** Always in the top bar. Stopping is the safe action, so it is one click: no dialog, no hold.
  * Resuming is never done from here; the link goes to the Safety page where CLEAR is typed. */

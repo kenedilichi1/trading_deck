@@ -1,123 +1,82 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Group,
-  MultiSelect,
-  SegmentedControl,
-  Select,
-  Stack,
-  Switch,
-  Text,
-  Title,
-} from "@mantine/core";
-import { IconArrowLeft, IconRefresh } from "@tabler/icons-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  useNavigate,
-  useOutletContext,
-  useSearchParams,
-} from "react-router-dom";
-import {
-  api,
-  type ChartBarsQuery,
-  type LiveChartView,
-  type LiveTimeframe,
-} from "@/api/client";
-import type { BarsView } from "@/api/types";
-import {
-  CandleChart,
-  type ChartLine,
-  type ChartMarker,
-  type ChartOverlay,
-} from "@/components/CandleChart";
-import { ErrorNote, Loading } from "@/components/States";
-import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
-import { FreshnessChip } from "@/components/ui/Chips";
-import { Price } from "@/components/ui/Numbers";
-import type { ShellContext } from "@/components/Shell";
-import { eventMarkers } from "@/lib/chartEvents";
-import { pairLabel } from "@/lib/plainEnglish";
-import { SESSION_COLOR, SESSION_LABEL, sessionBands } from "@/lib/sessions";
-import { useApi } from "@/lib/useApi";
-import { ReplayControls } from "./charts/ReplayControls";
-import {
-  STORED_TIMEFRAMES,
-  LIVE_TIMEFRAMES,
-  INDICATOR_OPTIONS,
-  LIMIT_OPTIONS,
-  SPEED_MS,
-  startIndexFor,
-  formatBarTime,
-  mergeBars,
-  applyTickToBars,
-} from "./charts/helpers";
+import { Stack } from "@mantine/core";
+import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { api } from "@/api/client";
+import type { ChartBarsQuery, LiveTimeframe } from "@/types/charts";
+import type { ChartMarker, ChartOverlay } from "@/types/chart";
+import { describeFreshness, describeStoredHistory } from "@/utils/freshness";
+import { strategyMeta } from "@/utils/plainEnglish";
+import { sessionBands } from "@/utils/sessions";
+import { useNow } from "@/hooks/useNow";
+import { useApi } from "@/hooks/useApi";
+import { LivePanel } from "@/features/charts/components/LivePanel";
+import { StoredPanel } from "@/features/charts/components/StoredPanel";
+import { ChartHeader } from "@/features/charts/components/ChartHeader";
+import { LiveControls, StoredControls } from "@/features/charts/components/ChartControls";
+import { LIVE_TIMEFRAMES, STORED_TIMEFRAMES } from "@/features/charts/utils/chartOptions";
+import { initialChartState } from "@/features/charts/utils/chartBars";
+import { StrategyCard } from "@/features/charts/components/StrategyCard";
+import { useChartOverlays } from "@/features/charts/hooks/useChartOverlays";
+import { useLiveChart } from "@/features/charts/hooks/useLiveChart";
+import { useReplay } from "@/features/charts/hooks/useReplay";
+import { useTimeframeKeys } from "@/features/charts/hooks/useTimeframeKeys";
+import { ViewToggles } from "@/features/charts/components/ViewToggles";
+
+type StoredTf = NonNullable<ChartBarsQuery["timeframe"]>;
+const FALLBACK_PAIRS = [{ label: "EURUSD", value: "EURUSD" }];
+const STORED_STRATEGY_TFS: readonly string[] = ["M15", "H1", "H4", "D1"];
+
+const toOverlays = (
+  overlays: {
+    id: string;
+    label: string;
+    color: string;
+    line_style: ChartOverlay["lineStyle"];
+    line_width: ChartOverlay["lineWidth"];
+    points: { time: string; value: number }[];
+  }[],
+  cutoff: string | null,
+): ChartOverlay[] =>
+  overlays.map((o) => ({
+    id: o.id,
+    label: o.label,
+    color: o.color,
+    lineStyle: o.line_style,
+    lineWidth: o.line_width,
+    points:
+      cutoff === null ? o.points : o.points.filter((pt) => pt.time <= cutoff),
+  }));
 
 export function ChartsPage({
   defaultMode = "live",
 }: { defaultMode?: "stored" | "live" } = {}) {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialSymbol =
-    searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD";
-  const initialStrategy = searchParams.get("strategy")?.trim() || "";
-  const rawTf = searchParams.get("timeframe")?.trim().toUpperCase() || "";
-  const validStoredTf = STORED_TIMEFRAMES.some((t) => t.value === rawTf)
-    ? (rawTf as NonNullable<ChartBarsQuery["timeframe"]>)
-    : "H1";
-  const validLiveTf = LIVE_TIMEFRAMES.some((t) => t.value === rawTf)
-    ? (rawTf as LiveTimeframe)
-    : "M15";
+  const initial = initialChartState(searchParams);
 
   const [mode, setMode] = useState<"stored" | "live">(defaultMode);
-  const [symbol, setSymbol] = useState(initialSymbol);
-  const [timeframe, setTimeframe] =
-    useState<NonNullable<ChartBarsQuery["timeframe"]>>(validStoredTf);
-  const [liveTimeframe, setLiveTimeframe] =
-    useState<LiveTimeframe>(validLiveTf);
+  const [symbol, setSymbol] = useState(initial.symbol);
+  const [timeframe, setTimeframe] = useState<StoredTf>(initial.storedTimeframe);
+  const [liveTimeframe, setLiveTimeframe] = useState<LiveTimeframe>(
+    initial.liveTimeframe,
+  );
   const [limit, setLimit] = useState("300");
-  const [strategy, setStrategy] = useState<string>(initialStrategy);
+  const [strategy, setStrategy] = useState(initial.strategy);
   const [indicators, setIndicators] = useState<string[]>([]);
   const [showSignals, setShowSignals] = useState(true);
   const [showSessions, setShowSessions] = useState(true);
   const [showEvents, setShowEvents] = useState(true);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const now = useNow(60_000);
 
-  // Replay playback state (stored mode only)
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState("2");
-  const [cursor, setCursor] = useState<number | null>(null);
+  const live = useLiveChart({
+    enabled: mode === "live",
+    symbol,
+    timeframe: liveTimeframe,
+    strategy,
+    indicators,
+    autoRefresh,
+  });
 
-  // Live mode state
-  const [liveView, setLiveView] = useState<LiveChartView | null>(null);
-  const [liveBars, setLiveBars] = useState<BarsView["bars"]>([]);
-  const [liveLoading, setLiveLoading] = useState(false);
-  const [liveLoadingOlder, setLiveLoadingOlder] = useState(false);
-  const [liveError, setLiveError] = useState<string | null>(null);
-  const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 60_000);
-    return () => {
-      clearInterval(timer);
-    };
-  }, []);
-  const [liveQuote, setLiveQuote] = useState<{
-    bid: string | null;
-    ask: string | null;
-    dir: "up" | "down" | "flat";
-  } | null>(null);
-  const [streamState, setStreamState] = useState<
-    "connecting" | "live" | "error"
-  >("connecting");
-  const livePrecisionRef = useRef<number>(5);
-  useEffect(() => {
-    livePrecisionRef.current = liveView?.precision ?? 5;
-  }, [liveView?.precision]);
-
-  const queryKey = `charts:${symbol}:${timeframe}:${limit}:${strategy}`;
   const chartApi = useApi(
     () =>
       mode === "stored"
@@ -128,782 +87,206 @@ export function ChartsPage({
             ...(strategy ? { strategy } : {}),
           })
         : Promise.resolve(null),
-    mode === "stored" ? queryKey : "charts:live-paused",
+    mode === "stored"
+      ? `charts:${symbol}:${timeframe}:${limit}:${strategy}`
+      : "charts:live-paused",
   );
-
-  const fetchLiveLatest = useCallback(
-    async (replace: boolean) => {
-      if (replace) setLiveLoading(true);
-      setLiveError(null);
-      try {
-        const res = await api.liveChartBars({
-          symbol,
-          timeframe: liveTimeframe,
-          count: 600,
-          ...(strategy ? { strategy } : {}),
-          ...(indicators.length > 0
-            ? { indicators: indicators.join(",") }
-            : {}),
-        });
-        setLiveView(res);
-        setLiveBars((prev) => (replace ? res.bars : mergeBars(prev, res.bars)));
-      } catch (e) {
-        setLiveError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (replace) setLiveLoading(false);
-      }
-    },
-    [symbol, liveTimeframe, strategy, indicators],
-  );
-
-  const handleLoadOlder = async () => {
-    const oldest = liveBars[0]?.time;
-    if (!oldest) return;
-    setLiveLoadingOlder(true);
-    setLiveError(null);
-    try {
-      const before = new Date(Date.parse(oldest) - 1000).toISOString();
-      const res = await api.liveChartBars({
-        symbol,
-        timeframe: liveTimeframe,
-        count: 600,
-        before,
-        ...(strategy ? { strategy } : {}),
-        ...(indicators.length > 0 ? { indicators: indicators.join(",") } : {}),
-      });
-      if (res.warnings.length > 0) {
-        setLiveView((prev) =>
-          prev ? { ...prev, warnings: res.warnings } : res,
-        );
-      }
-      setLiveBars((prev) => mergeBars(res.bars, prev));
-    } catch (e) {
-      setLiveError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLiveLoadingOlder(false);
-    }
-  };
-
-  // Load live bars when entering live mode or changing pair/timeframe.
-  useEffect(() => {
-    if (mode !== "live") return;
-    const id = window.setTimeout(() => {
-      void fetchLiveLatest(true);
-    }, 0);
-    return () => {
-      window.clearTimeout(id);
-    };
-  }, [mode, fetchLiveLatest]);
-
-  // Real-time SSE spot quote stream updates the forming candle immediately on every tick.
-  useEffect(() => {
-    if (
-      mode !== "live" ||
-      !liveAutoRefresh ||
-      typeof EventSource !== "function"
-    )
-      return;
-    const es = new EventSource(
-      `/api/charts/stream?symbol=${encodeURIComponent(symbol)}`,
-    );
-    es.addEventListener("status", (ev) => {
-      try {
-        const msg = JSON.parse((ev as MessageEvent<string>).data) as {
-          state?: string;
-          error?: string;
-        };
-        if (msg.state === "connected") {
-          setStreamState("live");
-        } else if (msg.error) {
-          setStreamState("error");
-          setLiveError(msg.error);
-        }
-      } catch {
-        // Ignore malformed status frames.
-      }
-    });
-    es.addEventListener("tick", (ev) => {
-      try {
-        const tick = JSON.parse((ev as MessageEvent<string>).data) as {
-          time: string;
-          bid: string | null;
-          ask: string | null;
-        };
-        const px = tick.bid ?? tick.ask;
-        setStreamState("live");
-        setLiveQuote((prev) => {
-          const prevPx = Number(prev?.bid ?? prev?.ask ?? "NaN");
-          const curPx = Number(px ?? "NaN");
-          const dir =
-            Number.isFinite(prevPx) && Number.isFinite(curPx)
-              ? curPx > prevPx
-                ? "up"
-                : curPx < prevPx
-                  ? "down"
-                  : (prev?.dir ?? "flat")
-              : "flat";
-          return { bid: tick.bid, ask: tick.ask, dir };
-        });
-        if (px) {
-          const precision = livePrecisionRef.current;
-          setLiveBars((prev) =>
-            applyTickToBars(prev, tick.time, px, liveTimeframe, precision),
-          );
-        }
-      } catch {
-        // Ignore malformed tick frames.
-      }
-    });
-    es.onerror = () => {
-      setStreamState("error");
-    };
-    return () => {
-      es.close();
-    };
-  }, [mode, liveAutoRefresh, symbol, liveTimeframe]);
-
   const data = chartApi.state.status === "ready" ? chartApi.state.data : null;
-  const totalBars = data?.bars.length ?? 0;
+  const replay = useReplay(data?.bars.length ?? 0);
 
-  // News and calendar events, shown as markers; open trades, shown as entry and stop lines.
-  const calendarApi = useApi(
-    () => api.intelligenceCalendar({ days_back: 30, days_ahead: 7 }),
-    "charts-calendar",
-  );
-  const newsApi = useApi(
-    () => api.intelligenceNews({ limit: 300 }),
-    "charts-news",
-  );
-  const shell = useOutletContext<ShellContext | undefined>();
-
-  const resetPlayback = () => {
-    setPlaying(false);
-    setCursor(null);
-  };
-
-  // Number keys pick a timeframe (1 = shortest). Ignored while typing or with a modifier held.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const el = e.target;
-      if (
-        el instanceof HTMLElement &&
-        (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ||
-          el.isContentEditable)
-      ) {
-        return;
-      }
-      const index = Number(e.key) - 1;
-      if (!Number.isInteger(index) || index < 0) return;
+  useTimeframeKeys(
+    mode === "live" ? LIVE_TIMEFRAMES.length : STORED_TIMEFRAMES.length,
+    (index) => {
       if (mode === "live") {
         const next = LIVE_TIMEFRAMES[index];
         if (next) setLiveTimeframe(next.value);
-      } else {
-        const next = STORED_TIMEFRAMES[index];
-        if (next) {
-          resetPlayback();
-          setTimeframe(next.value);
-        }
+        return;
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [mode]);
+      const next = STORED_TIMEFRAMES[index];
+      if (next) {
+        replay.resetPlayback();
+        setTimeframe(next.value);
+      }
+    },
+  );
 
-  // Advance playback cursor while playing.
-  useEffect(() => {
-    if (!playing || totalBars === 0) return;
-    const ms = SPEED_MS[speed] ?? 300;
-    const timer = window.setInterval(() => {
-      setCursor((prev) => {
-        const current = prev ?? startIndexFor(totalBars);
-        if (current >= totalBars) {
-          setPlaying(false);
-          return totalBars;
-        }
-        return current + 1;
-      });
-    }, ms);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [playing, speed, totalBars]);
-
-  const effectiveCount =
-    cursor === null ? totalBars : Math.max(1, Math.min(cursor, totalBars));
-
-  const visibleBars = useMemo(() => {
-    if (!data) return [];
-    return data.bars.slice(0, effectiveCount);
-  }, [data, effectiveCount]);
-
+  const visibleBars = useMemo(
+    () => data?.bars.slice(0, replay.effectiveCount) ?? [],
+    [data, replay.effectiveCount],
+  );
   const cutoffTime = visibleBars.at(-1)?.time ?? null;
-
-  const visibleOverlays: ChartOverlay[] = useMemo(() => {
-    if (!data) return [];
-    return data.overlays.map((o) => ({
-      id: o.id,
-      label: o.label,
-      color: o.color,
-      lineStyle: o.line_style,
-      lineWidth: o.line_width,
-      points:
-        cursor === null || cutoffTime === null
-          ? o.points
-          : o.points.filter((pt) => pt.time <= cutoffTime),
-    }));
-  }, [data, cursor, cutoffTime]);
-
-  const visibleMarkers: ChartMarker[] = useMemo(() => {
+  const replaying = replay.cursor !== null;
+  const visibleOverlays = useMemo(
+    () =>
+      data ? toOverlays(data.overlays, replaying ? cutoffTime : null) : [],
+    [data, replaying, cutoffTime],
+  );
+  const signalMarkers: ChartMarker[] = useMemo(() => {
     if (!data || !showSignals) return [];
     const all = data.markers ?? [];
-    if (cursor === null || cutoffTime === null) return all;
-    return all.filter((m) => m.time <= cutoffTime);
-  }, [data, showSignals, cursor, cutoffTime]);
+    return replaying && cutoffTime !== null
+      ? all.filter((m) => m.time <= cutoffTime)
+      : all;
+  }, [data, showSignals, replaying, cutoffTime]);
+  const liveOverlays = useMemo(
+    () => toOverlays(live.view?.overlays ?? [], null),
+    [live.view?.overlays],
+  );
 
-  const shownBars = mode === "live" ? liveBars : visibleBars;
+  const shownBars = mode === "live" ? live.bars : visibleBars;
   const shownTimeframe = mode === "live" ? liveTimeframe : timeframe;
   const sessionData = useMemo(
     () => (showSessions ? sessionBands(shownBars, shownTimeframe) : []),
     [showSessions, shownBars, shownTimeframe],
   );
-  const newsMarkers: ChartMarker[] = useMemo(() => {
-    if (!showEvents) return [];
-    return eventMarkers(
-      {
-        calendar:
-          calendarApi.state.status === "ready"
-            ? calendarApi.state.data.events
-            : [],
-        news: newsApi.state.status === "ready" ? newsApi.state.data.items : [],
-      },
-      symbol,
-      shownBars,
-      shownTimeframe,
-    );
-  }, [
-    showEvents,
-    calendarApi.state,
-    newsApi.state,
+  const overlays = useChartOverlays(
     symbol,
     shownBars,
     shownTimeframe,
-  ]);
+    showEvents,
+  );
   const allMarkers = useMemo(
-    () => [...visibleMarkers, ...newsMarkers],
-    [visibleMarkers, newsMarkers],
+    () => [...signalMarkers, ...overlays.markers],
+    [signalMarkers, overlays.markers],
   );
-  const tradeLines: ChartLine[] = useMemo(
-    () =>
-      (shell?.overview?.open_positions ?? [])
-        .filter((p) => p.symbol === symbol)
-        .flatMap((p) => [
-          { price: p.entry_price, title: "Entry", color: "#8f9bad" },
-          { price: p.stop_price, title: "Stop-loss", color: "#ff6b6b" },
-          ...(p.take_profit_price
-            ? [
-                {
-                  price: p.take_profit_price,
-                  title: "Target",
-                  color: "#3ddbb0",
-                },
-              ]
-            : []),
-        ]),
-    [shell?.overview?.open_positions, symbol],
-  );
+
   const freshness =
     mode === "live"
-      ? describeFreshness(
-          liveBars.at(-1)?.time ?? null,
-          new Date(nowMs),
-          liveTimeframe,
-        )
-      : describeStoredHistory(data?.bars.at(-1)?.time ?? null, new Date(nowMs));
+      ? describeFreshness(live.bars.at(-1)?.time ?? null, now, liveTimeframe)
+      : describeStoredHistory(data?.bars.at(-1)?.time ?? null, now);
   const lastClose =
-    mode === "live"
-      ? (liveBars.at(-1)?.close ?? null)
-      : (data?.bars.at(-1)?.close ?? null);
+    (mode === "live" ? live.bars : (data?.bars ?? [])).at(-1)?.close ?? null;
   const headerPrice =
-    mode === "live" ? (liveQuote?.bid ?? lastClose) : lastClose;
-  const pricePrecision =
-    mode === "live" ? (liveView?.precision ?? 5) : (data?.precision ?? 5);
+    mode === "live" ? (live.quote?.bid ?? lastClose) : lastClose;
 
-  const pairOptions = (mode === "live"
-    ? liveView?.available_pairs
-    : data?.available_pairs
-  )?.map((p) => ({ label: p, value: p })) ?? [
-    { label: "EURUSD", value: "EURUSD" },
-  ];
-
-  const availableStrategies =
-    mode === "live"
-      ? (liveView?.available_strategies ?? [])
-      : (data?.available_strategies ?? []);
-
+  const available = mode === "live" ? live.view : data;
+  const pairOptions =
+    available?.available_pairs.map((p) => ({ label: p, value: p })) ??
+    FALLBACK_PAIRS;
+  const strategies = available?.available_strategies ?? [];
   const strategyOptions = [
     { label: "Price only (no strategy)", value: "" },
-    ...availableStrategies.map((s) => ({
-      label: `${s.name} (${s.timeframe})`,
+    ...strategies.map((s) => ({
+      label: `${strategyMeta(s.name).title} (${s.timeframe})`,
       value: s.name,
     })),
   ];
+  const selectedStrategy = strategies.find((s) => s.name === strategy) ?? null;
 
-  const liveOverlays: ChartOverlay[] = useMemo(() => {
-    return (liveView?.overlays ?? []).map((o) => ({
-      id: o.id,
-      label: o.label,
-      color: o.color,
-      lineStyle: o.line_style,
-      lineWidth: o.line_width,
-      points: o.points,
-    }));
-  }, [liveView?.overlays]);
-
-  const selectedStrategy =
-    availableStrategies.find((s) => s.name === strategy) ?? null;
-
-  const handleStrategyChange = (value: string | null) => {
-    resetPlayback();
+  const changeSymbol = (next: string) => {
+    replay.resetPlayback();
+    live.clearQuote();
+    setSymbol(next);
+  };
+  const changeStoredStrategy = (value: string | null) => {
+    replay.resetPlayback();
     const next = value ?? "";
     setStrategy(next);
     const meta = data?.available_strategies.find((s) => s.name === next);
-    if (
-      meta &&
-      (meta.timeframe === "M15" ||
-        meta.timeframe === "H1" ||
-        meta.timeframe === "H4" ||
-        meta.timeframe === "D1")
-    ) {
-      setTimeframe(meta.timeframe);
-    }
+    if (meta && STORED_STRATEGY_TFS.includes(meta.timeframe))
+      setTimeframe(meta.timeframe as StoredTf);
+  };
+  const changeMode = (next: "live" | "stored") => {
+    replay.resetPlayback();
+    setMode(next);
+  };
+  const refresh = () => {
+    if (mode === "live") void live.refresh();
+    else chartApi.reload();
   };
 
-  const handleTogglePlay = () => {
-    if (totalBars === 0) return;
-    if (playing) {
-      setPlaying(false);
-      return;
-    }
-    if (cursor === null || cursor >= totalBars) {
-      setCursor(startIndexFor(totalBars));
-    }
-    setPlaying(true);
-  };
-
-  const handleStep = () => {
-    if (totalBars === 0) return;
-    setPlaying(false);
-    setCursor((prev) => {
-      const current = prev ?? startIndexFor(totalBars);
-      return Math.min(totalBars, current + 1);
-    });
-  };
-
-  const handleReset = () => {
-    if (totalBars === 0) return;
-    setPlaying(false);
-    setCursor(startIndexFor(totalBars));
-  };
-
-  const handleShowAll = () => {
-    setPlaying(false);
-    setCursor(null);
+  const common = {
+    symbol,
+    pairOptions,
+    onSymbol: changeSymbol,
+    strategy,
+    strategyOptions,
   };
 
   return (
     <Stack gap="md">
-      <Group justify="space-between" align="flex-end" wrap="wrap">
-        <Stack gap={6}>
-          <Group gap="sm" align="baseline" wrap="wrap">
-            <Title order={1}>{pairLabel(symbol)}</Title>
-            <Badge variant="light" color="gray" size="lg">
-              {shownTimeframe}
-            </Badge>
-            {headerPrice !== null && (
-              <Text fz={26} fw={700} component="span" aria-label="Latest price">
-                <Price
-                  value={headerPrice}
-                  precision={pricePrecision}
-                  symbol={symbol}
-                />
-              </Text>
-            )}
-            {mode === "live" && (
-              <Badge
-                color={
-                  streamState === "live"
-                    ? "teal"
-                    : streamState === "error"
-                      ? "red"
-                      : "gray"
-                }
-                variant="light"
-                size="sm"
-              >
-                {streamState === "live"
-                  ? "Streaming from cTrader"
-                  : streamState === "error"
-                    ? "Stream retrying"
-                    : "Connecting…"}
-              </Badge>
-            )}
-          </Group>
-          <FreshnessChip freshness={freshness} />
-          <Text size="xs" c="dimmed">
-            Keys 1 to {mode === "live" ? 8 : 4} switch timeframe. Press Ctrl+K
-            to jump to another page.
-          </Text>
-        </Stack>
-        <Group gap="xs">
-          <SegmentedControl
-            size="xs"
-            data={[
-              { label: "Live (cTrader)", value: "live" },
-              { label: "Stored History", value: "stored" },
-            ]}
-            value={mode}
-            onChange={(v) => {
-              resetPlayback();
-              setMode(v === "live" ? "live" : "stored");
-            }}
-            aria-label="Chart data source"
-          />
-          <Button
-            variant="light"
-            size="xs"
-            leftSection={<IconRefresh size={14} />}
-            onClick={() => {
-              if (mode === "live") {
-                void fetchLiveLatest(false);
-              } else {
-                chartApi.reload();
-              }
-            }}
-          >
-            Refresh
-          </Button>
-        </Group>
-      </Group>
+      <ChartHeader
+        symbol={symbol}
+        timeframe={shownTimeframe}
+        price={headerPrice}
+        precision={
+          mode === "live" ? (live.view?.precision ?? 5) : (data?.precision ?? 5)
+        }
+        freshness={freshness}
+        mode={mode}
+        stream={live.streamState}
+        onMode={changeMode}
+        onRefresh={refresh}
+      />
 
-      <Card withBorder radius="md" p="md">
-        <Group gap="md" align="flex-end" wrap="wrap">
-          <Select
-            label="Pair"
-            data={pairOptions}
-            value={symbol}
-            onChange={(v) => {
-              if (v) {
-                resetPlayback();
-                setLiveQuote(null);
-                setSymbol(v);
-              }
-            }}
-            w={130}
-            aria-label="Pair"
-          />
-
-          {mode === "live" ? (
-            <>
-              <div>
-                <Text size="sm" fw={500} mb={4}>
-                  Timeframe
-                </Text>
-                <SegmentedControl
-                  style={{ maxWidth: "100%", overflowX: "auto" }}
-                  data={LIVE_TIMEFRAMES}
-                  value={liveTimeframe}
-                  onChange={(v) => {
-                    setLiveTimeframe(v);
-                  }}
-                  aria-label="Live timeframe"
-                />
-              </div>
-              <Select
-                label="Strategy overlay"
-                data={strategyOptions}
-                value={strategy}
-                onChange={(v) => {
-                  setStrategy(v ?? "");
-                }}
-                w={230}
-                aria-label="Live strategy overlay"
-              />
-              <MultiSelect
-                label="Indicators"
-                placeholder="EMA 20, SMA 200, ..."
-                data={INDICATOR_OPTIONS}
-                value={indicators}
-                onChange={setIndicators}
-                clearable
-                w={260}
-                aria-label="Standalone indicators"
-              />
-              <Button
-                variant="default"
-                size="xs"
-                leftSection={<IconArrowLeft size={14} />}
-                loading={liveLoadingOlder}
-                disabled={liveBars.length === 0}
-                onClick={() => {
-                  void handleLoadOlder();
-                }}
-              >
-                Load older
-              </Button>
-              <Switch
-                label="Live tick stream"
-                checked={liveAutoRefresh}
-                onChange={(e) => {
-                  setLiveAutoRefresh(e.currentTarget.checked);
-                }}
-                pb={6}
-                aria-label="Auto-refresh"
-              />
-            </>
-          ) : (
-            <>
-              <div>
-                <Text size="sm" fw={500} mb={4}>
-                  Timeframe
-                </Text>
-                <SegmentedControl
-                  data={STORED_TIMEFRAMES}
-                  value={timeframe}
-                  onChange={(v) => {
-                    resetPlayback();
-                    setTimeframe(v);
-                  }}
-                  aria-label="Timeframe"
-                />
-              </div>
-              <Select
-                label="Strategy overlay"
-                data={strategyOptions}
-                value={strategy}
-                onChange={handleStrategyChange}
-                w={260}
-                aria-label="Strategy overlay"
-              />
-              <Select
-                label="History window"
-                data={LIMIT_OPTIONS}
-                value={limit}
-                onChange={(v) => {
-                  if (v) {
-                    resetPlayback();
-                    setLimit(v);
-                  }
-                }}
-                w={130}
-                aria-label="History window"
-              />
-              <Switch
-                label="Show signals"
-                checked={showSignals}
-                onChange={(e) => {
-                  setShowSignals(e.currentTarget.checked);
-                }}
-                pb={6}
-                aria-label="Show signals"
-              />
-            </>
-          )}
-        </Group>
-      </Card>
-
-      <Group gap="lg" wrap="wrap" align="center">
-        <Switch
-          label="Show trading sessions"
-          checked={showSessions}
-          onChange={(e) => {
-            setShowSessions(e.currentTarget.checked);
-          }}
-          aria-label="Show trading sessions"
+      {mode === "live" ? (
+        <LiveControls
+          {...common}
+          timeframe={liveTimeframe}
+          onTimeframe={setLiveTimeframe}
+          onStrategy={setStrategy}
+          indicators={indicators}
+          onIndicators={setIndicators}
+          canLoadOlder={live.bars.length > 0}
+          loadingOlder={live.loadingOlder}
+          onLoadOlder={() => void live.loadOlder()}
+          autoRefresh={autoRefresh}
+          onAutoRefresh={setAutoRefresh}
         />
-        <Switch
-          label="Show news events"
-          checked={showEvents}
-          onChange={(e) => {
-            setShowEvents(e.currentTarget.checked);
+      ) : (
+        <StoredControls
+          {...common}
+          timeframe={timeframe}
+          onTimeframe={(tf) => {
+            replay.resetPlayback();
+            setTimeframe(tf);
           }}
-          aria-label="Show news events"
+          onStrategy={changeStoredStrategy}
+          limit={limit}
+          onLimit={(v) => {
+            replay.resetPlayback();
+            setLimit(v);
+          }}
+          showSignals={showSignals}
+          onShowSignals={setShowSignals}
         />
-        {showSessions && sessionData.length > 0 && (
-          <Group gap="xs" aria-label="Session colours">
-            {(Object.keys(SESSION_LABEL) as (keyof typeof SESSION_LABEL)[]).map(
-              (k) => (
-                <Badge
-                  key={k}
-                  variant="outline"
-                  size="sm"
-                  color="gray"
-                  leftSection={
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: 2,
-                        background: SESSION_COLOR[k].replace(/0\.1\d/, "0.6"),
-                      }}
-                    />
-                  }
-                >
-                  {SESSION_LABEL[k]}
-                </Badge>
-              ),
-            )}
-          </Group>
-        )}
-        {showEvents && (
-          <Text size="xs" c="dimmed">
-            Dots on the chart: !! big news, ! smaller news
-          </Text>
-        )}
-      </Group>
-
-      {mode === "live" && (
-        <>
-          {liveLoading && <Loading />}
-          {liveError && (
-            <ErrorNote
-              message={liveError}
-              hint="The broker price feed is not answering right now (it is normal at the weekend). Switch to Stored History to see saved prices, or press Refresh later."
-            />
-          )}
-          {liveView?.warnings.map((w) => (
-            <Alert key={w} color="yellow" variant="light" title="cTrader feed">
-              <Text size="sm">{w}</Text>
-            </Alert>
-          ))}
-          {!liveLoading && liveBars.length > 0 && (
-            <Card withBorder radius="md" p="md">
-              <CandleChart
-                bars={liveBars}
-                overlays={liveOverlays}
-                markers={allMarkers}
-                lines={tradeLines}
-                sessions={sessionData}
-                sessionTimeframe={shownTimeframe}
-                precision={liveView?.precision ?? 5}
-                height={520}
-                title={`${symbol} · ${liveTimeframe}${liveView?.strategy ? ` · ${liveView.strategy}` : ""} · ${liveBars.length} bars (${formatBarTime(liveBars[0]?.time ?? "")} → ${formatBarTime(liveBars.at(-1)?.time ?? "")})`}
-                label={`${symbol} ${liveTimeframe} live price chart`}
-              />
-            </Card>
-          )}
-          {selectedStrategy && (
-            <Card withBorder radius="md" p="md">
-              <Group gap="xs" mb="xs">
-                <Text fw={600}>{selectedStrategy.name}</Text>
-                <Badge variant="light" size="sm">
-                  {selectedStrategy.group}
-                </Badge>
-                <Badge variant="outline" size="sm">
-                  {selectedStrategy.timeframe}
-                </Badge>
-              </Group>
-              <Text size="sm" mb={4}>
-                {selectedStrategy.source}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {selectedStrategy.summary}
-              </Text>
-            </Card>
-          )}
-        </>
       )}
 
-      {mode === "stored" && (
-        <>
-          {chartApi.state.status === "loading" && <Loading />}
-          {chartApi.state.status === "error" && (
-            <ErrorNote message={chartApi.state.message} />
-          )}
+      <ViewToggles
+        showSessions={showSessions}
+        showEvents={showEvents}
+        sessionsDrawn={sessionData.length > 0}
+        onSessions={setShowSessions}
+        onEvents={setShowEvents}
+      />
 
-          {data &&
-            data.warnings.map((w) => (
-              <Alert key={w} color="yellow" variant="light" title="Heads up">
-                <Group justify="space-between" wrap="wrap">
-                  <Text size="sm">{w}</Text>
-                  {data.bars.length === 0 && (
-                    <Button
-                      size="xs"
-                      variant="light"
-                      onClick={() => {
-                        void navigate("/data");
-                      }}
-                    >
-                      Open Market data
-                    </Button>
-                  )}
-                </Group>
-              </Alert>
-            ))}
-
-          {data && data.bars.length > 0 && (
-            <>
-              <Card withBorder radius="md" p="md">
-                <CandleChart
-                  bars={visibleBars}
-                  overlays={visibleOverlays}
-                  markers={allMarkers}
-                  lines={tradeLines}
-                  sessions={sessionData}
-                  sessionTimeframe={shownTimeframe}
-                  precision={data.precision}
-                  height={480}
-                  title={`${data.symbol} · ${data.timeframe}${data.strategy ? ` · ${data.strategy}` : ""}`}
-                  label={`${data.symbol} ${data.timeframe} price chart`}
-                />
-              </Card>
-
-              <ReplayControls
-                playing={playing}
-                speed={speed}
-                onSpeed={setSpeed}
-                cursor={cursor}
-                effectiveCount={effectiveCount}
-                totalBars={totalBars}
-                cutoffTime={cutoffTime}
-                onTogglePlay={handleTogglePlay}
-                onStep={handleStep}
-                onReset={handleReset}
-                onShowAll={handleShowAll}
-                onSeek={(v) => {
-                  setPlaying(false);
-                  setCursor(v);
-                }}
-              />
-            </>
-          )}
-
-          {selectedStrategy && (
-            <Card withBorder radius="md" p="md">
-              <Group justify="space-between" mb="xs" wrap="wrap">
-                <Group gap="xs">
-                  <Text fw={600}>{selectedStrategy.name}</Text>
-                  <Badge variant="light" size="sm">
-                    {selectedStrategy.group}
-                  </Badge>
-                  <Badge variant="outline" size="sm">
-                    {selectedStrategy.timeframe}
-                  </Badge>
-                </Group>
-              </Group>
-              <Text size="sm" mb={4}>
-                {selectedStrategy.source}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {selectedStrategy.summary}
-              </Text>
-            </Card>
-          )}
-        </>
+      {mode === "live" ? (
+        <LivePanel
+          live={live}
+          symbol={symbol}
+          timeframe={liveTimeframe}
+          overlays={liveOverlays}
+          markers={allMarkers}
+          lines={overlays.lines}
+          events={overlays.events}
+          sessions={sessionData}
+        />
+      ) : (
+        <StoredPanel
+          state={chartApi.state}
+          data={data}
+          timeframe={shownTimeframe}
+          visibleBars={visibleBars}
+          overlays={visibleOverlays}
+          markers={allMarkers}
+          lines={overlays.lines}
+          events={overlays.events}
+          sessions={sessionData}
+          replay={replay}
+          cutoffTime={cutoffTime}
+        />
       )}
+      {selectedStrategy && <StrategyCard strategy={selectedStrategy} />}
     </Stack>
   );
 }
