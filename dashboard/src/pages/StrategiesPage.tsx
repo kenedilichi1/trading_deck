@@ -201,7 +201,7 @@ function RunStrategyModal({
           data={strategy.pairs.map((p) => ({ value: p, label: pairLabel(p) }))}
         />
 
-        <Group grow>
+        <Group grow wrap="wrap">
           <TextInput
             label={mode === "backtest" ? "Start date (optional)" : "Start date"}
             type="date"
@@ -465,8 +465,9 @@ export function StrategiesPage() {
                       </Stack>
 
                       <Stack gap="xs">
-                        <Group grow>
+                        <Group grow wrap="wrap">
                           <Button
+                            miw="max-content"
                             variant="filled"
                             disabled={!hasSession || !entry.ok}
                             leftSection={<IconFlask size={16} />}
@@ -477,6 +478,7 @@ export function StrategiesPage() {
                             Test on history
                           </Button>
                           <Button
+                            miw="max-content"
                             variant="light"
                             disabled={!hasSession || !entry.ok}
                             leftSection={<IconPlayerPlay size={16} />}
@@ -488,7 +490,7 @@ export function StrategiesPage() {
                           </Button>
                         </Group>
                         {entry.name && (
-                          <Group grow>
+                          <Group grow wrap="wrap">
                             <Button
                               variant="subtle"
                               size="xs"

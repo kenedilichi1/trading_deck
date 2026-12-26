@@ -45,7 +45,7 @@ export function StatusChip({
 }
 
 const FRESH = {
-  fresh: { color: "teal", label: "Live", Icon: IconCircleCheck },
+  fresh: { color: "teal", label: "Current", Icon: IconCircleCheck },
   closed: { color: "blue", label: "Market closed", Icon: IconClockPause },
   stale: { color: "yellow", label: "Out of date", Icon: IconCloudOff },
 } as const;

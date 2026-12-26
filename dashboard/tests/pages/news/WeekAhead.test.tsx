@@ -33,7 +33,7 @@ describe("WeekAhead", () => {
     expect(within(day).getByText("High")).toBeInTheDocument();
   });
   it("says a quiet day is quiet", () => {
-    renderAt(<WeekAhead days={weekAhead([], now)} now={now} />);
+    renderAt(<WeekAhead days={weekAhead([ev({})], now)} now={now} />);
     expect(within(screen.getByTestId("day-2026-12-27")).getByText("Nothing scheduled")).toBeInTheDocument();
   });
 });
@@ -43,5 +43,6 @@ describe("WeekAhead when the whole week is empty", () => {
     const now = new Date("2026-12-26T10:00:00Z");
     renderAt(<WeekAhead days={weekAhead([], now)} now={now} />);
     expect(screen.getByTestId("week-empty")).toHaveTextContent("Import calendar");
+    expect(screen.queryAllByTestId(/^day-/)).toHaveLength(0);
   });
 });

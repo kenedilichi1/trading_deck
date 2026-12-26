@@ -289,7 +289,7 @@ export function SafetyPage() {
             • Every trade must have a stop-loss order.
           </Text>
           <Text size="xs" c="dimmed">
-            • Live trading mode cannot be turned on from the dashboard.
+            • Whether the desk trades real money is set by hand, never from the dashboard.
           </Text>
           <Text size="xs" c="dimmed">
             • Daily, weekly, and total drawdown limits stop new trades

@@ -31,7 +31,7 @@ describe("FreshnessChip", () => {
     );
     const el = screen.getByTestId("freshness");
     expect(el).toHaveAttribute("data-level", "fresh");
-    expect(el).toHaveTextContent("Live");
+    expect(el).toHaveTextContent("Current");
     expect(el).toHaveTextContent("Last bar 22 Dec 10:15 UTC");
   });
   it("calls a stale price stale", () => {

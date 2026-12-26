@@ -612,6 +612,7 @@ export function ChartsPage({
                   Timeframe
                 </Text>
                 <SegmentedControl
+                  style={{ maxWidth: "100%", overflowX: "auto" }}
                   data={LIVE_TIMEFRAMES}
                   value={liveTimeframe}
                   onChange={(v) => {

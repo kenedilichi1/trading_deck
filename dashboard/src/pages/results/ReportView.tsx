@@ -63,6 +63,7 @@ export function ReportView({ detail }: { detail: ReportDetail }) {
             </Group>
             <Badge
               variant="light"
+              styles={{ root: { height: "auto", padding: "4px 8px" }, label: { whiteSpace: "normal" } }}
               color={
                 detail.beats_baseline === true
                   ? "teal"
