@@ -75,7 +75,7 @@ function shockLabel(level: ShockView["level"]): string {
     case "elevated":
       return "Elevated";
     case "none":
-      return "None";
+      return "Calm";
   }
 }
 

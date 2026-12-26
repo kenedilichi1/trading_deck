@@ -37,3 +37,11 @@ describe("WeekAhead", () => {
     expect(within(screen.getByTestId("day-2026-12-27")).getByText("Nothing scheduled")).toBeInTheDocument();
   });
 });
+
+describe("WeekAhead when the whole week is empty", () => {
+  it("says so and what to do", () => {
+    const now = new Date("2026-12-26T10:00:00Z");
+    renderAt(<WeekAhead days={weekAhead([], now)} now={now} />);
+    expect(screen.getByTestId("week-empty")).toHaveTextContent("Import calendar");
+  });
+});
