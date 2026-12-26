@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalendarEventView, NewsItemView } from "@/api/types";
-import { eventMarkers } from "@/lib/chartEvents";
+import { chartEvents, eventMarkers } from "@/lib/chartEvents";
 
 const bars = [
   { time: "2026-12-22T10:00:00Z" },
@@ -48,8 +48,7 @@ describe("eventMarkers", () => {
     );
     expect(m).toHaveLength(1);
     expect(m[0]?.time).toBe("2026-12-22T11:00:00Z");
-    expect(m[0]?.text).toContain("USD");
-    expect(m[0]?.text).toContain("Non-Farm Payrolls");
+    expect(m[0]?.text).toBe("!! USD");
     expect(m[0]?.color).toBe("#e03131");
   });
 
@@ -103,7 +102,20 @@ describe("eventMarkers", () => {
       bars,
       "H1",
     );
-    expect(m[0]?.text.startsWith("!!")).toBe(true);
+    expect(m[0]?.text).toBe("!! EUR");
     expect(m[0]?.color).toBe("#e03131");
+  });
+});
+
+describe("chartEvents (the full list shown under the chart)", () => {
+  it("keeps the headline and time that the short chart mark leaves out, newest first", () => {
+    const list = chartEvents(
+      { calendar: [cal({})], news: [news({ severity: "severe", published_at: "2026-12-22T10:20:00Z" })] },
+      "EURUSD",
+      bars,
+      "H1",
+    );
+    expect(list.map((e) => e.title)).toEqual(["Non-Farm Payrolls", "ECB holds rates"]);
+    expect(list[0]).toMatchObject({ currency: "USD", severity: "severe", time: "2026-12-22T11:30:00Z" });
   });
 });

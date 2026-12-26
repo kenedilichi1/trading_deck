@@ -4,25 +4,32 @@ import { barSpanMs } from "./timeframes";
 
 const SEVERE = "#e03131";
 const WARN = "#f59f00";
-const MAX_MARKERS = 60;
+const MAX_EVENTS = 60;
+
+export interface ChartEvent {
+  /** When it happened (calendar time or publication time). */
+  time: string;
+  /** The bar it sits on. */
+  barTime: string;
+  severity: "severe" | "elevated";
+  currency: string;
+  title: string;
+  kind: "calendar" | "news";
+}
 
 function pairCurrencies(symbol: string): string[] {
   const s = symbol.replace("/", "").toUpperCase();
   return [s.slice(0, 3), s.slice(3, 6)];
 }
 
-function clip(text: string): string {
-  return text.length > 30 ? `${text.slice(0, 29)}…` : text;
-}
-
-/** News and calendar events as markers on the bar they fell in, coloured by severity. The
- * "!" / "!!" in the text carries the severity for anyone who cannot tell the colours apart. */
-export function eventMarkers(
+/** Events of the pair's two currencies that fall inside the bars on the chart, newest first.
+ * Low-impact releases and normal headlines are left out. */
+export function chartEvents(
   input: { calendar: CalendarEventView[]; news: NewsItemView[] },
   symbol: string,
   bars: { time: string }[],
   timeframe: string,
-): ChartMarker[] {
+): ChartEvent[] {
   const first = bars[0];
   const last = bars.at(-1);
   if (!first || !last) return [];
@@ -41,45 +48,52 @@ export function eventMarkers(
     return found;
   };
 
-  const out: { at: number; marker: ChartMarker }[] = [];
+  const out: ChartEvent[] = [];
   for (const e of input.calendar) {
     if (e.impact === "low" || !currencies.includes(e.currency)) continue;
-    const time = snap(e.scheduled_at);
-    if (time === null) continue;
-    const severe = e.impact === "high";
+    const barTime = snap(e.scheduled_at);
+    if (barTime === null) continue;
     out.push({
-      at: Date.parse(e.scheduled_at),
-      marker: {
-        time,
-        position: "aboveBar",
-        shape: "circle",
-        color: severe ? SEVERE : WARN,
-        text: `${severe ? "!!" : "!"} ${e.currency} ${clip(e.title)}`,
-      },
+      time: e.scheduled_at,
+      barTime,
+      severity: e.impact === "high" ? "severe" : "elevated",
+      currency: e.currency,
+      title: e.title,
+      kind: "calendar",
     });
   }
   for (const n of input.news) {
-    if (
-      n.severity === "normal" ||
-      !n.currencies.some((c) => currencies.includes(c))
-    )
-      continue;
-    const time = snap(n.published_at);
-    if (time === null) continue;
-    const severe = n.severity === "severe";
+    const currency = n.currencies.find((c) => currencies.includes(c));
+    if (n.severity === "normal" || currency === undefined) continue;
+    const barTime = snap(n.published_at);
+    if (barTime === null) continue;
     out.push({
-      at: Date.parse(n.published_at),
-      marker: {
-        time,
-        position: "aboveBar",
-        shape: "circle",
-        color: severe ? SEVERE : WARN,
-        text: `${severe ? "!!" : "!"} ${clip(n.title)}`,
-      },
+      time: n.published_at,
+      barTime,
+      severity: n.severity === "severe" ? "severe" : "elevated",
+      currency,
+      title: n.title,
+      kind: "news",
     });
   }
-  return out
-    .sort((a, b) => a.at - b.at)
-    .slice(-MAX_MARKERS)
-    .map((x) => x.marker);
+  return out.sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, MAX_EVENTS);
+}
+
+/** A short mark per event on the chart: "!!" (big) or "!" and the currency. The headline is in
+ * the list under the chart, so nothing long sits on top of the candles. */
+export function eventMarkers(
+  input: { calendar: CalendarEventView[]; news: NewsItemView[] },
+  symbol: string,
+  bars: { time: string }[],
+  timeframe: string,
+): ChartMarker[] {
+  return chartEvents(input, symbol, bars, timeframe)
+    .reverse()
+    .map((e) => ({
+      time: e.barTime,
+      position: "aboveBar" as const,
+      shape: "circle" as const,
+      color: e.severity === "severe" ? SEVERE : WARN,
+      text: `${e.severity === "severe" ? "!!" : "!"} ${e.currency}`,
+    }));
 }

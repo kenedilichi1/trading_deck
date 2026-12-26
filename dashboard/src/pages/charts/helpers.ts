@@ -141,3 +141,17 @@ export function applyTickToBars(
     },
   ];
 }
+
+/** The pair, strategy and timeframes asked for in the address (?symbol=&strategy=&timeframe=). */
+export function initialChartState(params: URLSearchParams) {
+  const rawTf = params.get("timeframe")?.trim().toUpperCase() ?? "";
+  const stored =
+    STORED_TIMEFRAMES.find((t) => t.value === rawTf)?.value ?? "H1";
+  const live = LIVE_TIMEFRAMES.find((t) => t.value === rawTf)?.value ?? "M15";
+  return {
+    symbol: params.get("symbol")?.trim().toUpperCase() || "EURUSD",
+    strategy: params.get("strategy")?.trim() ?? "",
+    storedTimeframe: stored,
+    liveTimeframe: live,
+  };
+}

@@ -204,7 +204,8 @@ describe("ChartsPage", () => {
       await waitFor(() => {
         const marks = drawn.series[0]?.markers as { text: string; color: string; time: number }[];
         expect(marks).toHaveLength(1);
-        expect(marks[0]?.text).toContain("Non-Farm Payrolls");
+        expect(marks[0]?.text).toBe("!! USD");
+        expect(screen.getByTestId("chart-events")).toHaveTextContent("Non-Farm Payrolls");
         expect(marks[0]?.color).toBe("#e03131");
       });
       fireEvent.click(screen.getByRole("switch", { name: "Show news events" }));
