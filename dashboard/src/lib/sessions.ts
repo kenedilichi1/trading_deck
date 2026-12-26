@@ -12,10 +12,10 @@ export const SESSION_LABEL: Record<Exclude<SessionName, "quiet">, string> = {
 };
 
 export const SESSION_COLOR: Record<SessionName, string> = {
-  asia: "rgba(76, 110, 245, 0.13)",
-  london: "rgba(250, 176, 5, 0.13)",
-  overlap: "rgba(32, 201, 151, 0.17)",
-  newyork: "rgba(190, 75, 219, 0.13)",
+  asia: "rgba(76, 110, 245, 0.10)",
+  london: "rgba(250, 176, 5, 0.10)",
+  overlap: "rgba(32, 201, 151, 0.13)",
+  newyork: "rgba(190, 75, 219, 0.10)",
   quiet: "transparent",
 };
 

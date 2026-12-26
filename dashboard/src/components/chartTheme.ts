@@ -5,13 +5,20 @@ function cssVar(name: string, fallback: string): string {
   return value === "" ? fallback : value;
 }
 
+function isDark(): boolean {
+  return document.documentElement.getAttribute("data-mantine-color-scheme") === "dark";
+}
+
+/** Colours for the chart, from the desk's semantic tokens (styles.css), so it follows the
+ * dark or light scheme the owner picked. */
 export function chartColors() {
+  const dark = isDark();
   return {
-    text: cssVar("--text", "#222"),
-    grid: cssVar("--border", "#ddd"),
-    up: cssVar("--gain", "#15803d"),
-    down: cssVar("--loss", "#b91c1c"),
-    accent: cssVar("--accent", "#2563eb"),
+    text: dark ? "#aeb8c6" : "#495057",
+    grid: dark ? "rgba(143, 155, 173, 0.10)" : "rgba(92, 101, 119, 0.14)",
+    up: cssVar("--desk-gain", "#15803d"),
+    down: cssVar("--desk-loss", "#b91c1c"),
+    accent: cssVar("--mantine-color-indigo-5", "#2563eb"),
   };
 }
 
@@ -24,16 +31,20 @@ export function chartOptions(): DeepPartial<ChartOptions> {
       textColor: c.text,
     },
     grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
-    timeScale: { timeVisible: true, secondsVisible: false },
+    rightPriceScale: { borderColor: c.grid },
+    timeScale: { timeVisible: true, secondsVisible: false, borderColor: c.grid },
   };
 }
 
-/** Call `onChange` when the OS switches between light and dark. Returns the unsubscribe. */
+/** Call `onChange` when the owner switches between dark and light. Returns the unsubscribe. */
 export function onThemeChange(onChange: () => void): () => void {
-  if (typeof window.matchMedia !== "function") return () => undefined;
-  const query = window.matchMedia("(prefers-color-scheme: dark)");
-  query.addEventListener("change", onChange);
+  if (typeof MutationObserver !== "function") return () => undefined;
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-mantine-color-scheme"],
+  });
   return () => {
-    query.removeEventListener("change", onChange);
+    observer.disconnect();
   };
 }
