@@ -5,6 +5,7 @@ from desk.intelligence.domain.macro import (
     CotObservation,
     RateObservation,
     RiskMoodObservation,
+    SnapshotSettings,
     build_snapshot,
     rate_differential,
     score_news_bias,
@@ -286,3 +287,33 @@ def test_build_snapshot_combines_all_point_in_time_signals() -> None:
     assert 0.0 < snap.positioning_score <= 1.0
     assert 0.0 < snap.risk_mood_score <= 1.0
     assert snap.headline_count == 1
+
+
+def test_snapshot_settings_default_to_the_documented_values() -> None:
+    settings = SnapshotSettings()
+    assert settings.blackout_min_impact == "high"
+    assert (settings.blackout_minutes_before, settings.blackout_minutes_after) == (30, 15)
+    assert settings.shock_config is None
+    assert settings.atr_move_multiple is None
+    assert settings.spread_multiple is None
+    assert settings.news_half_life_hours == 24.0
+    assert settings.calendar_lookback_hours == 24.0
+
+
+def test_a_narrower_blackout_window_in_the_settings_changes_the_snapshot() -> None:
+    cpi = CalendarEvent(
+        event_id=make_event_id("bls", "USD", T0 + timedelta(minutes=10), "US CPI"),
+        source="bls",
+        currency="USD",
+        title="US CPI",
+        impact="high",
+        scheduled_at=T0 + timedelta(minutes=10),
+        actual=None,
+        forecast=None,
+    )
+    default = build_snapshot("EURUSD", T0, calendar=[cpi])
+    narrow = build_snapshot(
+        "EURUSD", T0, calendar=[cpi], settings=SnapshotSettings(blackout_minutes_before=5)
+    )
+    assert default.quote_blackout is True  # 10 minutes ahead is inside the 30-minute window
+    assert narrow.quote_blackout is False  # but outside a 5-minute one

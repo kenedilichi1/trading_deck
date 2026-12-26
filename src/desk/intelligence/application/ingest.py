@@ -9,15 +9,15 @@ from desk.intelligence.application.ports import (
     NewsFeed,
     RateFeed,
 )
-from desk.intelligence.domain.calendar import ImpactLevel
 from desk.intelligence.domain.macro import (
+    DEFAULT_SNAPSHOT_SETTINGS,
     CotObservation,
     IntelligenceSnapshot,
     RateObservation,
+    SnapshotSettings,
     build_snapshot,
 )
 from desk.intelligence.domain.news import NewsItem, deduplicate_items
-from desk.intelligence.domain.shock import ShockConfig
 from desk.shared.domain.record import Record
 
 
@@ -94,14 +94,8 @@ def snapshot_for_pair(
     symbol: str,
     now: datetime,
     *,
-    min_impact: ImpactLevel = "high",
-    minutes_before: int = 30,
-    minutes_after: int = 15,
-    shock_config: ShockConfig | None = None,
+    settings: SnapshotSettings = DEFAULT_SNAPSHOT_SETTINGS,
     news_lookback_hours: float = 72.0,
-    calendar_lookback_hours: float = 24.0,
-    atr_move_multiple: float | None = None,
-    spread_multiple: float | None = None,
 ) -> IntelligenceSnapshot:
     """Load strictly point-in-time state from `store` and build an `IntelligenceSnapshot`."""
     if now.tzinfo is None or now.utcoffset() is None:
@@ -112,10 +106,10 @@ def snapshot_for_pair(
     news = store.news_in_window(news_start, now_utc)
 
     cal_start = min(
-        now_utc - timedelta(hours=calendar_lookback_hours),
-        now_utc - timedelta(minutes=minutes_after),
+        now_utc - timedelta(hours=settings.calendar_lookback_hours),
+        now_utc - timedelta(minutes=settings.blackout_minutes_after),
     )
-    cal_end = now_utc + timedelta(minutes=minutes_before)
+    cal_end = now_utc + timedelta(minutes=settings.blackout_minutes_before)
     calendar = store.calendar_events_in_window(cal_start, cal_end)
 
     rates = store.rates_up_to(now_utc)
@@ -130,11 +124,5 @@ def snapshot_for_pair(
         rates=rates,
         cot=cot,
         risk_mood=risk_mood,
-        blackout_min_impact=min_impact,
-        blackout_minutes_before=minutes_before,
-        blackout_minutes_after=minutes_after,
-        shock_config=shock_config,
-        atr_move_multiple=atr_move_multiple,
-        spread_multiple=spread_multiple,
-        calendar_lookback_hours=calendar_lookback_hours,
+        settings=settings,
     )

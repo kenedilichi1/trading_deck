@@ -254,6 +254,23 @@ def score_news_bias(
     return _clamp(base_tone - quote_tone)
 
 
+class SnapshotSettings(Record):
+    """How a snapshot reads its inputs: the blackout window, the shock thresholds and how far
+    back news and calendar surprises still count. The defaults are the desk's standard."""
+
+    blackout_min_impact: ImpactLevel = "high"
+    blackout_minutes_before: int = 30
+    blackout_minutes_after: int = 15
+    shock_config: ShockConfig | None = None
+    atr_move_multiple: float | None = None
+    spread_multiple: float | None = None
+    news_half_life_hours: float = 24.0
+    calendar_lookback_hours: float = 24.0
+
+
+DEFAULT_SNAPSHOT_SETTINGS = SnapshotSettings()
+
+
 def build_snapshot(
     symbol: str,
     as_of: datetime,
@@ -265,14 +282,7 @@ def build_snapshot(
     rates: Sequence[RateObservation] = (),
     cot: Sequence[CotObservation] = (),
     risk_mood: Sequence[RiskMoodObservation] = (),
-    blackout_min_impact: ImpactLevel = "high",
-    blackout_minutes_before: int = 30,
-    blackout_minutes_after: int = 15,
-    shock_config: ShockConfig | None = None,
-    atr_move_multiple: float | None = None,
-    spread_multiple: float | None = None,
-    news_half_life_hours: float = 24.0,
-    calendar_lookback_hours: float = 24.0,
+    settings: SnapshotSettings = DEFAULT_SNAPSHOT_SETTINGS,
 ) -> IntelligenceSnapshot:
     """Build a deterministic point-in-time IntelligenceSnapshot for symbol at as_of."""
     as_of_utc = _require_utc(as_of, "as_of")
@@ -291,48 +301,48 @@ def build_snapshot(
         base_ccy,
         as_of_utc,
         news,
-        atr_move_multiple=atr_move_multiple,
-        spread_multiple=spread_multiple,
-        config=shock_config,
+        atr_move_multiple=settings.atr_move_multiple,
+        spread_multiple=settings.spread_multiple,
+        config=settings.shock_config,
     )
     quote_shock = detect_shock(
         quote_ccy,
         as_of_utc,
         news,
-        atr_move_multiple=atr_move_multiple,
-        spread_multiple=spread_multiple,
-        config=shock_config,
+        atr_move_multiple=settings.atr_move_multiple,
+        spread_multiple=settings.spread_multiple,
+        config=settings.shock_config,
     )
     base_blackout = is_in_blackout(
         calendar,
         base_ccy,
         as_of_utc,
-        min_impact=blackout_min_impact,
-        minutes_before=blackout_minutes_before,
-        minutes_after=blackout_minutes_after,
+        min_impact=settings.blackout_min_impact,
+        minutes_before=settings.blackout_minutes_before,
+        minutes_after=settings.blackout_minutes_after,
     )
     quote_blackout = is_in_blackout(
         calendar,
         quote_ccy,
         as_of_utc,
-        min_impact=blackout_min_impact,
-        minutes_before=blackout_minutes_before,
-        minutes_after=blackout_minutes_after,
+        min_impact=settings.blackout_min_impact,
+        minutes_before=settings.blackout_minutes_before,
+        minutes_after=settings.blackout_minutes_after,
     )
 
     rate_diff = rate_differential(rates, base_ccy, quote_ccy, as_of_utc)
     r_score = score_rate_differential(rate_diff)
 
     base_cal = calendar_surprise_score(
-        calendar, base_ccy, as_of_utc, lookback_hours=calendar_lookback_hours
+        calendar, base_ccy, as_of_utc, lookback_hours=settings.calendar_lookback_hours
     )
     quote_cal = calendar_surprise_score(
-        calendar, quote_ccy, as_of_utc, lookback_hours=calendar_lookback_hours
+        calendar, quote_ccy, as_of_utc, lookback_hours=settings.calendar_lookback_hours
     )
     cal_score = _clamp(base_cal - quote_cal)
 
     n_score = score_news_bias(
-        news, base_ccy, quote_ccy, as_of_utc, half_life_hours=news_half_life_hours
+        news, base_ccy, quote_ccy, as_of_utc, half_life_hours=settings.news_half_life_hours
     )
     pos_score = score_positioning(cot, base_ccy, quote_ccy, as_of_utc)
     mood_score = score_risk_mood(risk_mood, base_ccy, quote_ccy, as_of_utc)

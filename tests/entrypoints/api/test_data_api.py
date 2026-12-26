@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from tests.entrypoints.api.api_fixtures import Runtime, make_client
-from tests.entrypoints.api.job_wiring import finished
+from tests.entrypoints.api.jobs.job_wiring import finished
 from tests.operations.replay_fixtures import m1_history
 
 

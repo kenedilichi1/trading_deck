@@ -18,7 +18,7 @@ Tags:
 - [ ] **[Owner action]** Run the M4 demo (`make dashboard` → **News** → **Refresh feeds** and **Import calendar**).
 - [ ] **[Owner action]** Fetch/import full EUR/USD historical data if not yet downloaded.
 - [ ] **[Needs cTrader approval]** Build `sdk_transport.py` using the official `ctrader-open-api` Python SDK (TCP/SSL to `demo.ctraderapi.com:5035`, OAuth/account auth, token refresh, quotes, orders, SL/TP amend, deals).
-- [ ] **[Needs cTrader approval]** Wire `LiveRunner` + `CTraderBroker` + `IntelligenceMarketEvents` + `Assessor` + `AlertSink` into [live_cli.py](file:///Users/kabuto/web_workspace/trading_desk/src/desk/entrypoints/live_cli.py) (replacing the pre-SDK exit code 2).
+- [ ] **[Needs cTrader approval]** Wire `LiveRunner` + `CTraderBroker` + `IntelligenceMarketEvents` + `Assessor` + `AlertSink` into [cli/live.py](file:///Users/kabuto/web_workspace/trading_desk/src/desk/entrypoints/cli/live.py) (replacing the pre-SDK exit code 2).
 - [ ] **[Needs cTrader approval]** Decide deployment topology so only **one** side opens `runtime/desk.db` (Mac vs Linux VPS, Docker Compose restart policy, daily SQLite backups).
 - [ ] **[Needs cTrader approval]** Complete the 2-week unattended demo soak checklist in [RUNBOOK-M5.md](RUNBOOK-M5.md).
 

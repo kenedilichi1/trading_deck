@@ -14,7 +14,7 @@ import pytest
 
 from desk.journal.infrastructure.sqlite_journal import SqliteJournal
 from desk.market_data.domain.quote import Quote
-from desk.operations.application.desk_loop import DeskLoop
+from desk.operations.application.desk_loop import DeskLoop, DeskPorts
 from desk.operations.domain.loop_state import LoopState
 from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
@@ -142,16 +142,18 @@ def world(tmp_path: Path) -> Iterator[World]:
             session=session,
             policy=risk_policy or policy(),  # type: ignore[arg-type]
             settings=RiskSettings(),
-            broker=broker,
-            executor=executor,
-            intents=intents,
-            journal=journal,
-            books=books,
-            kill_switch=kill,
-            market_events=NoMarketEvents(),
-            events=events,
-            loop_states=states,
-            equity_marks=marks,
+            ports=DeskPorts(
+                broker=broker,
+                executor=executor,
+                intents=intents,
+                journal=journal,
+                books=books,
+                kill_switch=kill,
+                market_events=NoMarketEvents(),
+                events=events,
+                loop_states=states,
+                equity_marks=marks,
+            ),
         )
 
     w = World(
