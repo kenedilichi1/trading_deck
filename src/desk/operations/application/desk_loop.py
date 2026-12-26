@@ -71,6 +71,22 @@ class BarReport:
     fills: tuple[Fill, ...] = ()  # fills journaled by this call
 
 
+@dataclass(frozen=True)
+class DeskPorts:
+    """The ports the desk loop works through: the broker and what records its work."""
+
+    broker: Broker
+    executor: Executor
+    intents: OrderIntentRepository
+    journal: Journal
+    books: RiskBookRepository
+    kill_switch: KillSwitch
+    market_events: MarketEvents
+    events: EventRecorder
+    loop_states: LoopStateRepository
+    equity_marks: EquityMarks
+
+
 class DeskLoop:
     def __init__(
         self,
@@ -79,16 +95,7 @@ class DeskLoop:
         session: StrategySession,
         policy: RiskPolicy,
         settings: RiskSettings,
-        broker: Broker,
-        executor: Executor,
-        intents: OrderIntentRepository,
-        journal: Journal,
-        books: RiskBookRepository,
-        kill_switch: KillSwitch,
-        market_events: MarketEvents,
-        events: EventRecorder,
-        loop_states: LoopStateRepository,
-        equity_marks: EquityMarks,
+        ports: DeskPorts,
         assessor: Assessor | None = None,
         context_builder: ContextBuilder | None = None,
     ) -> None:
@@ -96,16 +103,16 @@ class DeskLoop:
         self._session = session
         self._policy = policy
         self._settings = settings
-        self._broker = broker
-        self._executor = executor
-        self._intents = intents
-        self._journal = journal
-        self._books = books
-        self._kill = kill_switch
-        self._market_events = market_events
-        self._events = events
-        self._states = loop_states
-        self._marks = equity_marks
+        self._broker = ports.broker
+        self._executor = ports.executor
+        self._intents = ports.intents
+        self._journal = ports.journal
+        self._books = ports.books
+        self._kill = ports.kill_switch
+        self._market_events = ports.market_events
+        self._events = ports.events
+        self._states = ports.loop_states
+        self._marks = ports.equity_marks
         self._assessor: Assessor = assessor if assessor is not None else PassThroughAssessor()
         self._context_builder = context_builder
         self._strategy = session.strategy.spec.name

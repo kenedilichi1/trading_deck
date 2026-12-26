@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from desk.entrypoints.api.jobs import IntelligenceRefreshJob, Job, JobManager
+from desk.entrypoints.runners.snapshot import snapshot_settings
 from desk.intelligence.application.ingest import snapshot_for_pair
 from desk.intelligence.domain.calendar import ImpactLevel, is_in_blackout
 from desk.intelligence.domain.news import NewsSeverity
@@ -149,14 +150,7 @@ def _build_summary(
         raise HTTPException(status_code=422, detail=f"unknown symbol {symbol!r}")
     with _intelligence_store(desk_db_path) as store:
         counts = store.counts()
-        snap = snapshot_for_pair(
-            store,
-            sym,
-            now,
-            min_impact=blackout.impact,
-            minutes_before=blackout.minutes_before,
-            minutes_after=blackout.minutes_after,
-        )
+        snap = snapshot_for_pair(store, sym, now, settings=snapshot_settings(blackout))
         alerts = store.recent_shock_alerts(limit=10)
 
     return IntelligenceSummaryResponse(

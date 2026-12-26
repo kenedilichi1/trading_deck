@@ -12,7 +12,7 @@ from desk.assessment.domain.assessment import Assessment, Reason
 from desk.assessment.domain.context import AssessmentContext
 from desk.journal.infrastructure.sqlite_journal import SqliteJournal
 from desk.market_data.domain.quote import Quote
-from desk.operations.application.desk_loop import DeskLoop
+from desk.operations.application.desk_loop import DeskLoop, DeskPorts
 from desk.operations.infrastructure.sqlite_equity_marks import SqliteEquityMarks
 from desk.operations.infrastructure.sqlite_loop_states import SqliteLoopStates
 from desk.risk.domain.manager import RiskSettings
@@ -70,16 +70,18 @@ def _make_harness(
         session=session,
         policy=policy(),
         settings=RiskSettings(),
-        broker=broker,
-        executor=Executor(broker=broker, intents=intents, events=events, now=lambda: T0),
-        intents=intents,
-        journal=journal,
-        books=SqliteRiskBooks(conn),
-        kill_switch=kill,
-        market_events=NoMarketEvents(),
-        events=events,
-        loop_states=SqliteLoopStates(conn),
-        equity_marks=SqliteEquityMarks(conn),
+        ports=DeskPorts(
+            broker=broker,
+            executor=Executor(broker=broker, intents=intents, events=events, now=lambda: T0),
+            intents=intents,
+            journal=journal,
+            books=SqliteRiskBooks(conn),
+            kill_switch=kill,
+            market_events=NoMarketEvents(),
+            events=events,
+            loop_states=SqliteLoopStates(conn),
+            equity_marks=SqliteEquityMarks(conn),
+        ),
         assessor=assessor,
         context_builder=context_builder,
     )

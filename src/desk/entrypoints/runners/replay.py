@@ -24,6 +24,7 @@ from desk.assessment.infrastructure.config_file import (
     load_assessment_config,
 )
 from desk.entrypoints.runners.progress import SILENT, Cancelled, Reporter, RunFailed
+from desk.entrypoints.runners.snapshot import snapshot_settings
 from desk.intelligence.application.ingest import snapshot_for_pair
 from desk.intelligence.application.market_events import IntelligenceMarketEvents
 from desk.intelligence.application.rate_series import align_rate_differential
@@ -223,9 +224,7 @@ class ReplayRunner:
                             store_ref,
                             sig.symbol,
                             now,
-                            min_impact=policy.news_blackout.impact,
-                            minutes_before=policy.news_blackout.minutes_before,
-                            minutes_after=policy.news_blackout.minutes_after,
+                            settings=snapshot_settings(policy.news_blackout),
                         )
                     )
                     return AssessmentContext(now=now, snapshot=snap, open_positions=positions)

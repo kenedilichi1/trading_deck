@@ -2,7 +2,12 @@ from datetime import UTC, date, datetime, timedelta
 
 from desk.intelligence.application.ingest import refresh_intelligence, snapshot_for_pair
 from desk.intelligence.domain.calendar import CalendarEvent, make_event_id
-from desk.intelligence.domain.macro import CotObservation, RateObservation, RiskMoodObservation
+from desk.intelligence.domain.macro import (
+    CotObservation,
+    RateObservation,
+    RiskMoodObservation,
+    SnapshotSettings,
+)
 from desk.intelligence.domain.news import NewsItem, classify_news
 from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.shared.infrastructure.database import connect, migrate
@@ -204,9 +209,9 @@ def test_snapshot_for_pair_reads_point_in_time_state_from_store() -> None:
         store,
         "EURUSD",
         T0,
-        min_impact="high",
-        minutes_before=30,
-        minutes_after=15,
+        settings=SnapshotSettings(
+            blackout_min_impact="high", blackout_minutes_before=30, blackout_minutes_after=15
+        ),
     )
     assert snap.symbol == "EURUSD"
     assert snap.base_shock.level == "elevated"

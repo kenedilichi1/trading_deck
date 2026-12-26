@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from desk.entrypoints.runners.snapshot import snapshot_settings
 from desk.intelligence.application.ingest import refresh_intelligence, snapshot_for_pair
 from desk.intelligence.application.ports import CotFeed, NewsFeed, RateFeed
 from desk.intelligence.infrastructure.calendar_io import parse_calendar_csv, parse_calendar_json
@@ -108,14 +109,8 @@ class _NewsCli:
             migrate(conn)
             store = SqliteIntelligenceStore(conn)
             counts = store.counts()
-            blackout = policy.news_blackout
             snap = snapshot_for_pair(
-                store,
-                args.symbol,
-                self._clock(),
-                min_impact=blackout.impact,
-                minutes_before=blackout.minutes_before,
-                minutes_after=blackout.minutes_after,
+                store, args.symbol, self._clock(), settings=snapshot_settings(policy.news_blackout)
             )
         except ValueError as e:
             print(str(e), file=sys.stderr)

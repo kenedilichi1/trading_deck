@@ -28,7 +28,7 @@ from desk.journal.application.ports import Journal
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.instrument import Instrument
 from desk.market_data.domain.quote import Quote
-from desk.operations.application.desk_loop import ContextBuilder, DeskLoop
+from desk.operations.application.desk_loop import ContextBuilder, DeskLoop, DeskPorts
 from desk.operations.application.ports import (
     EquityMarks,
     EventLog,
@@ -73,6 +73,21 @@ class ReplayEnvironment:
     events: EventLog
     loop_states: LoopStateRepository
     equity_marks: EquityMarks
+
+    @property
+    def ports(self) -> DeskPorts:
+        return DeskPorts(
+            broker=self.broker,
+            executor=self.executor,
+            intents=self.intents,
+            journal=self.journal,
+            books=self.books,
+            kill_switch=self.kill_switch,
+            market_events=self.market_events,
+            events=self.events,
+            loop_states=self.loop_states,
+            equity_marks=self.equity_marks,
+        )
 
 
 # (account_id, starting balance, slippage pips, commission per lot per side) -> environment
@@ -163,16 +178,7 @@ class Replay:
                 session=session,
                 policy=self._policy,
                 settings=self._settings,
-                broker=env.broker,
-                executor=env.executor,
-                intents=env.intents,
-                journal=env.journal,
-                books=env.books,
-                kill_switch=env.kill_switch,
-                market_events=env.market_events,
-                events=env.events,
-                loop_states=env.loop_states,
-                equity_marks=env.equity_marks,
+                ports=env.ports,
                 assessor=self._assessor,
                 context_builder=self._context_builder,
             )
