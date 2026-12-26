@@ -45,10 +45,13 @@ export function MarketNow({
   shocks,
   windows,
   now,
+  checkedAt,
 }: {
   shocks: CurrencyShock[];
   windows: BlackoutWindow[];
   now: Date;
+  /** When the shock state was last worked out (ISO). */
+  checkedAt?: string | null;
 }) {
   if (shocks.length === 0) {
     return (
@@ -90,6 +93,11 @@ export function MarketNow({
                   >
                     {look.label}
                   </Badge>
+                  {s.inBlackout && (
+                    <Badge variant="filled" color="red" size="md">
+                      Paused
+                    </Badge>
+                  )}
                 </Group>
                 <Text size="xs" c="dimmed">
                   {s.reasons[0] ?? "No unusual news."}
@@ -100,6 +108,11 @@ export function MarketNow({
           })}
         </SimpleGrid>
         <Text size="xs" c="dimmed">
+          {checkedAt ? (
+            <>
+              Checked <RelativeTime past iso={checkedAt} now={now} />.{" "}
+            </>
+          ) : null}
           A shock is an unusual burst of news on a currency. The desk shrinks or
           skips trades when it is Elevated or Severe, and pauses new trades
           around big releases.

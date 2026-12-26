@@ -209,17 +209,19 @@ describe("NewsPage", () => {
 
     renderNews();
 
-    // Shock status cards
-    const baseCard = await screen.findByTestId("shock-card-EUR");
-    expect(within(baseCard).getByText("EUR")).toBeInTheDocument();
-    expect(within(baseCard).getByText(/Elevated/i)).toBeInTheDocument();
-    expect(within(baseCard).getByText("ECB emergency speech on inflation")).toBeInTheDocument();
+    // Shock state: one light per currency (the old duplicate pair cards are gone)
+    const baseLight = await screen.findByTestId("shock-light-EUR");
+    expect(within(baseLight).getByText("EUR")).toBeInTheDocument();
+    expect(within(baseLight).getByText(/Elevated/i)).toBeInTheDocument();
+    expect(within(baseLight).getByText("ECB emergency speech on inflation")).toBeInTheDocument();
 
-    const quoteCard = screen.getByTestId("shock-card-USD");
-    expect(within(quoteCard).getByText("USD")).toBeInTheDocument();
-    expect(within(quoteCard).getByText(/Severe/i)).toBeInTheDocument();
-    expect(within(quoteCard).getByText("BLACKOUT")).toBeInTheDocument();
-    expect(within(quoteCard).getByText("Unscheduled Fed rate cut")).toBeInTheDocument();
+    const quoteLight = screen.getByTestId("shock-light-USD");
+    expect(within(quoteLight).getByText("USD")).toBeInTheDocument();
+    expect(within(quoteLight).getByText(/Severe/i)).toBeInTheDocument();
+    expect(within(quoteLight).getByText("Paused")).toBeInTheDocument();
+    expect(within(quoteLight).getByText("Unscheduled Fed rate cut")).toBeInTheDocument();
+    expect(screen.queryByTestId("shock-card-EUR")).toBeNull();
+    expect(screen.getByTestId("market-now")).toHaveTextContent(/Checked/);
 
     // Macro bias panel
     const macroPanel = screen.getByTestId("macro-bias-panel");

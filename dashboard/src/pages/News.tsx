@@ -49,7 +49,7 @@ import {
   formatMetricNumber,
   isCompletelyEmpty,
 } from "./news/helpers";
-import { DirectionalBar, ShockCard, RecentAlertsCard } from "./news/PairDetail";
+import { DirectionalBar, RecentAlertsCard } from "./news/PairDetail";
 
 export function NewsPage() {
   const navigate = useNavigate();
@@ -259,6 +259,9 @@ export function NewsPage() {
                   rule,
                 )}
                 now={now}
+                checkedAt={
+                  summaries[0]?.snapshot.base_shock.evaluated_at ?? null
+                }
               />
             )}
           </Loaded>
@@ -275,17 +278,6 @@ export function NewsPage() {
               const snap = summary.snapshot;
               return (
                 <Stack gap="md">
-                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                    <ShockCard
-                      shock={snap.base_shock}
-                      inBlackout={snap.base_blackout}
-                    />
-                    <ShockCard
-                      shock={snap.quote_shock}
-                      inBlackout={snap.quote_blackout}
-                    />
-                  </SimpleGrid>
-
                   <RecentAlertsCard alerts={summary.recent_alerts} />
 
                   <Card withBorder p="md" data-testid="macro-bias-panel">

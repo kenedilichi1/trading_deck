@@ -1,6 +1,6 @@
 import { Badge, Box, Card, Group, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
-import type { ShockAlertView, ShockView } from "@/api/types";
+import type { ShockAlertView } from "@/api/types";
 import { shortDateTime } from "@/lib/plainEnglish";
 import { shockColor, shockLabel } from "./helpers";
 
@@ -81,52 +81,6 @@ export function DirectionalBar({
         )}
       </Box>
     </Stack>
-  );
-}
-
-export function ShockCard({
-  shock,
-  inBlackout,
-}: {
-  shock: ShockView;
-  inBlackout: boolean;
-}) {
-  return (
-    <Card withBorder p="md" data-testid={`shock-card-${shock.currency}`}>
-      <Stack gap="xs">
-        <Group justify="space-between" align="center">
-          <Group gap="xs">
-            <Text fw={700} size="lg">
-              {shock.currency}
-            </Text>
-            <Badge color={shockColor(shock.level)} variant="light">
-              {shockLabel(shock.level)}
-            </Badge>
-          </Group>
-          {inBlackout && (
-            <Badge color="red" variant="filled">
-              BLACKOUT
-            </Badge>
-          )}
-        </Group>
-        {shock.reasons.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            No active shock triggers.
-          </Text>
-        ) : (
-          <Stack component="ul" gap={4} m={0} pl="md">
-            {shock.reasons.map((reason) => (
-              <Text component="li" key={reason} size="sm">
-                {reason}
-              </Text>
-            ))}
-          </Stack>
-        )}
-        <Text size="xs" c="dimmed">
-          Checked {shortDateTime(shock.evaluated_at)} UTC
-        </Text>
-      </Stack>
-    </Card>
   );
 }
 
