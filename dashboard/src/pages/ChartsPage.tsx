@@ -7,7 +7,6 @@ import {
   MultiSelect,
   SegmentedControl,
   Select,
-  Slider,
   Stack,
   Switch,
   Text,
@@ -15,11 +14,7 @@ import {
 } from "@mantine/core";
 import {
   IconArrowLeft,
-  IconPlayerPause,
-  IconPlayerPlay,
-  IconPlayerSkipForward,
   IconRefresh,
-  IconRotateClockwise,
 } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -49,13 +44,13 @@ import { eventMarkers } from "@/lib/chartEvents";
 import { pairLabel } from "@/lib/plainEnglish";
 import { SESSION_COLOR, SESSION_LABEL, sessionBands } from "@/lib/sessions";
 import { useApi } from "@/lib/useApi";
+import { ReplayControls } from "./charts/ReplayControls";
 import {
   STORED_TIMEFRAMES,
   LIVE_TIMEFRAMES,
   INDICATOR_OPTIONS,
   LIMIT_OPTIONS,
   SPEED_MS,
-  SPEED_OPTIONS,
   startIndexFor,
   formatBarTime,
   mergeBars,
@@ -866,75 +861,23 @@ export function ChartsPage({
                 />
               </Card>
 
-              <Card withBorder radius="md" p="sm">
-                <Group gap="sm" align="center" wrap="wrap">
-                  <Button
-                    size="xs"
-                    variant={playing ? "filled" : "light"}
-                    leftSection={
-                      playing ? (
-                        <IconPlayerPause size={14} />
-                      ) : (
-                        <IconPlayerPlay size={14} />
-                      )
-                    }
-                    onClick={handleTogglePlay}
-                    aria-label={playing ? "Pause replay" : "Play replay"}
-                  >
-                    {playing ? "Pause" : "Play replay"}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<IconPlayerSkipForward size={14} />}
-                    onClick={handleStep}
-                    disabled={effectiveCount >= totalBars && cursor !== null}
-                    aria-label="Step forward"
-                  >
-                    Step +1
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<IconRotateClockwise size={14} />}
-                    onClick={handleReset}
-                    aria-label="Reset replay"
-                  >
-                    Reset
-                  </Button>
-                  {cursor !== null && (
-                    <Button size="xs" variant="subtle" onClick={handleShowAll}>
-                      Show all
-                    </Button>
-                  )}
-                  <SegmentedControl
-                    size="xs"
-                    data={SPEED_OPTIONS}
-                    value={speed}
-                    onChange={setSpeed}
-                    aria-label="Replay speed"
-                  />
-                  <Slider
-                    value={effectiveCount}
-                    min={1}
-                    max={totalBars}
-                    onChange={(v) => {
-                      setPlaying(false);
-                      setCursor(v);
-                    }}
-                    style={{ flex: 1, minWidth: 140 }}
-                    aria-label="Replay position"
-                  />
-                  <Badge
-                    variant="light"
-                    color={playing ? "teal" : "gray"}
-                    size="sm"
-                  >
-                    Bar {effectiveCount} / {totalBars}
-                    {cutoffTime ? ` · ${formatBarTime(cutoffTime)}` : ""}
-                  </Badge>
-                </Group>
-              </Card>
+              <ReplayControls
+                playing={playing}
+                speed={speed}
+                onSpeed={setSpeed}
+                cursor={cursor}
+                effectiveCount={effectiveCount}
+                totalBars={totalBars}
+                cutoffTime={cutoffTime}
+                onTogglePlay={handleTogglePlay}
+                onStep={handleStep}
+                onReset={handleReset}
+                onShowAll={handleShowAll}
+                onSeek={(v) => {
+                  setPlaying(false);
+                  setCursor(v);
+                }}
+              />
             </>
           )}
 
