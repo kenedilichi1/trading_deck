@@ -786,6 +786,7 @@ export function ChartsPage({
                 markers={allMarkers}
                 lines={tradeLines}
                 sessions={sessionData}
+                sessionTimeframe={shownTimeframe}
                 precision={liveView?.precision ?? 5}
                 height={520}
                 title={`${symbol} · ${liveTimeframe}${liveView?.strategy ? ` · ${liveView.strategy}` : ""} · ${liveBars.length} bars (${formatBarTime(liveBars[0]?.time ?? "")} → ${formatBarTime(liveBars.at(-1)?.time ?? "")})`}
@@ -851,6 +852,7 @@ export function ChartsPage({
                   markers={allMarkers}
                   lines={tradeLines}
                   sessions={sessionData}
+                  sessionTimeframe={shownTimeframe}
                   precision={data.precision}
                   height={480}
                   title={`${data.symbol} · ${data.timeframe}${data.strategy ? ` · ${data.strategy}` : ""}`}

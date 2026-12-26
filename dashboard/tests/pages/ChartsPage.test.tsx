@@ -187,12 +187,12 @@ describe("ChartsPage", () => {
       vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
       renderPage();
       await waitFor(() => {
-        expect(drawn.series.some((x) => x.kind === "histogram" && x.data.length === 2)).toBe(true);
+        expect(drawn.series.some((x) => x.kind === "candlestick" && x.primitives.length === 1)).toBe(true);
       });
-      const before = drawn.removedSeries;
+      const before = drawn.series.reduce((n, x) => n + x.detachedPrimitives, 0);
       fireEvent.click(screen.getByRole("switch", { name: "Show trading sessions" }));
       await waitFor(() => {
-        expect(drawn.removedSeries).toBeGreaterThan(before);
+        expect(drawn.series.reduce((n, x) => n + x.detachedPrimitives, 0)).toBeGreaterThan(before);
       });
     });
 

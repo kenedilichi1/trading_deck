@@ -9,6 +9,8 @@ export interface SeriesRecord {
   markers: unknown[];
   priceLines: { price: number; title?: string }[];
   removedPriceLines: number;
+  primitives: unknown[];
+  detachedPrimitives: number;
 }
 
 export const drawn: {
@@ -53,6 +55,8 @@ export function createChart(): unknown {
         markers: [],
         priceLines: [],
         removedPriceLines: 0,
+        primitives: [],
+        detachedPrimitives: 0,
       };
       drawn.series.push(record);
       return {
@@ -62,6 +66,13 @@ export function createChart(): unknown {
         },
         update(point: unknown) {
           record.data = [...record.data, point];
+        },
+        attachPrimitive(primitive: unknown) {
+          record.primitives.push(primitive);
+        },
+        detachPrimitive(primitive: unknown) {
+          record.detachedPrimitives += 1;
+          record.primitives = record.primitives.filter((p) => p !== primitive);
         },
         applyOptions(opts: unknown) {
           record.appliedOptions.push(opts);

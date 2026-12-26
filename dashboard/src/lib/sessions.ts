@@ -41,3 +41,33 @@ export function sessionBands(
     color: SESSION_COLOR[sessionOf(b.time)],
   }));
 }
+
+export interface SessionRun {
+  from: string;
+  to: string;
+  color: string;
+}
+
+/** Neighbouring bars of the same session joined into one stretch, so the chart can paint a single
+ * background shape. A run breaks where bars are more than three bar-lengths apart (a weekend). */
+export function mergeRuns(bands: { time: string; value?: number; color: string }[], timeframe: string): SessionRun[] {
+  const maxGap = barSpanMs(timeframe, 3);
+  const runs: SessionRun[] = [];
+  let last: SessionRun | null = null;
+  let lastMs = 0;
+  for (const b of bands) {
+    const ms = Date.parse(b.time);
+    if (b.color === "transparent") {
+      last = null;
+      continue;
+    }
+    if (last && last.color === b.color && ms - lastMs <= maxGap) {
+      last.to = b.time;
+    } else {
+      last = { from: b.time, to: b.time, color: b.color };
+      runs.push(last);
+    }
+    lastMs = ms;
+  }
+  return runs;
+}

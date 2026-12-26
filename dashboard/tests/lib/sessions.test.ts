@@ -32,3 +32,34 @@ describe("sessionBands", () => {
     expect(sessionBands(bars, "H4")).toEqual([]);
   });
 });
+
+import { mergeRuns } from "@/lib/sessions";
+
+describe("mergeRuns (one shape per stretch of the same session)", () => {
+  it("joins neighbouring bars of the same colour and skips transparent ones", () => {
+    const runs = mergeRuns(
+      [
+        { time: "2026-12-22T07:00:00Z", value: 1, color: "a" },
+        { time: "2026-12-22T08:00:00Z", value: 1, color: "a" },
+        { time: "2026-12-22T09:00:00Z", value: 1, color: "b" },
+        { time: "2026-12-22T21:30:00Z", value: 1, color: "transparent" },
+      ],
+      "H1",
+    );
+    expect(runs).toEqual([
+      { from: "2026-12-22T07:00:00Z", to: "2026-12-22T08:00:00Z", color: "a" },
+      { from: "2026-12-22T09:00:00Z", to: "2026-12-22T09:00:00Z", color: "b" },
+    ]);
+  });
+
+  it("breaks a run at a gap such as the weekend", () => {
+    const runs = mergeRuns(
+      [
+        { time: "2026-12-18T20:00:00Z", value: 1, color: "a" },
+        { time: "2026-12-21T01:00:00Z", value: 1, color: "a" },
+      ],
+      "H1",
+    );
+    expect(runs).toHaveLength(2);
+  });
+});
