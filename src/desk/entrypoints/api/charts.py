@@ -1,5 +1,6 @@
 """GET /api/charts/bars: live/stored market bars with optional strategy overlays."""
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Literal, cast
@@ -18,9 +19,10 @@ from desk.strategies.domain.blocks.base import EntryTrigger, Filter, MarketConte
 from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.overlays import OverlaySeries, build_strategy_overlays
 from desk.strategies.domain.spec import StrategySpec
-from desk.strategies.infrastructure.spec_file import load_spec_file
+from desk.strategies.infrastructure.spec_file import discover_spec_files
 
 _WARMUP_BARS = 300
+_LOG = logging.getLogger(__name__)
 
 
 class ChartBarPoint(Record):
@@ -91,6 +93,7 @@ def _build_strategy_markers(
             )
         permissions = [(name, blk.permits(ctx)) for name, blk in filters]
     except Exception:
+        _LOG.warning("strategy markers skipped for %s", spec.name, exc_info=True)
         return ()
 
     idx = pd.DatetimeIndex(work_frame.index)
@@ -153,31 +156,25 @@ def _iso_utc(ts: pd.Timestamp) -> str:
     return ts.isoformat().replace("+00:00", "Z")
 
 
-def _discover_strategies(strategies_root: Path) -> list[tuple[ChartStrategyOption, Path]]:
-    found: list[tuple[ChartStrategyOption, Path]] = []
-    for group in ("baselines", "inbox"):
-        folder = strategies_root / group
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.yaml")):
-            try:
-                spec = StrategySpec.model_validate(load_spec_file(path))
-            except Exception:
-                continue
-            filters = ", ".join(f.block for f in spec.filters) or "none"
-            exits = ", ".join(e.block for e in spec.exits) or "none"
-            summary = (
-                f"Entry: {spec.entry.block} · Filters: {filters} · "
-                f"Stop: {spec.stop.block} · Exits: {exits}"
-            )
-            option = ChartStrategyOption(
-                name=spec.name,
-                group="baseline" if group == "baselines" else "inbox",
-                timeframe=str(spec.timeframe),
-                source=spec.source,
-                summary=summary,
-            )
-            found.append((option, path))
+def discover_strategy_options(
+    strategies_root: Path,
+) -> list[tuple[ChartStrategyOption, StrategySpec]]:
+    found: list[tuple[ChartStrategyOption, StrategySpec]] = []
+    for group, _, spec in discover_spec_files(strategies_root):
+        filters = ", ".join(f.block for f in spec.filters) or "none"
+        exits = ", ".join(e.block for e in spec.exits) or "none"
+        summary = (
+            f"Entry: {spec.entry.block} · Filters: {filters} · "
+            f"Stop: {spec.stop.block} · Exits: {exits}"
+        )
+        option = ChartStrategyOption(
+            name=spec.name,
+            group=group,
+            timeframe=str(spec.timeframe),
+            source=spec.source,
+            summary=summary,
+        )
+        found.append((option, spec))
     return found
 
 
@@ -206,6 +203,7 @@ def _build_news_markers(
         finally:
             conn.close()
     except Exception:
+        _LOG.warning("news markers skipped: cannot read %s", intelligence_db, exc_info=True)
         return ()
 
     markers: list[ChartMarkerItem] = []
@@ -247,9 +245,9 @@ def charts_router(
         instrument = INSTRUMENTS.get(sym)
         precision = instrument.digits if instrument is not None else 5
         pairs = tuple(sorted(INSTRUMENTS))
-        discovered = _discover_strategies(strategies_root)
+        discovered = discover_strategy_options(strategies_root)
         options = tuple(opt for opt, _ in discovered)
-        spec_by_name = {opt.name: path for opt, path in discovered}
+        spec_by_name = {opt.name: spec for opt, spec in discovered}
         warnings: list[str] = []
 
         if instrument is None:
@@ -318,11 +316,10 @@ def charts_router(
         selected_strategy: str | None = None
         if strategy and strategy.strip():
             key = strategy.strip()
-            path = spec_by_name.get(key)
-            if path is None:
+            spec = spec_by_name.get(key)
+            if spec is None:
                 warnings.append(f"Strategy {key!r} not found.")
             else:
-                spec = StrategySpec.model_validate(load_spec_file(path))
                 selected_strategy = spec.name
                 overlays = build_strategy_overlays(spec, work_frame, tail=len(visible))
                 markers = _build_strategy_markers(

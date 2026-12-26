@@ -1,11 +1,15 @@
 """Tests for high-impact news blackout markers on GET /api/charts/bars."""
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 
 from desk.entrypoints.api.app import AppConfig, create_app
+from desk.entrypoints.api.charts import _build_news_markers
 from desk.intelligence.domain.calendar import CalendarEvent
 from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.market_data.domain.bar import Timeframe
@@ -58,3 +62,15 @@ def test_charts_api_includes_high_impact_news_markers_for_pair(tmp_path: Path) -
     markers = resp.json()["markers"]
     assert any("NEWS USD: CPI Release" in m["text"] for m in markers)
     assert not any("JPY" in m["text"] for m in markers)
+
+
+def test_an_unreadable_intelligence_db_gives_no_markers_and_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = tmp_path / "desk.db"
+    broken.write_bytes(b"this is not a sqlite database" * 50)
+    index = pd.date_range("2026-01-05", periods=10, freq="h", tz="UTC")
+    with caplog.at_level(logging.WARNING):
+        markers = _build_news_markers(intelligence_db=broken, symbol="EURUSD", visible_index=index)
+    assert markers == ()
+    assert any("news markers" in r.getMessage() for r in caplog.records)

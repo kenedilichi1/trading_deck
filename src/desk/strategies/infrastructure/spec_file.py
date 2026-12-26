@@ -3,7 +3,7 @@
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import yaml
 
@@ -49,11 +49,17 @@ class YamlSpecFiles:
         return load_spec_file(path)
 
 
-def discover_specs(
-    strategies_root: Path,
-) -> list[tuple[Literal["baseline", "inbox"], StrategySpec]]:
-    """Load all valid strategy specs under `baselines/` and `inbox/`."""
-    found: list[tuple[Literal["baseline", "inbox"], StrategySpec]] = []
+class DiscoveredSpec(NamedTuple):
+    group: Literal["baseline", "inbox"]
+    path: Path
+    spec: StrategySpec
+
+
+def discover_spec_files(strategies_root: Path) -> list[DiscoveredSpec]:
+    """Load all valid strategy specs under `baselines/` and `inbox/`, with their files.
+
+    A file that does not load or validate is skipped and named in a warning."""
+    found: list[DiscoveredSpec] = []
     folders: tuple[tuple[str, Literal["baseline", "inbox"]], ...] = (
         ("baselines", "baseline"),
         ("inbox", "inbox"),
@@ -68,5 +74,12 @@ def discover_specs(
             except Exception as exc:
                 _LOG.warning("skipping invalid strategy spec %s: %s", path, exc)
                 continue
-            found.append((group, spec))
+            found.append(DiscoveredSpec(group, path, spec))
     return found
+
+
+def discover_specs(
+    strategies_root: Path,
+) -> list[tuple[Literal["baseline", "inbox"], StrategySpec]]:
+    """Load all valid strategy specs under `baselines/` and `inbox/`."""
+    return [(d.group, d.spec) for d in discover_spec_files(strategies_root)]

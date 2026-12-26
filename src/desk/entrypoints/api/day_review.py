@@ -1,5 +1,6 @@
 """GET /api/day-review: evaluate every strategy independently for one UTC day."""
 
+import logging
 import math
 from collections.abc import Callable, Mapping
 from datetime import date
@@ -25,6 +26,7 @@ from desk.strategies.domain.spec import StrategySpec
 from desk.strategies.infrastructure.spec_file import discover_specs
 
 _WARMUP_BARS = 600
+_LOG = logging.getLogger(__name__)
 
 
 class DaySignal(Record):
@@ -267,6 +269,7 @@ def day_review_router(
                 try:
                     frame = store.read(sym, tf)
                 except Exception:
+                    _LOG.warning("day review: cannot read %s %s bars", sym, tf, exc_info=True)
                     continue
                 if not frame.empty:
                     last_ts = pd.Timestamp(frame.index[-1])
