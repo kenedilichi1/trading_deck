@@ -2,7 +2,13 @@ from datetime import UTC, datetime
 
 import httpx
 
-from desk.intelligence.infrastructure.rss_feeds import HttpRssNewsFeed, parse_rss_xml
+from desk.intelligence.infrastructure.rss_feeds import (
+    HttpRssNewsFeed,
+    ecb_press_feed,
+    fed_press_feed,
+    fed_speeches_feed,
+    parse_rss_xml,
+)
 
 FETCHED_AT = datetime(2026, 6, 15, 15, 0, tzinfo=UTC)
 
@@ -101,3 +107,19 @@ def test_parse_rss_xml_strips_non_http_urls() -> None:
     assert len(items) == 2
     assert items[0].url == ""
     assert items[1].url == ""
+
+
+def test_the_official_feeds_are_named_for_the_currency_they_speak_for() -> None:
+    feeds = {
+        feed.source_name: feed.url
+        for feed in (
+            fed_press_feed(),
+            fed_speeches_feed(),
+            ecb_press_feed(),
+        )
+    }
+    assert feeds == {
+        "fed_rss": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+        "fed_speech": "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml",
+        "ecb_rss": "https://www.ecb.europa.eu/rss/press.html",
+    }

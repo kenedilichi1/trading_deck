@@ -11,6 +11,7 @@ import httpx
 from desk.intelligence.domain.news import NewsItem, classify_news
 
 FED_PRESS_URL = "https://www.federalreserve.gov/feeds/press_monetary.xml"
+FED_SPEECHES_URL = "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml"
 ECB_PRESS_URL = "https://www.ecb.europa.eu/rss/press.html"
 USER_AGENT = "trading-desk/0.1 (private personal forex research; polite RSS client)"
 
@@ -162,6 +163,10 @@ class HttpRssNewsFeed:
 
 def fed_press_feed(*, client: httpx.Client | None = None) -> HttpRssNewsFeed:
     return HttpRssNewsFeed(source_name="fed_rss", url=FED_PRESS_URL, client=client)
+
+
+def fed_speeches_feed(*, client: httpx.Client | None = None) -> HttpRssNewsFeed:
+    return HttpRssNewsFeed(source_name="fed_speech", url=FED_SPEECHES_URL, client=client)
 
 
 def ecb_press_feed(*, client: httpx.Client | None = None) -> HttpRssNewsFeed:

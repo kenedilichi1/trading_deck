@@ -222,3 +222,30 @@ def test_snapshot_for_pair_reads_point_in_time_state_from_store() -> None:
     assert snap.news_score > 0.0
     assert snap.risk_mood_score > 0.0
     assert snap.headline_count == 1
+
+
+def test_refresh_corrects_the_classification_of_items_already_stored() -> None:
+    store = _store()
+    stale = NewsItem(
+        item_id="fomc-1",
+        source="fed_rss",
+        published_at=T0 - timedelta(days=3),
+        fetched_at=T0 - timedelta(days=3),
+        title="Federal Reserve issues FOMC statement",
+        summary="",
+        url="https://www.federalreserve.gov/newsevents/pressreleases/monetary20260612a.htm",
+        currencies=(),
+        event_tags=(),
+        tone_score=0.0,
+        severity="normal",
+    )
+    store.save_news([stale])
+
+    refresh_intelligence(store, news_feeds=[_StaticNewsFeed("fed_rss", ())], now=T0)
+
+    [stored] = store.news_in_window(T0 - timedelta(days=10), T0)
+    assert stored.item_id == "fomc-1"
+    assert stored.currencies == ("USD",)
+    assert stored.event_tags == ("rate_decision",)
+    assert stored.severity == "elevated"
+    assert stored.fetched_at == stale.fetched_at  # only the classification was redone

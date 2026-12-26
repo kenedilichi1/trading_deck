@@ -1,4 +1,13 @@
-const MINUTES: Record<string, number> = { M1: 1, M15: 15, H1: 60, H4: 240, D1: 1440 };
+const MINUTES: Record<string, number> = {
+  M1: 1,
+  M5: 5,
+  M15: 15,
+  H1: 60,
+  H4: 240,
+  D1: 1440,
+  W1: 10080,
+  MN1: 43200,
+};
 
 /** The span of `bars` bars of this timeframe, in milliseconds (an hour if unknown). */
 export function barSpanMs(timeframe: string, bars: number): number {

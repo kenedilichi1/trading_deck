@@ -2,7 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type ChartBarsView } from "../api/client";
+import { api, type ChartBarsView, type LiveChartView } from "../api/client";
 import { drawn, resetDrawn } from "../test/chartStub";
 import { ChartsPage } from "./ChartsPage";
 
@@ -162,6 +162,99 @@ describe("ChartsPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Show signals" }));
     await waitFor(() => {
       expect(drawn.series[0]?.markers).toHaveLength(0);
+    });
+  });
+
+  describe("how current the newest price is", () => {
+    const LIVE_VIEW: LiveChartView = {
+      symbol: "EURUSD",
+      timeframe: "M15",
+      precision: 5,
+      source: "ctrader_demo",
+      strategy: null,
+      bars: [
+        {
+          time: "2026-12-24T20:30:00Z",
+          open: "1.07063",
+          high: "1.07067",
+          low: "1.07037",
+          close: "1.07061",
+          volume: 10,
+        },
+        {
+          time: "2026-12-24T20:45:00Z",
+          open: "1.07033",
+          high: "1.07033",
+          low: "1.07033",
+          close: "1.07033",
+          volume: 1,
+        },
+      ],
+      overlays: [],
+      oldest_time: "2026-12-24T20:30:00Z",
+      newest_time: "2026-12-24T20:45:00Z",
+      available_pairs: ["EURUSD"],
+      available_strategies: [],
+      warnings: [],
+    };
+
+    function renderLive() {
+      return render(
+        <MantineProvider>
+          <MemoryRouter>
+            <ChartsPage defaultMode="live" />
+          </MemoryRouter>
+        </MantineProvider>,
+      );
+    }
+
+    it("says where stored history ends when it is not current", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-26T08:29:00Z"));
+      vi.spyOn(api, "chartBars").mockResolvedValue(SAMPLE_VIEW);
+      renderPage();
+
+      const note = await screen.findByTestId("freshness");
+      expect(note).toHaveAttribute("data-level", "stale");
+      expect(note).toHaveTextContent("Stored history ends 1 Dec 2026 (24 days ago)");
+      expect(note).toHaveTextContent("not the current price");
+    });
+
+    it("says the market is closed at the weekend instead of passing off an old bar as live", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-26T08:29:00Z"));
+      vi.spyOn(api, "liveChartBars").mockResolvedValue(LIVE_VIEW);
+      renderLive();
+
+      const note = await screen.findByTestId("freshness");
+      expect(note).toHaveAttribute("data-level", "closed");
+      expect(note).toHaveTextContent("Market closed for the weekend");
+      expect(note).toHaveTextContent("24 Dec 20:45 UTC");
+    });
+
+    it("warns on a weekday when the feed has stopped", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T10:20:00Z"));
+      vi.spyOn(api, "liveChartBars").mockResolvedValue({
+        ...LIVE_VIEW,
+        newest_time: "2026-12-21T09:00:00Z",
+        bars: LIVE_VIEW.bars.map((b, i) => ({ ...b, time: `2026-12-21T0${8 + i}:00:00Z` })),
+      });
+      renderLive();
+
+      const note = await screen.findByTestId("freshness");
+      expect(note).toHaveAttribute("data-level", "stale");
+      expect(note).toHaveTextContent("no newer bars from the broker yet");
+    });
+
+    it("keeps quiet but shows the time when the bar is current", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T10:20:00Z"));
+      vi.spyOn(api, "liveChartBars").mockResolvedValue({
+        ...LIVE_VIEW,
+        bars: LIVE_VIEW.bars.map((b, i) => ({ ...b, time: `2026-12-22T10:${i === 0 ? "00" : "15"}:00Z` })),
+      });
+      renderLive();
+
+      const note = await screen.findByTestId("freshness");
+      expect(note).toHaveAttribute("data-level", "fresh");
+      expect(note).toHaveTextContent("Last bar 22 Dec 10:15 UTC");
     });
   });
 });

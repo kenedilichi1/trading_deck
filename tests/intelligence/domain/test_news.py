@@ -8,6 +8,7 @@ from desk.intelligence.domain.news import (
     classify_news,
     deduplicate_items,
     make_item_id,
+    reclassify_news,
 )
 
 T0 = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
@@ -233,3 +234,88 @@ def test_deduplicate_items_removes_exact_and_near_duplicates_within_window() -> 
     # Earliest timestamp preserved for the exact duplicate
     kept_earlier = next(item for item in result if item.item_id == earlier.item_id)
     assert kept_earlier.published_at == T0
+
+
+# --- official central-bank releases, as the feeds title them --------------------------------
+
+
+def _classify(source: str, title: str, summary: str = "") -> NewsItem:
+    return classify_news(source, title, T0, T0, title, summary)
+
+
+def test_the_ecb_rate_decision_release_is_a_euro_rate_decision() -> None:
+    item = _classify("ecb_rss", "Monetary policy decisions")
+    assert item.currencies == ("EUR",)
+    assert "rate_decision" in item.event_tags
+    assert item.severity == "elevated"
+
+
+def test_the_fomc_statement_is_a_dollar_rate_decision() -> None:
+    item = _classify("fed_rss", "Federal Reserve issues FOMC statement")
+    assert item.currencies == ("USD",)
+    assert "rate_decision" in item.event_tags
+    assert item.severity == "elevated"
+
+
+def test_the_fomc_implementation_note_is_part_of_the_decision() -> None:
+    item = _classify(
+        "fed_rss",
+        "Federal Reserve Board and Federal Open Market Committee release Implementation Note",
+    )
+    assert "rate_decision" in item.event_tags
+    assert item.severity == "elevated"
+
+
+def test_the_press_conference_statement_presents_the_decision() -> None:
+    item = _classify("ecb_rss", "Christine Lagarde, Boris Vujčić: Monetary policy statement")
+    assert "rate_decision" in item.event_tags
+    assert item.severity == "elevated"
+
+
+def test_minutes_and_housekeeping_are_not_rate_decisions() -> None:
+    minutes = _classify("fed_rss", "Minutes of the Federal Open Market Committee, October 27-28")
+    banknotes = _classify("ecb_rss", "ECB selects design for new euro banknotes")
+    assert "rate_decision" not in minutes.event_tags
+    assert minutes.severity == "normal"
+    assert banknotes.event_tags == ()
+    assert banknotes.severity == "normal"
+
+
+def test_an_official_feed_attributes_its_items_to_its_currency_even_when_the_text_does_not() -> (
+    None
+):
+    assert _classify("ecb_rss", "ECB selects design for new euro banknotes").currencies == ("EUR",)
+    assert _classify("fed_rss", "Board announces a meeting schedule").currencies == ("USD",)
+    assert _classify("fed_speech", "Waller: Economic Outlook").currencies == ("USD",)
+
+
+def test_the_issuer_currency_is_added_to_what_the_text_mentions() -> None:
+    item = _classify("ecb_rss", "ECB and the Bank of England sign a swap line")
+    assert item.currencies == ("EUR", "GBP")
+
+
+def test_an_unknown_source_is_not_attributed_to_any_currency() -> None:
+    assert _classify("wire_rss", "Markets await the week ahead").currencies == ()
+
+
+def test_reclassifying_an_item_applies_todays_rules_and_keeps_its_identity() -> None:
+    stale = NewsItem(
+        item_id="keep-me",
+        source="fed_rss",
+        published_at=T0,
+        fetched_at=T0,
+        title="Federal Reserve issues FOMC statement",
+        summary="",
+        url="https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm",
+        currencies=(),
+        event_tags=(),
+        tone_score=0.0,
+        severity="normal",
+    )
+    fresh = reclassify_news(stale)
+    assert fresh.item_id == "keep-me"
+    assert fresh.url == stale.url
+    assert fresh.currencies == ("USD",)
+    assert fresh.event_tags == ("rate_decision",)
+    assert fresh.severity == "elevated"
+    assert reclassify_news(fresh) == fresh  # a second pass changes nothing

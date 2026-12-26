@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from desk.entrypoints.api.jobs.manager import JobManager
 from desk.entrypoints.api.jobs.models import IntelligenceRefreshJob, Job
-from desk.entrypoints.runners.snapshot import snapshot_settings
+from desk.entrypoints.runners.intelligence import snapshot_settings
 from desk.intelligence.application.ingest import snapshot_for_pair
 from desk.intelligence.domain.calendar import ImpactLevel, is_in_blackout
 from desk.intelligence.domain.news import NewsSeverity
