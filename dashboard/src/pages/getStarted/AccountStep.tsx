@@ -85,17 +85,18 @@ export function AccountStep({
               Demo or real money?
             </Text>
             <SegmentedControl
+              fullWidth
               value={modeChoice}
               onChange={(v) => {
                 setModeChoice(v === "live" ? "live" : "demo");
               }}
               data={[
                 {
-                  label: "Demo (recommended — practice money)",
+                  label: "Demo · practice money",
                   value: "demo",
                 },
                 {
-                  label: "Real money (available later)",
+                  label: "Real money (later)",
                   value: "live",
                   disabled: true,
                 },

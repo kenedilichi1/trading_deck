@@ -6,7 +6,8 @@ import {
   type ChartMarker,
   type ChartOverlay,
 } from "@/components/CandleChart";
-import { ErrorNote, Loading } from "@/components/States";
+import { ErrorNote } from "@/components/States";
+import { Skeletons } from "@/components/ui/Skeletons";
 import { EventList } from "./EventList";
 import { ReplayControls } from "./ReplayControls";
 import { useReplay } from "./useReplay";
@@ -45,7 +46,7 @@ export function StoredPanel({
   const navigate = useNavigate();
   return (
     <>
-      {state.status === "loading" && <Loading />}
+      {state.status === "loading" && <Skeletons.Chart />}
       {state.status === "error" && <ErrorNote message={state.message} />}
       {data?.warnings.map((w) => (
         <Alert key={w} color="yellow" variant="light" title="Heads up">

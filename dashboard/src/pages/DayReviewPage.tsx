@@ -136,7 +136,7 @@ export function DayReviewPage() {
               <IconCheck size={18} />
             )
           }
-          title={`Consensus for ${pairLabel(data.symbol)} on ${plainDate(data.review_date ?? "")}`}
+          title={`Consensus for ${pairLabel(data.symbol)} on ${plainDate(data.review_date)}`}
         >
           <Text size="sm">{data.consensus.note}</Text>
         </Alert>

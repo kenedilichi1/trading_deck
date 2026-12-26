@@ -27,4 +27,20 @@ function Page() {
   );
 }
 
-export const Skeletons = { Cards, Page };
+/** A chart-shaped placeholder: a title line and a tall block. */
+function Chart() {
+  return (
+    <Card
+      aria-busy="true"
+      aria-label="Loading chart"
+      data-testid="loading-chart"
+    >
+      <Stack gap="xs">
+        <Skeleton height={16} width="40%" />
+        <Skeleton height={420} radius="md" />
+      </Stack>
+    </Card>
+  );
+}
+
+export const Skeletons = { Cards, Page, Chart };

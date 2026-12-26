@@ -5,7 +5,8 @@ import {
   type ChartMarker,
   type ChartOverlay,
 } from "@/components/CandleChart";
-import { ErrorNote, Loading } from "@/components/States";
+import { ErrorNote } from "@/components/States";
+import { Skeletons } from "@/components/ui/Skeletons";
 import { EventList } from "./EventList";
 import { formatBarTime } from "./helpers";
 import { useLiveChart } from "./useLiveChart";
@@ -34,7 +35,7 @@ export function LivePanel({
 }) {
   return (
     <>
-      {live.loading && <Loading />}
+      {live.loading && <Skeletons.Chart />}
       {live.error && (
         <ErrorNote
           message={live.error}
