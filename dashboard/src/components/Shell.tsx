@@ -39,7 +39,9 @@ import { CommandPalette, openCommandPalette } from "./shell/CommandPalette";
 import { KillSwitchControl } from "./shell/KillSwitchControl";
 import { Sidebar } from "./shell/Sidebar";
 import { Loading } from "./States";
-import { StatusChip, type DeskStatusKind } from "./ui/Chips";
+import { FreshnessChip, StatusChip, type DeskStatusKind } from "./ui/Chips";
+import { describeFetchAge } from "../lib/freshness";
+import { useNow } from "../lib/useNow";
 
 export type DeskStatus = DeskStatusKind;
 
@@ -129,7 +131,6 @@ function deriveStatus(
   risk: RiskSettingsView | null,
   mode: AccountMode,
 ): { status: DeskStatus; text: string } {
-
   if (overview?.kill_switch.engaged) {
     const why = overview.kill_switch.reason
       ? ` (${overview.kill_switch.reason})`
@@ -277,6 +278,14 @@ export function Shell() {
     planned: "Planned balance from your settings. Not connected to a broker.",
   }[balanceSource];
 
+  const clock = useNow(15_000);
+  const balanceFreshness =
+    balanceSource === "broker"
+      ? describeFetchAge(brokerApi.updatedAt, clock, 90_000, "Balance")
+      : balanceSource === "run"
+        ? describeFetchAge(overviewApi.updatedAt, clock, 20_000, "Balance")
+        : null;
+
   const search = selectedRun ? `?run=${encodeURIComponent(selectedRun)}` : "";
 
   return (
@@ -351,6 +360,15 @@ export function Shell() {
                   <Text size="xs" c="dimmed" component="span" ml={4}>
                     planned
                   </Text>
+                )}
+                {balanceFreshness && (
+                  <Box
+                    component="span"
+                    ml={6}
+                    style={{ display: "inline-block" }}
+                  >
+                    <FreshnessChip compact freshness={balanceFreshness} />
+                  </Box>
                 )}
               </Box>
             </Tooltip>
@@ -428,11 +446,11 @@ export function Shell() {
                     runs,
                     run: selectedRun,
                     overview,
-                  overviewUpdatedAt: overviewApi.updatedAt,
+                    overviewUpdatedAt: overviewApi.updatedAt,
                     riskSettings,
                     deskStatus: status,
                     deskStatusText: text,
-                  mode,
+                    mode,
                     reloadOverview: overviewApi.reload,
                     reloadRuns: runsApi.reload,
                     reloadRisk: riskApi.reload,

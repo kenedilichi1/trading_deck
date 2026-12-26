@@ -119,6 +119,16 @@ describe("Home cockpit", () => {
     expect(table).not.toHaveTextContent("No trades are open");
   });
 
+  it("says how current the open trades are", async () => {
+    mockApi(routes());
+    renderAt(<App />, "/");
+    const table = await screen.findByTestId("open-positions");
+    await waitFor(() => {
+      expect(within(table).getByTestId("freshness")).toHaveAttribute("data-level", "fresh");
+    });
+    expect(table).toHaveTextContent("Open trades updated");
+  });
+
   it("says plainly when nothing is open", async () => {
     mockApi(routes({ "GET /api/overview": { body: fx.emptyOverview } }));
     renderAt(<App />, "/");

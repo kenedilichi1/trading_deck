@@ -242,23 +242,22 @@ export function HomePage() {
         />
       </SimpleGrid>
 
-      <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-        <div style={{ gridColumn: "span 2" }}>
-          <OpenPositions
-            positions={overview?.open_positions ?? null}
-            updatedAt={overviewUpdatedAt}
+      <OpenPositions
+        positions={overview?.open_positions ?? null}
+        updatedAt={overviewUpdatedAt}
+      />
+
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+        <NextEvent event={event} />
+        {intel ? (
+          <CurrencyShocks
+            base={intel.snapshot.base_shock}
+            quote={intel.snapshot.quote_shock}
+            pair="EUR/USD"
           />
-        </div>
-        <Stack gap="md">
-          <NextEvent event={event} />
-          {intel && (
-            <CurrencyShocks
-              base={intel.snapshot.base_shock}
-              quote={intel.snapshot.quote_shock}
-              pair="EUR/USD"
-            />
-          )}
-        </Stack>
+        ) : (
+          <div />
+        )}
       </SimpleGrid>
 
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">

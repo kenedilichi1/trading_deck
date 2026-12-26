@@ -1,3 +1,4 @@
+import { Money } from "@/components/ui/Numbers";
 import {
   Badge,
   Card,
@@ -45,7 +46,6 @@ export function ReportView({ detail }: { detail: ReportDetail }) {
       : detail.beats_baseline === false
         ? "No"
         : "Not compared yet";
-  const pnlTone = m.net_pnl > 0 ? "gain" : m.net_pnl < 0 ? "loss" : "";
 
   return (
     <Stack gap="lg">
@@ -78,19 +78,17 @@ export function ReportView({ detail }: { detail: ReportDetail }) {
             Over {period}:{" "}
             <strong>
               {m.trades} {m.trades === 1 ? "trade" : "trades"},{" "}
-              <span className={pnlTone}>
-                {formatDollars(m.net_pnl, { signed: true, exact: true })}
-              </span>
+              <Money value={m.net_pnl} signed />
             </strong>
             {best !== null && worst !== null && (
               <>
                 . Best day{" "}
-                <strong className={best > 0 ? "gain" : ""}>
-                  {formatDollars(best, { signed: true, exact: true })}
+                <strong>
+                  <Money value={best} signed />
                 </strong>
                 , worst day{" "}
-                <strong className={worst < 0 ? "loss" : ""}>
-                  {formatDollars(worst, { signed: true, exact: true })}
+                <strong>
+                  <Money value={worst} signed />
                 </strong>
               </>
             )}

@@ -1,3 +1,4 @@
+import { Money } from "@/components/ui/Numbers";
 import {
   Badge,
   Button,
@@ -33,7 +34,6 @@ import {
   shortDateTime,
   spanWords,
 } from "@/lib/plainEnglish";
-import { formatDollars } from "@/lib/riskMath";
 import { useApi } from "@/lib/useApi";
 import { bestWorstDays } from "./helpers";
 import { ReplayTradeChart } from "./ReplayTradeChart";
@@ -97,21 +97,17 @@ export function ReplayView({ runInfo }: { runInfo: RunInfo }) {
             Over {spanWords(runInfo.first_time, runInfo.last_time)}:{" "}
             <strong>
               {tradeList.length} {tradeList.length === 1 ? "trade" : "trades"},{" "}
-              <span
-                className={totalPnl > 0 ? "gain" : totalPnl < 0 ? "loss" : ""}
-              >
-                {formatDollars(totalPnl, { signed: true, exact: true })}
-              </span>
+              <Money value={totalPnl} signed />
             </strong>
             {best !== null && worst !== null && (
               <>
                 . Best mark{" "}
-                <strong className={best > 0 ? "gain" : ""}>
-                  {formatDollars(best, { signed: true, exact: true })}
+                <strong>
+                  <Money value={best} signed />
                 </strong>
                 , worst mark{" "}
-                <strong className={worst < 0 ? "loss" : ""}>
-                  {formatDollars(worst, { signed: true, exact: true })}
+                <strong>
+                  <Money value={worst} signed />
                 </strong>
               </>
             )}

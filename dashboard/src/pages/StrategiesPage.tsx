@@ -1,3 +1,4 @@
+import { Money } from "@/components/ui/Numbers";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -446,21 +447,8 @@ export function StrategiesPage() {
                               <Text size="xs" c="dimmed">
                                 Last test ({pairLabel(latest.pair)}):
                               </Text>
-                              <Text
-                                size="xs"
-                                fw={600}
-                                className={
-                                  latest.metrics.net_pnl > 0
-                                    ? "gain"
-                                    : latest.metrics.net_pnl < 0
-                                      ? "loss"
-                                      : ""
-                                }
-                              >
-                                {formatDollars(latest.metrics.net_pnl, {
-                                  signed: true,
-                                  exact: true,
-                                })}{" "}
+                              <Text size="xs" fw={600}>
+                                <Money value={latest.metrics.net_pnl} signed />{" "}
                                 · {latest.metrics.trades}{" "}
                                 {latest.metrics.trades === 1
                                   ? "trade"

@@ -69,3 +69,22 @@ export function describeStoredHistory(lastBarIso: string | null, now: Date): Fre
   }
   return { level: "fresh", text: `Stored history ends ${ends}` };
 }
+
+/** A figure the dashboard keeps polling for (balance, open trades). Fresh while the last answer is
+ * recent; stale, in words, when the polling has stopped getting through. */
+export function describeFetchAge(
+  fetchedIso: string | null,
+  now: Date,
+  staleAfterMs: number,
+  what: string,
+): Freshness {
+  if (!fetchedIso) return { level: "none", text: `${what} not loaded yet` };
+  const ageMs = Math.max(0, now.getTime() - new Date(fetchedIso).getTime());
+  const seconds = Math.floor(ageMs / 1000);
+  const ago = seconds < 60 ? `${seconds} s` : age(ageMs);
+  if (ageMs <= staleAfterMs) return { level: "fresh", text: `${what} updated ${ago} ago` };
+  return {
+    level: "stale",
+    text: `${what} last updated ${ago} ago and could not be refreshed since. Check that the desk is running.`,
+  };
+}

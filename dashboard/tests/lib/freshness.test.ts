@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
+import { describeFetchAge, describeFreshness, describeStoredHistory } from "@/lib/freshness";
 
 const at = (iso: string) => new Date(iso);
 
@@ -62,5 +62,23 @@ describe("describeStoredHistory (stored bars)", () => {
 
   it("has nothing to say when nothing is stored", () => {
     expect(describeStoredHistory(null, at("2026-12-26T08:29:00Z")).level).toBe("none");
+  });
+});
+
+describe("describeFetchAge (a figure the dashboard polls for)", () => {
+  const now = at("2026-12-22T10:00:00Z");
+  it("is fresh when it was fetched within the allowed age", () => {
+    const f = describeFetchAge("2026-12-22T09:59:40Z", now, 90_000, "Balance");
+    expect(f.level).toBe("fresh");
+    expect(f.text).toBe("Balance updated 20 s ago");
+  });
+  it("is stale, and says so in words, when polling has stopped getting through", () => {
+    const f = describeFetchAge("2026-12-22T09:50:00Z", now, 90_000, "Balance");
+    expect(f.level).toBe("stale");
+    expect(f.text).toContain("10 min ago");
+    expect(f.text).toContain("could not be refreshed");
+  });
+  it("has no state before the first answer", () => {
+    expect(describeFetchAge(null, now, 90_000, "Balance").level).toBe("none");
   });
 });
