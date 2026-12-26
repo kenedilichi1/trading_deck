@@ -9,6 +9,7 @@ import {
 } from "@/components/CandleChart";
 import { ErrorNote, Loading } from "@/components/States";
 import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
+import { strategyMeta } from "@/lib/plainEnglish";
 import { sessionBands } from "@/lib/sessions";
 import { useNow } from "@/lib/useNow";
 import { useApi } from "@/lib/useApi";
@@ -175,7 +176,7 @@ export function ChartsPage({
   const strategyOptions = [
     { label: "Price only (no strategy)", value: "" },
     ...strategies.map((s) => ({
-      label: `${s.name} (${s.timeframe})`,
+      label: `${strategyMeta(s.name).title} (${s.timeframe})`,
       value: s.name,
     })),
   ];

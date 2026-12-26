@@ -83,7 +83,7 @@ describe("DayReviewPage", () => {
       expect(screen.getByText(/Consensus for EURUSD on 2026-01-11/)).toBeInTheDocument();
     });
     expect(screen.getByText(/possible opposing hedge/)).toBeInTheDocument();
-    expect(screen.getByText("asian_sweep")).toBeInTheDocument();
-    expect(screen.getByText("london_breakout")).toBeInTheDocument();
+    expect(screen.getByText("Asian Sweep")).toBeInTheDocument();
+    expect(screen.getByText("London Breakout")).toBeInTheDocument();
   });
 });

@@ -192,7 +192,7 @@ export function MoneyRiskPage() {
       {state.status === "ready" && !state.data.valid && (
         <ErrorNote
           message={state.data.error ?? "The safety settings file is invalid."}
-          hint="Fix the formatting in config/risk.yaml before making changes here."
+          hint="The safety settings file needs to be fixed by hand before changes can be made here."
         />
       )}
 

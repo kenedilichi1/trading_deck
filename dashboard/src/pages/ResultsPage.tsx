@@ -17,7 +17,7 @@ import type { ReportSummary } from "@/api/types";
 import { runWords } from "@/lib/mode";
 import type { ShellContext } from "@/components/Shell";
 import { Empty, Loaded } from "@/components/States";
-import { pairLabel, shortDateTime, strategyMeta } from "@/lib/plainEnglish";
+import { pairLabel, plainRunLabel, shortDateTime, strategyMeta } from "@/lib/plainEnglish";
 import { formatDollars } from "@/lib/riskMath";
 import { useApi } from "@/lib/useApi";
 import { ActivityTab } from "./results/ActivityTab";
@@ -141,7 +141,7 @@ export function ResultsPage() {
             }}
             data={runs.map((r) => ({
               value: r.id,
-              label: `${r.label} (${r.kind === "replay" ? words.lower : "desk"}) · ${r.trades} trades`,
+              label: `${plainRunLabel(r.label)} (${r.kind === "replay" ? words.lower : "desk"}) · ${r.trades} trades`,
             }))}
           />
           {activeRun ? (

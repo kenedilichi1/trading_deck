@@ -60,3 +60,17 @@ describe("plainEnglish", () => {
     );
   });
 });
+
+import { plainDate, plainRunLabel } from "@/lib/plainEnglish";
+
+describe("plainDate and plainRunLabel", () => {
+  it("writes a date the way people say it", () => {
+    expect(plainDate("2024-01-01")).toBe("1 Jan 2024");
+    expect(plainDate("not a date")).toBe("not a date");
+  });
+  it("turns a replay label into a strategy name and pair", () => {
+    expect(plainRunLabel("replay-ema_crossover-EURUSD")).toBe("Moving Average Cross · EUR/USD");
+    expect(plainRunLabel("desk")).toBe("The live desk");
+    expect(plainRunLabel("my own thing")).toBe("my own thing");
+  });
+});

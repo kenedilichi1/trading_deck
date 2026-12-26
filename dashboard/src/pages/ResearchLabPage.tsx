@@ -1,3 +1,4 @@
+import { strategyMeta, timeframeWords } from "@/lib/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -57,7 +58,7 @@ export function ResearchLabPage() {
   }));
   const strategyOptions = (data?.available_strategies ?? []).map((s) => ({
     value: s.name,
-    label: `${s.name} (${s.timeframe}${s.group === "inbox" ? " · inbox" : ""})`,
+    label: `${strategyMeta(s.name).title} (${timeframeWords(s.timeframe)}${s.group === "inbox" ? " · your own" : ""})`,
   }));
 
   return (

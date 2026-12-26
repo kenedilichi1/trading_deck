@@ -33,6 +33,7 @@ import {
   pairLabel,
   shortDateTime,
   spanWords,
+  plainRunLabel,
 } from "@/lib/plainEnglish";
 import { useApi } from "@/lib/useApi";
 import { bestWorstDays } from "./helpers";
@@ -87,7 +88,7 @@ export function ReplayView({ runInfo }: { runInfo: RunInfo }) {
         <Stack gap="xs">
           <Group justify="space-between" wrap="wrap" gap="xs">
             <Group gap="xs">
-              <Title order={3}>{runInfo.label}</Title>
+              <Title order={3}>{plainRunLabel(runInfo.label)}</Title>
               <Badge variant="light" color="indigo">
                 {runInfo.kind === "replay" ? runWords(mode).title : "Live desk"}
               </Badge>
@@ -239,10 +240,6 @@ export function ReplayView({ runInfo }: { runInfo: RunInfo }) {
           <Card>
             <Table withTableBorder>
               <Table.Tbody>
-                <Table.Tr>
-                  <Table.Td fw={500}>Run ID</Table.Td>
-                  <Table.Td>{runInfo.id}</Table.Td>
-                </Table.Tr>
                 <Table.Tr>
                   <Table.Td fw={500}>Started</Table.Td>
                   <Table.Td>{shortDateTime(runInfo.first_time)}</Table.Td>

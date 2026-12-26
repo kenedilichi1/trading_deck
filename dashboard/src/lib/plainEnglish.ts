@@ -244,3 +244,20 @@ export function plainJobError(raw: string): PlainJobError {
       .replaceAll("`desk data fetch`", "Market data → Update"),
   };
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2024-01-01" as "1 Jan 2024". Anything that is not a date is returned unchanged. */
+export function plainDate(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
+  if (!m) return isoDate;
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? ""} ${m[1]}`;
+}
+
+/** A run's internal name ("replay-ema_crossover-EURUSD") as "Ema Crossover · EUR/USD". */
+export function plainRunLabel(label: string): string {
+  if (label === "desk") return "The live desk";
+  const m = /^replay-(.+)-([A-Z]{6})$/.exec(label);
+  if (!m) return label;
+  return `${strategyMeta(m[1]).title} · ${pairLabel(m[2] ?? "")}`;
+}

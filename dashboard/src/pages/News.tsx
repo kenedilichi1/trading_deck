@@ -200,8 +200,7 @@ export function NewsPage() {
         >
           <Group justify="space-between" wrap="wrap" gap="xs">
             <Text size="sm">
-              <strong>Feed refresh started</strong> (job {refreshFeedback.jobId}
-              ). Refreshing official news, policy rates, and positioning in the
+              <strong>Feed refresh started.</strong> Refreshing official news, policy rates, and positioning in the
               background.
             </Text>
             <Button

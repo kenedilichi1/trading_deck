@@ -1,3 +1,4 @@
+import { strategyMeta } from "@/lib/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -164,7 +165,7 @@ export function DayReviewPage() {
                     <Table.Td>
                       <Group gap="xs">
                         <Text fw={600} size="sm">
-                          {s.name}
+                          {strategyMeta(s.name).title}
                         </Text>
                         <Badge size="xs" variant="light">
                           {s.group}
