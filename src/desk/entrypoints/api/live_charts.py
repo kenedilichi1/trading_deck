@@ -17,7 +17,7 @@ import pandas as pd
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
-from desk.entrypoints.api.charts import ChartStrategyOption, _discover_strategies
+from desk.entrypoints.api.charts import ChartStrategyOption, discover_strategy_options
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.domain.record import Record
@@ -26,13 +26,8 @@ from desk.strategies.domain.overlays import (
     build_indicator_overlays,
     build_strategy_overlays,
 )
-from desk.strategies.domain.spec import StrategySpec
-from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.ctrader.broker import CTraderBroker
-from desk.trading.infrastructure.ctrader.config import (
-    CTraderConfigError,
-    load_ctrader_config,
-)
+from desk.trading.infrastructure.ctrader.config import load_ctrader_config
 from desk.trading.infrastructure.ctrader.json_transport import JsonCTraderTransport
 from desk.trading.infrastructure.ctrader.market_feed import (
     LiveTimeframe,
@@ -151,11 +146,13 @@ def live_charts_router(
         instrument = INSTRUMENTS.get(sym)
         precision = instrument.digits if instrument is not None else 5
         pairs = tuple(sorted(INSTRUMENTS))
-        discovered = _discover_strategies(strategies_root) if strategies_root is not None else []
+        discovered = (
+            discover_strategy_options(strategies_root) if strategies_root is not None else []
+        )
         options = tuple(opt for opt, _ in discovered)
-        spec_by_name = {opt.name: path for opt, path in discovered}
+        spec_by_name = {opt.name: spec for opt, spec in discovered}
 
-        if instrument is None:
+        def unavailable(warning: str) -> LiveChartResponse:
             return LiveChartResponse(
                 symbol=sym,
                 timeframe=timeframe,
@@ -165,40 +162,23 @@ def live_charts_router(
                 oldest_time=None,
                 newest_time=None,
                 available_pairs=pairs,
-                warnings=(f"Unknown pair {sym}. Pick a known pair from the dropdown.",),
+                warnings=(warning,),
             )
+
+        if instrument is None:
+            return unavailable(f"Unknown pair {sym}. Pick a known pair from the dropdown.")
 
         try:
             policy = policy_loader()
             env = _read_dotenv(env_path)
             cfg = load_ctrader_config(env, account_mode=policy.account_mode)
-        except (CTraderConfigError, Exception) as e:
-            return LiveChartResponse(
-                symbol=sym,
-                timeframe=timeframe,
-                precision=precision,
-                source="ctrader",
-                bars=(),
-                oldest_time=None,
-                newest_time=None,
-                available_pairs=pairs,
-                warnings=(f"cTrader not ready: {e}",),
-            )
+        except Exception as e:
+            return unavailable(f"cTrader not ready: {e}")
 
         try:
             to_time = _parse_before(before)
         except ValueError:
-            return LiveChartResponse(
-                symbol=sym,
-                timeframe=timeframe,
-                precision=precision,
-                source="ctrader",
-                bars=(),
-                oldest_time=None,
-                newest_time=None,
-                available_pairs=pairs,
-                warnings=(f"Invalid `before` timestamp: {before!r}",),
-            )
+            return unavailable(f"Invalid `before` timestamp: {before!r}")
 
         try:
             raw_bars = fetch_trendbars(
@@ -210,17 +190,7 @@ def live_charts_router(
                 precision=precision,
             )
         except MarketFeedError as e:
-            return LiveChartResponse(
-                symbol=sym,
-                timeframe=timeframe,
-                precision=precision,
-                source="ctrader",
-                bars=(),
-                oldest_time=None,
-                newest_time=None,
-                available_pairs=pairs,
-                warnings=(f"Could not fetch live cTrader bars: {e}",),
-            )
+            return unavailable(f"Could not fetch live cTrader bars: {e}")
 
         points = tuple(_format_bar(b, precision) for b in raw_bars)
         overlays_list: list[OverlaySeries] = []
@@ -229,17 +199,12 @@ def live_charts_router(
         frame = _bars_to_frame(raw_bars)
         if strategy and strategy.strip():
             key = strategy.strip()
-            spec_path = spec_by_name.get(key)
-            if spec_path is None:
+            spec = spec_by_name.get(key)
+            if spec is None:
                 warnings.append(f"Strategy {key!r} not found.")
             else:
-                try:
-                    spec = StrategySpec.model_validate(load_spec_file(spec_path))
-                except Exception as exc:
-                    warnings.append(f"Could not load strategy {key!r}: {exc}")
-                else:
-                    selected_strategy = spec.name
-                    overlays_list.extend(build_strategy_overlays(spec, frame))
+                selected_strategy = spec.name
+                overlays_list.extend(build_strategy_overlays(spec, frame))
         if indicators and indicators.strip():
             names = [n.strip() for n in indicators.split(",") if n.strip()]
             overlays_list.extend(build_indicator_overlays(names, frame))
