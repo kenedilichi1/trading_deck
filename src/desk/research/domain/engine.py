@@ -294,35 +294,43 @@ class _Simulation:
 
     def _apply(self, decision: BarDecision) -> None:
         """Apply the session's decision at this close: it takes effect from the next bar."""
-        pos = self.position
-        if pos is not None:
-            if decision.best_price is not None:
-                pos.best_price = decision.best_price
-            if decision.stop is not None:
-                pos.stop = decision.stop
-            if decision.target is not None:
-                pos.target = decision.target
-            if decision.close_reason is not None:
-                self.pending_close = decision.close_reason
-        for skip in decision.skips:
-            self.skipped.append(SkippedSignal(skip.time, skip.side, skip.reason))
-        entry = decision.entry
-        if entry is None:
-            return
+        if self.position is not None:
+            self._update_position(self.position, decision)
+        self.skipped.extend(SkippedSignal(s.time, s.side, s.reason) for s in decision.skips)
+        if decision.entry is not None:
+            self._queue_entry(decision.entry)
+
+    def _update_position(self, pos: OpenPosition, decision: BarDecision) -> None:
+        if decision.best_price is not None:
+            pos.best_price = decision.best_price
+        if decision.stop is not None:
+            pos.stop = decision.stop
+        if decision.target is not None:
+            pos.target = decision.target
+        if decision.close_reason is not None:
+            self.pending_close = decision.close_reason
+
+    def _queue_entry(self, entry: EntryIntent) -> None:
+        """Take the entry at the next open, unless a loss limit or the assessment stops it."""
         blocked = self.guard.block_reason() if self.guard is not None else None
         if blocked is not None:
             self._skip(entry.signal_index, entry.side, blocked)
             return
-        multiplier = Decimal(1)
-        if self.entry_multiplier is not None:
-            multiplier = self.entry_multiplier(entry)
-            if multiplier < Decimal(0) or multiplier > Decimal(1):
-                raise ValueError(f"entry_multiplier must be in [0, 1], got {multiplier}")
-            if multiplier == Decimal(0):
-                self._skip(entry.signal_index, entry.side, "assessment_skip")
-                return
+        multiplier = self._assess(entry)
+        if multiplier == Decimal(0):
+            self._skip(entry.signal_index, entry.side, "assessment_skip")
+            return
         self.pending_entry = entry
         self.pending_multiplier = multiplier
+
+    def _assess(self, entry: EntryIntent) -> Decimal:
+        """The assessment's size multiplier for the entry (1 without one); it can only reduce."""
+        if self.entry_multiplier is None:
+            return Decimal(1)
+        multiplier = self.entry_multiplier(entry)
+        if not Decimal(0) <= multiplier <= Decimal(1):
+            raise ValueError(f"entry_multiplier must be in [0, 1], got {multiplier}")
+        return multiplier
 
     # --- bookkeeping ----------------------------------------------------------------------
 
