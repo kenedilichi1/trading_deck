@@ -97,7 +97,7 @@ def test_pages_tell_the_browser_not_to_send_the_token_as_a_referrer(runtime: Run
 def test_the_server_does_not_log_request_urls(monkeypatch: pytest.MonkeyPatch) -> None:
     import uvicorn
 
-    from desk.entrypoints import dashboard_cli
+    from desk.entrypoints.cli import dashboard as dashboard_cli
 
     seen: dict[str, object] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs))

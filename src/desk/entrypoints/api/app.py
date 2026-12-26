@@ -21,26 +21,26 @@ from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from desk.entrypoints.api.charts import charts_router
-from desk.entrypoints.api.day_review import day_review_router
-from desk.entrypoints.api.intelligence import intelligence_router
-from desk.entrypoints.api.job_runner import DeskJobRunner, IntelligenceFeedsFactory
-from desk.entrypoints.api.jobs import JobManager, JobRunner
-from desk.entrypoints.api.jobs_routes import jobs_router
-from desk.entrypoints.api.live_charts import live_charts_router
-from desk.entrypoints.api.preferences import preferences_router
-from desk.entrypoints.api.reports import reports_router
-from desk.entrypoints.api.research_lab import research_lab_router
-from desk.entrypoints.api.runs import ResolvedRun, RunCatalog, reading
+from desk.entrypoints.api.jobs.manager import JobManager, JobRunner
+from desk.entrypoints.api.jobs.runner import DeskJobRunner, IntelligenceFeedsFactory
+from desk.entrypoints.api.routes.charts import charts_router
+from desk.entrypoints.api.routes.day_review import day_review_router
+from desk.entrypoints.api.routes.intelligence import intelligence_router
+from desk.entrypoints.api.routes.jobs import jobs_router
+from desk.entrypoints.api.routes.live_charts import live_charts_router
+from desk.entrypoints.api.routes.preferences import preferences_router
+from desk.entrypoints.api.routes.reports import reports_router
+from desk.entrypoints.api.routes.research_lab import research_lab_router
+from desk.entrypoints.api.routes.runs import ResolvedRun, RunCatalog, reading
+from desk.entrypoints.api.routes.settings import settings_router
+from desk.entrypoints.api.routes.strategies import strategies_router
 from desk.entrypoints.api.security import (
     SESSION_COOKIE,
     Sessions,
     install_origin_check,
     own_origins,
 )
-from desk.entrypoints.api.settings import settings_router
-from desk.entrypoints.api.strategies import strategies_router
-from desk.entrypoints.data_cli import dukascopy_source
+from desk.entrypoints.runners.data import dukascopy_source
 from desk.journal.domain.decision import Outcome
 from desk.journal.infrastructure.read_models import (
     BadCursor,

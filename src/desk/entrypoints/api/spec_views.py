@@ -1,0 +1,49 @@
+"""How a spec file and its validation report look to the dashboard, shared by the strategies
+routes and the strategy-validate job."""
+
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from desk.strategies.application.validate_inbox import FileReport
+
+
+class SpecFileView(BaseModel):
+    """The validation of one spec file."""
+
+    path: str
+    ok: bool
+    name: str | None
+    version: int | None
+    pairs: list[str]
+    timeframe: str | None
+    errors: list[str]
+    warnings: list[str]
+    missing_blocks: list[str]
+    unmet_data: list[str]
+    baselines_to_beat: dict[str, list[str]]  # per pair: the baselines on the same timeframe
+
+
+def spec_file_view(report: FileReport, root: Path) -> SpecFileView:
+    spec = report.report.spec
+    return SpecFileView(
+        path=display_path(report.path, root),
+        ok=report.ok,
+        name=spec.name if spec else report.path.stem,
+        version=spec.version if spec else None,
+        pairs=list(spec.pairs) if spec else [],
+        timeframe=str(spec.timeframe) if spec else None,
+        errors=list(report.errors),
+        warnings=list(report.warnings),
+        missing_blocks=list(report.missing_blocks),
+        unmet_data=list(report.unmet_data),
+        baselines_to_beat={pair: list(names) for pair, names in report.baselines.items()},
+    )
+
+
+def display_path(path: Path, strategies_root: Path) -> str:
+    """`strategies/inbox/x.yaml`: relative to the folder that holds strategies/."""
+    try:
+        return str(path.resolve().relative_to(strategies_root.resolve().parent))
+    except ValueError:
+        return str(path)

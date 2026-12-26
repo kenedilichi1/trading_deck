@@ -10,6 +10,7 @@ from desk.market_data.application.ingest import IngestReport, ingest, rebuild_ba
 from desk.market_data.application.ports import BarStore, MinuteBarSource
 from desk.market_data.domain.instrument import get_instrument
 from desk.market_data.infrastructure.csv_source import CsvFormat, CsvMinuteSource
+from desk.market_data.infrastructure.dukascopy import DukascopySource
 
 _ONE_DAY = timedelta(days=1)
 # Stop a fetch after this many failed days in a row: the source is unreachable, so going on
@@ -184,3 +185,7 @@ def import_csv_history(
         assumed_spread=source.assumed_spread,
         source_name=source.name,
     )
+
+
+def dukascopy_source(root: Path) -> DukascopySource:
+    return DukascopySource(cache_dir=root / "raw" / "dukascopy")

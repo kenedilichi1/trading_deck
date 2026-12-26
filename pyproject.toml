@@ -102,3 +102,22 @@ type = "forbidden"
 source_modules = ["desk.*.application"]
 forbidden_modules = ["desk.*.infrastructure", "desk.entrypoints", "sqlite3", "yaml", "httpx", "pyarrow", "fastapi", "starlette", "uvicorn", "ruamel"]
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Entrypoints: the CLI may start the API, the API may use the runners, never the reverse"
+type = "layers"
+layers = [
+    "desk.entrypoints.cli",
+    "desk.entrypoints.api",
+    "desk.entrypoints.runners",
+]
+
+[[tool.importlinter.contracts]]
+name = "API: app wires routes, routes use jobs, jobs and routes share only the leaf views"
+type = "layers"
+layers = [
+    "desk.entrypoints.api.app",
+    "desk.entrypoints.api.routes",
+    "desk.entrypoints.api.jobs",
+    "desk.entrypoints.api.security | desk.entrypoints.api.spec_paths | desk.entrypoints.api.spec_views | desk.entrypoints.api.chart_overlays",
+]

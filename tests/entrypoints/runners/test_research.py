@@ -18,8 +18,8 @@ from desk.entrypoints.runners.research import (
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import RiskPolicyError
 from desk.shared.infrastructure.paths import REPO_ROOT
+from tests.entrypoints.cli.test_research import full_store, write_spec
 from tests.entrypoints.runners.recording import RecordingReporter
-from tests.entrypoints.test_research_cli import full_store, write_spec
 from tests.fake_blocks import FAKE_REGISTRY
 from tests.research.application.test_backtest import policy
 
