@@ -30,6 +30,7 @@ import { api } from "../api/client";
 import type { Job, Outcome, ReportDetail, ReportSummary, RunInfo, TradeView } from "../api/types";
 import { isJobActive, jobName } from "../components/ActivityMonitor";
 import { runWords } from "../lib/mode";
+import { DecisionCard } from "./results/DecisionCard";
 import { CandleChart, type ChartLine, type ChartMarker } from "../components/CandleChart";
 import { HelpTip } from "../components/HelpTip";
 import { MoneyChart } from "../components/MoneyChart";
@@ -39,7 +40,6 @@ import {
   GLOSSARY,
   describeReportTrade,
   describeTrade,
-  outcomeLabel,
   pairLabel,
   plainJobError,
   plainReason,
@@ -658,37 +658,11 @@ function ReplayView({ runInfo }: { runInfo: RunInfo }) {
                 page.items.length === 0 ? (
                   <Empty>No decisions match this filter yet.</Empty>
                 ) : (
-                  <Card>
-                    <Stack gap="xs">
-                      {page.items.map((d, idx) => (
-                        <Stack key={d.id} gap={4}>
-                          {idx > 0 && <Divider />}
-                          <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
-                            <Stack gap={2}>
-                              <Group gap="xs">
-                                <Badge
-                                  size="xs"
-                                  variant="light"
-                                  color={d.outcome === "taken" ? "teal" : d.outcome === "skipped_by_desk" ? "yellow" : "red"}
-                                >
-                                  {outcomeLabel(d.outcome)}
-                                </Badge>
-                                <Text size="sm" fw={500}>
-                                  {strategyMeta(d.strategy).title} · {pairLabel(d.symbol)} {d.side}
-                                </Text>
-                              </Group>
-                              <Text size="xs" c="dimmed">
-                                {d.reasons.map(plainReason).join(" ")}
-                              </Text>
-                            </Stack>
-                            <Text size="xs" c="dimmed">
-                              {shortDateTime(d.time)}
-                            </Text>
-                          </Group>
-                        </Stack>
-                      ))}
-                    </Stack>
-                  </Card>
+                  <Stack gap="md">
+                    {page.items.map((d) => (
+                      <DecisionCard key={d.id} decision={d} run={runInfo.id} />
+                    ))}
+                  </Stack>
                 )
               }
             </Loaded>
