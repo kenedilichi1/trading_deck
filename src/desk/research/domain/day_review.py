@@ -17,6 +17,7 @@ from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
+from desk.shared.domain.time import iso_utc
 from desk.strategies.domain.blocks.base import (
     BlockDefinition,
     Entries,
@@ -64,11 +65,6 @@ class DayConsensus(Record):
     @classmethod
     def empty(cls, note: str) -> "DayConsensus":
         return cls(aligned_buy=0, aligned_sell=0, conflict=False, note=note)
-
-
-def _iso_utc(ts: pd.Timestamp) -> str:
-    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
-    return ts.isoformat().replace("+00:00", "Z")
 
 
 def _utc_index(frame: pd.DataFrame) -> pd.DatetimeIndex:
@@ -195,7 +191,7 @@ def _signal_at(
     entry_val = float(work[price_column].iloc[i])
     stop_val = evaluated.stop.initial_stop(i, side, entry_val)
     return DaySignal(
-        time=_iso_utc(pd.Timestamp(work_utc[i])),
+        time=iso_utc(work_utc[i]),
         side="buy" if side is Side.BUY else "sell",
         entry_price=f"{entry_val:.{precision}f}",
         stop_price=f"{stop_val:.{precision}f}" if math.isfinite(stop_val) else None,

@@ -21,6 +21,7 @@ from desk.entrypoints.api.charts import ChartStrategyOption, discover_strategy_o
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.domain.record import Record
+from desk.shared.domain.time import iso_utc
 from desk.strategies.domain.overlays import (
     OverlaySeries,
     build_indicator_overlays,
@@ -115,9 +116,8 @@ def _parse_before(raw: str | None) -> datetime | None:
 
 
 def _format_bar(bar: TrendBar, precision: int) -> LiveBarPoint:
-    ts = bar.time.astimezone(UTC).isoformat().replace("+00:00", "Z")
     return LiveBarPoint(
-        time=ts,
+        time=iso_utc(bar.time),
         open=f"{bar.open:.{precision}f}",
         high=f"{bar.high:.{precision}f}",
         low=f"{bar.low:.{precision}f}",
@@ -291,10 +291,9 @@ def live_charts_router(
                 for tick in stream_spot_quotes(
                     config=cfg, symbol=sym, stop_event=stop, precision=precision
                 ):
-                    ts = tick.time.astimezone(UTC).isoformat().replace("+00:00", "Z")
                     body = json.dumps(
                         {
-                            "time": ts,
+                            "time": iso_utc(tick.time),
                             "bid": f"{tick.bid:.{precision}f}" if tick.bid is not None else None,
                             "ask": f"{tick.ask:.{precision}f}" if tick.ask is not None else None,
                         }
