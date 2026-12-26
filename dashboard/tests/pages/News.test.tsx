@@ -1,15 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type {
-  CalendarListResponse,
-  IntelligenceSummaryResponse,
-  Job,
-  NewsListResponse,
-} from "@/api/types";
+import type { CalendarListResponse, IntelligenceSummaryResponse, Job, NewsListResponse } from "@/types/api";
 import { Outlet, Route, Routes } from "react-router-dom";
 import * as ctl from "@tests/support/controlFixtures";
-import { SessionProvider } from "@/lib/session";
+import { SessionProvider } from "@/providers/session";
 import { mockApi, renderAt, SESSION_CSRF, withoutSignIn, withSession } from "@tests/support/mockApi";
 import { NewsPage } from "@/pages/News";
 

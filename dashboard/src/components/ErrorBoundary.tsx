@@ -1,6 +1,6 @@
 import { Button, Stack } from "@mantine/core";
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { ErrorNote } from "./States";
+import { ErrorNote } from "@/components/States";
 
 /** A page that crashes shows a plain message here instead of blanking the whole dashboard, so
  * the top bar and the stop button stay usable. */

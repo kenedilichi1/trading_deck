@@ -1,28 +1,26 @@
 import { Stack } from "@mantine/core";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type ChartBarsQuery, type LiveTimeframe } from "@/api/client";
-import { type ChartMarker, type ChartOverlay } from "@/components/CandleChart";
-import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
-import { strategyMeta } from "@/lib/plainEnglish";
-import { sessionBands } from "@/lib/sessions";
-import { useNow } from "@/lib/useNow";
-import { useApi } from "@/lib/useApi";
-import { LivePanel } from "./charts/LivePanel";
-import { StoredPanel } from "./charts/StoredPanel";
-import { ChartHeader } from "./charts/ChartHeader";
-import { LiveControls, StoredControls } from "./charts/ChartControls";
-import {
-  LIVE_TIMEFRAMES,
-  STORED_TIMEFRAMES,
-  initialChartState,
-} from "./charts/helpers";
-import { StrategyCard } from "./charts/StrategyCard";
-import { useChartOverlays } from "./charts/useChartOverlays";
-import { useLiveChart } from "./charts/useLiveChart";
-import { useReplay } from "./charts/useReplay";
-import { useTimeframeKeys } from "./charts/useTimeframeKeys";
-import { ViewToggles } from "./charts/ViewToggles";
+import { api } from "@/api/client";
+import type { ChartBarsQuery, LiveTimeframe } from "@/types/charts";
+import type { ChartMarker, ChartOverlay } from "@/types/chart";
+import { describeFreshness, describeStoredHistory } from "@/utils/freshness";
+import { strategyMeta } from "@/utils/plainEnglish";
+import { sessionBands } from "@/utils/sessions";
+import { useNow } from "@/hooks/useNow";
+import { useApi } from "@/hooks/useApi";
+import { LivePanel } from "@/features/charts/components/LivePanel";
+import { StoredPanel } from "@/features/charts/components/StoredPanel";
+import { ChartHeader } from "@/features/charts/components/ChartHeader";
+import { LiveControls, StoredControls } from "@/features/charts/components/ChartControls";
+import { LIVE_TIMEFRAMES, STORED_TIMEFRAMES } from "@/features/charts/utils/chartOptions";
+import { initialChartState } from "@/features/charts/utils/chartBars";
+import { StrategyCard } from "@/features/charts/components/StrategyCard";
+import { useChartOverlays } from "@/features/charts/hooks/useChartOverlays";
+import { useLiveChart } from "@/features/charts/hooks/useLiveChart";
+import { useReplay } from "@/features/charts/hooks/useReplay";
+import { useTimeframeKeys } from "@/features/charts/hooks/useTimeframeKeys";
+import { ViewToggles } from "@/features/charts/components/ViewToggles";
 
 type StoredTf = NonNullable<ChartBarsQuery["timeframe"]>;
 const FALLBACK_PAIRS = [{ label: "EURUSD", value: "EURUSD" }];

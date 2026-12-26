@@ -3,9 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type ChartBarsView, type LiveChartView } from "@/api/client";
+import { api } from "@/api/client";
+import type { ChartBarsView, LiveChartView } from "@/types/charts";
 import { drawn, resetDrawn } from "@tests/support/chartStub";
-import type { CalendarEventView } from "@/api/types";
+import type { CalendarEventView } from "@/types/api";
 import { overview } from "@tests/support/fixtures";
 import { ChartsPage } from "@/pages/ChartsPage";
 

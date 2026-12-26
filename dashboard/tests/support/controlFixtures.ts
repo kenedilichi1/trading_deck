@@ -1,12 +1,4 @@
-import type {
-  DataStatus,
-  Job,
-  Metrics,
-  RiskPreview,
-  RiskSettingsView,
-  SettingField,
-  StrategiesView,
-} from "@/api/types";
+import type { DataStatus, Job, Metrics, RiskPreview, RiskSettingsView, SettingField, StrategiesView } from "@/types/api";
 
 export const metrics: Metrics = {
   net_pnl: 123.4,

@@ -1,5 +1,5 @@
 import { RelativeTime } from "@/components/ui/Numbers";
-import { PageHeader } from "../components/ui/Layout";
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
   Badge,
@@ -25,12 +25,12 @@ import {
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { api } from "../api/client";
-import type { ShellContext } from "../components/Shell";
-import { Empty, Loaded } from "../components/States";
-import { runWords } from "../lib/mode";
-import { SessionNotice, useSession } from "../lib/session";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import type { ShellContext } from "@/types/shell";
+import { Empty, Loaded } from "@/components/States";
+import { runWords } from "@/utils/mode";
+import { SessionNotice, useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
 
 const CLEAR_WORD = "CLEAR";
 

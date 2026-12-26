@@ -1,5 +1,5 @@
 import { Price } from "@/components/ui/Numbers";
-import { pairLabel, plainBlockReason, plainDate, strategyMeta } from "@/lib/plainEnglish";
+import { pairLabel, plainBlockReason, plainDate, strategyMeta } from "@/utils/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -16,9 +16,9 @@ import {
 import { IconAlertTriangle, IconCheck, IconRefresh } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
-import { ErrorNote, Loading } from "../components/States";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import { ErrorNote, Loading } from "@/components/States";
+import { useApi } from "@/hooks/useApi";
 
 export function DayReviewPage() {
   const navigate = useNavigate();

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CandleChart, type ChartLine, type ChartMarker, type ChartOverlay } from "@/components/CandleChart";
+import { CandleChart } from "@/components/CandleChart";
+import type { ChartLine, ChartMarker, ChartOverlay } from "@/types/chart";
 import { drawn, resetDrawn } from "@tests/support/chartStub";
 
 const BARS = [

@@ -1,22 +1,23 @@
-import { BalanceCard } from "./moneyRisk/BalanceCard";
-import { EMPTY_DRAFT, type AdvancedDraft } from "./moneyRisk/advancedDraft";
-import { LimitsSection } from "./moneyRisk/LimitsSection";
-import { PageHeader } from "../components/ui/Layout";
+import { BalanceCard } from "@/features/moneyRisk/components/BalanceCard";
+import { EMPTY_DRAFT } from "@/features/moneyRisk/utils/advancedDraft";
+import type { AdvancedDraft } from "@/features/moneyRisk/types/advancedDraft";
+import { LimitsSection } from "@/features/moneyRisk/components/LimitsSection";
+import { PageHeader } from "@/components/ui/Layout";
 import { Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { api } from "@/api/client";
-import type { RiskChanges, RiskPreview } from "@/api/types";
-import type { ShellContext } from "@/components/Shell";
+import type { RiskChanges, RiskPreview } from "@/types/api";
+import type { ShellContext } from "@/types/shell";
 import { ErrorNote, Loading } from "@/components/States";
-import { usePreferences } from "@/lib/preferences";
-import { formatDollars, parseBalance } from "@/lib/riskMath";
-import { SessionNotice, useSession } from "@/lib/session";
-import { useApi } from "@/lib/useApi";
-import { ChangeModal } from "./moneyRisk/ChangeModal";
-import { HistorySection } from "./moneyRisk/HistorySection";
+import { usePreferences } from "@/providers/preferences";
+import { formatDollars, parseBalance } from "@/utils/riskMath";
+import { SessionNotice, useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
+import { ChangeModal } from "@/features/moneyRisk/components/ChangeModal";
+import { HistorySection } from "@/features/moneyRisk/components/HistorySection";
 
 export function MoneyRiskPage() {
   const { active: hasSession } = useSession();

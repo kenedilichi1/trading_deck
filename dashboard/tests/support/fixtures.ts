@@ -1,15 +1,4 @@
-import type {
-  BarsView,
-  DecisionDetail,
-  DecisionRow,
-  DecisionsPage,
-  EquityCurve,
-  Overview,
-  RunInfo,
-  SystemView,
-  TradesView,
-  TradeView,
-} from "@/api/types";
+import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
 
 export const RUN_ID = "replay:eurusd";
 

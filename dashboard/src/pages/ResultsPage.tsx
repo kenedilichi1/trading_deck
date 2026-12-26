@@ -13,16 +13,16 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { api } from "@/api/client";
-import type { ReportSummary } from "@/api/types";
-import { runWords } from "@/lib/mode";
-import type { ShellContext } from "@/components/Shell";
+import type { ReportSummary } from "@/types/api";
+import { runWords } from "@/utils/mode";
+import type { ShellContext } from "@/types/shell";
 import { Empty, Loaded } from "@/components/States";
-import { pairLabel, plainRunLabel, shortDateTime, strategyMeta } from "@/lib/plainEnglish";
-import { formatDollars } from "@/lib/riskMath";
-import { useApi } from "@/lib/useApi";
-import { ActivityTab } from "./results/ActivityTab";
-import { ReportView } from "./results/ReportView";
-import { ReplayView } from "./results/ReplayView";
+import { pairLabel, plainRunLabel, shortDateTime, strategyMeta } from "@/utils/plainEnglish";
+import { formatDollars } from "@/utils/riskMath";
+import { useApi } from "@/hooks/useApi";
+import { ActivityTab } from "@/features/results/components/ActivityTab";
+import { ReportView } from "@/features/results/components/ReportView";
+import { ReplayView } from "@/features/results/components/ReplayView";
 
 export function ResultsPage() {
   const navigate = useNavigate();

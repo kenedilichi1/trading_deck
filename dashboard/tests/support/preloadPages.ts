@@ -1,3 +1,5 @@
+
+
 /** Pages are loaded on demand in the app. Tests that render <App/> load them all up front, so a
  * slow first load cannot make a test time out. */
 export async function preloadPages(): Promise<void> {

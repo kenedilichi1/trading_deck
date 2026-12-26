@@ -1,7 +1,7 @@
 import { ActionIcon, Box, NavLink, ScrollArea, Stack, Text, Tooltip } from "@mantine/core";
 import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand } from "@tabler/icons-react";
 import { Link, useLocation } from "react-router-dom";
-import { isActivePath, NAV_SECTIONS } from "./nav";
+import { isActivePath, NAV_SECTIONS } from "@/config/nav";
 
 /** Sections of pages. `collapsed` shows icons only (desktop); on a phone the whole bar slides in. */
 export function Sidebar({

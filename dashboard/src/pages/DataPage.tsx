@@ -1,6 +1,6 @@
 import { HelpTip } from "@/components/HelpTip";
-import { plainDate } from "@/lib/plainEnglish";
-import { PageHeader } from "../components/ui/Layout";
+import { plainDate, pairLabel, shortDate } from "@/utils/plainEnglish";
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Accordion,
   Alert,
@@ -25,13 +25,12 @@ import {
   IconUpload,
 } from "@tabler/icons-react";
 import { useRef, useState } from "react";
-import { api } from "../api/client";
-import type { DataStatus, Job } from "../api/types";
-import { isJobActive } from "../components/ActivityMonitor";
-import { ErrorNote, Loaded } from "../components/States";
-import { pairLabel, shortDate } from "../lib/plainEnglish";
-import { SessionNotice, useSession } from "../lib/session";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import type { DataStatus, Job } from "@/types/api";
+import { isJobActive } from "@/utils/jobNames";
+import { ErrorNote, Loaded } from "@/components/States";
+import { SessionNotice, useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
 
 const DEFAULT_PAIRS = ["EURUSD", "GBPUSD", "AUDUSD", "USDJPY"];
 

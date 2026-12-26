@@ -1,5 +1,5 @@
 import { Money } from "@/components/ui/Numbers";
-import { strategyMeta, timeframeWords } from "@/lib/plainEnglish";
+import { strategyMeta, timeframeWords } from "@/utils/plainEnglish";
 import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
@@ -24,9 +24,9 @@ import {
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
-import { ErrorNote, Loading } from "../components/States";
-import { useApi } from "../lib/useApi";
+import { api } from "@/api/client";
+import { ErrorNote, Loading } from "@/components/States";
+import { useApi } from "@/hooks/useApi";
 
 const WINDOW_OPTIONS = [
   { value: "500", label: "500 bars" },

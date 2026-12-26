@@ -1,7 +1,8 @@
 import { IconArrowDownRight, IconArrowUpRight } from "@tabler/icons-react";
-import { formatDollars } from "../../lib/riskMath";
-import { pipsBetween, relativeTime, splitPrice } from "../../lib/numbers";
-import { useNow } from "../../lib/useNow";
+import { formatDollars } from "@/utils/riskMath";
+import { pipsBetween, relativeTime, splitPrice } from "@/utils/numbers";
+import { useNow } from "@/hooks/useNow";
+import { utcLabel } from "@/utils/utcLabel";
 
 export { pipsBetween };
 
@@ -112,28 +113,6 @@ export function Pips({
   );
 }
 
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-export function utcLabel(iso: string): string {
-  const d = new Date(iso);
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const mm = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${hh}:${mm} UTC`;
-}
-
 /** "15 min ago" or "in 2 h", with the exact UTC time as a tooltip. Updates on its own. */
 export function RelativeTime({
   iso,
@@ -158,3 +137,4 @@ export function RelativeTime({
     </time>
   );
 }
+

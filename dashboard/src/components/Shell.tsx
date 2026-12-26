@@ -1,69 +1,26 @@
-import {
-  ActionIcon,
-  Alert,
-  AppShell,
-  Badge,
-  Box,
-  Burger,
-  Button,
-  Group,
-  Text,
-  Tooltip,
-  useComputedColorScheme,
-  useMantineColorScheme,
-} from "@mantine/core";
+import { ActionIcon, Alert, AppShell, Badge, Box, Burger, Button, Group, Text, Tooltip, useComputedColorScheme, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure, useLocalStorage, useMediaQuery } from "@mantine/hooks";
-import {
-  IconAlertOctagon,
-  IconBroadcast,
-  IconMoon,
-  IconSearch,
-  IconSun,
-} from "@tabler/icons-react";
+import { IconAlertOctagon, IconBroadcast, IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
 import { Suspense, useEffect, useRef } from "react";
 import { Link, Outlet, useSearchParams } from "react-router-dom";
-import { api, type CTraderAccountView } from "../api/client";
-import type {
-  AccountMode,
-  Overview,
-  RiskSettingsView,
-  RunInfo,
-} from "../api/types";
-import { usePreferences } from "../lib/preferences";
-import { formatDollars, readNumericField } from "../lib/riskMath";
-import { useSession } from "../lib/session";
-import { useApi } from "../lib/useApi";
-import { ActivityBadge } from "./ActivityMonitor";
-import { ErrorBoundary } from "./ErrorBoundary";
-import { CommandPalette, openCommandPalette } from "./shell/CommandPalette";
-import { KillSwitchControl } from "./shell/KillSwitchControl";
-import { Sidebar } from "./shell/Sidebar";
-import { Loading } from "./States";
-import { FreshnessChip, StatusChip, type DeskStatusKind } from "./ui/Chips";
-import { describeBalance } from "../lib/balance";
-import { describeFetchAge } from "../lib/freshness";
-import { useNow } from "../lib/useNow";
-
-export type DeskStatus = DeskStatusKind;
-
-export interface ShellContext {
-  runs: RunInfo[];
-  run: string | null;
-  overview: Overview | null;
-  /** When the overview last arrived (ISO), for "updated 5 s ago" labels. */
-  overviewUpdatedAt: string | null;
-  riskSettings: RiskSettingsView | null;
-  deskStatus: DeskStatus;
-  deskStatusText: string;
-  /** The account mode every piece of mode-dependent wording keys off. */
-  mode: AccountMode;
-  /** The broker account when connected (one shared fetch), and whether it is still loading. */
-  broker: CTraderAccountView | null;
-  brokerLoading: boolean;
-  reloadOverview: () => void;
-  reloadRuns: () => void;
-  reloadRisk: () => void;
-}
+import { api } from "@/api/client";
+import type { AccountMode } from "@/types/api";
+import { usePreferences } from "@/providers/preferences";
+import { formatDollars } from "@/utils/riskMath";
+import { useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
+import { ActivityBadge } from "@/components/ActivityMonitor";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { CommandPalette, openCommandPalette } from "@/components/shell/CommandPalette";
+import { KillSwitchControl } from "@/components/shell/KillSwitchControl";
+import { Sidebar } from "@/components/shell/Sidebar";
+import { Loading } from "@/components/States";
+import { FreshnessChip, StatusChip } from "@/components/ui/Chips";
+import { describeBalance } from "@/utils/balance";
+import { describeFetchAge } from "@/utils/freshness";
+import { useNow } from "@/hooks/useNow";
+import type { ShellContext } from "@/types/shell";
+import { deriveMode, deriveStatus } from "@/utils/deskStatus";
 
 const REFRESH_MS = 5000;
 
@@ -112,73 +69,6 @@ function SignInBanner() {
       the dashboard using your sign-in link.
     </Alert>
   );
-}
-
-/** Live if ANY source says live: a practice run on screen must never hide a live account. */
-export function deriveMode(
-  overview: Overview | null,
-  risk: RiskSettingsView | null,
-  brokerMode: string | null,
-): AccountMode {
-  const modeField = risk?.fields.find((f) => f.path === "account_mode")?.value;
-  if (
-    overview?.account_mode === "live" ||
-    modeField === "live" ||
-    brokerMode === "live"
-  )
-    return "live";
-  return overview?.account_mode ?? "demo";
-}
-
-function deriveStatus(
-  overview: Overview | null,
-  risk: RiskSettingsView | null,
-  mode: AccountMode,
-): { status: DeskStatus; text: string } {
-  if (overview?.kill_switch.engaged) {
-    const why = overview.kill_switch.reason
-      ? ` (${overview.kill_switch.reason})`
-      : "";
-    return {
-      status: "stopped",
-      text: `Stopped: trading is paused${why}. Open trades keep their stop-loss.`,
-    };
-  }
-  if (risk && !risk.valid) {
-    return {
-      status: "attention",
-      text: "Needs attention: your safety settings file could not be read. Open My money & risk to check it.",
-    };
-  }
-  if (
-    risk &&
-    risk.fields.some(
-      (f) => f.path === "leverage.max_leverage" && f.value === null,
-    )
-  ) {
-    return {
-      status: "attention",
-      text: "Needs attention: trading is currently turned off. Finish Get started or open My money & risk → Advanced.",
-    };
-  }
-  const riskPct = risk
-    ? readNumericField(risk.fields, "per_trade.risk_pct")
-    : null;
-  const presetLabel =
-    riskPct === 1
-      ? "very careful"
-      : riskPct === 2
-        ? "careful"
-        : riskPct === 3
-          ? "standard"
-          : "custom";
-  return {
-    status: "ready",
-    text:
-      mode === "live"
-        ? `Ready: live on real money with ${presetLabel} limits.`
-        : `Ready: practising on demo with ${presetLabel} limits.`,
-  };
 }
 
 function ColorSchemeButton() {
@@ -463,3 +353,4 @@ export function Shell() {
     </AppShell>
   );
 }
+

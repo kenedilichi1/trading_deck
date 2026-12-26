@@ -1,52 +1,10 @@
-import {
-  CandlestickSeries,
-  createChart,
-  createSeriesMarkers,
-  LineSeries,
-  LineStyle,
-  type IChartApi,
-  type IPriceLine,
-  type ISeriesApi,
-  type ISeriesMarkersPluginApi,
-  type MouseEventParams,
-  type SeriesMarker,
-  type Time,
-  type UTCTimestamp,
-} from "lightweight-charts";
+import { CandlestickSeries, createChart, createSeriesMarkers, LineSeries, LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesMarker, type Time, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BarsView } from "../api/types";
-import { SessionBandsPrimitive } from "./sessionBandsPrimitive";
-import { mergeRuns } from "@/lib/sessions";
-import { chartColors, chartOptions, onThemeChange } from "./chartTheme";
-
-export interface ChartMarker {
-  time: string;
-  position: "aboveBar" | "belowBar";
-  shape: "arrowUp" | "arrowDown" | "circle";
-  color: string;
-  text: string;
-}
-
-export interface SessionBand {
-  time: string;
-  value: number;
-  color: string;
-}
-
-export interface ChartLine {
-  price: string;
-  title: string;
-  color: string;
-}
-
-export interface ChartOverlay {
-  id: string;
-  label: string;
-  color: string;
-  points: { time: string; value: number }[];
-  lineStyle?: "solid" | "dashed" | "dotted";
-  lineWidth?: 1 | 2 | 3 | 4;
-}
+import type { BarsView } from "@/types/api";
+import { SessionBandsPrimitive } from "@/utils/chart/sessionBandsPrimitive";
+import { mergeRuns } from "@/utils/sessions";
+import { chartColors, chartOptions, onThemeChange } from "@/utils/chart/chartTheme";
+import type { ChartMarker, SessionBand, ChartLine, ChartOverlay } from "@/types/chart";
 
 interface OhlcReadout {
   open: number;
@@ -373,3 +331,4 @@ export function CandleChart(props: {
     </div>
   );
 }
+

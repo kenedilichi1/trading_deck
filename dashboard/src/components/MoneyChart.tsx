@@ -1,11 +1,7 @@
 import { AreaChart } from "@mantine/charts";
 import { Group, Paper, Stack, Text } from "@mantine/core";
-import { formatDollars, formatPct } from "../lib/riskMath";
-
-export interface MoneyPoint {
-  time: string;
-  equity: number;
-}
+import { formatDollars, formatPct } from "@/utils/riskMath";
+import type { MoneyPoint } from "@/types/money";
 
 function labelFor(iso: string): string {
   const d = new Date(iso);
@@ -105,3 +101,4 @@ export function MoneyChart({ points, height = 280 }: { points: MoneyPoint[]; hei
     </Stack>
   );
 }
+

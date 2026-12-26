@@ -1,4 +1,4 @@
-import type { ReportDetail, ReportSummary } from "@/api/types";
+import type { ReportDetail, ReportSummary } from "@/types/api";
 import * as ctl from "@tests/support/controlFixtures";
 import * as fx from "@tests/support/fixtures";
 import { withoutSignIn, type mockApi } from "@tests/support/mockApi";

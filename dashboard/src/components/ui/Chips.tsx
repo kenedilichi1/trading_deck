@@ -1,14 +1,7 @@
 import { Badge, Group, Text, Tooltip } from "@mantine/core";
-import {
-  IconAlertOctagon,
-  IconAlertTriangle,
-  IconCircleCheck,
-  IconClockPause,
-  IconCloudOff,
-} from "@tabler/icons-react";
-import type { Freshness } from "../../lib/freshness";
-
-export type DeskStatusKind = "ready" | "attention" | "stopped";
+import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconClockPause, IconCloudOff } from "@tabler/icons-react";
+import type { Freshness } from "@/types/freshness";
+import type { DeskStatusKind } from "@/types/shell";
 
 const STATUS = {
   ready: { color: "teal", label: "Ready", Icon: IconCircleCheck },
@@ -89,3 +82,4 @@ export function FreshnessChip({
     </Group>
   );
 }
+

@@ -22,22 +22,22 @@ import {
   IconWallet,
 } from "@tabler/icons-react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { api } from "../api/client";
-import type { ShellContext } from "../components/Shell";
-import { Money, RelativeTime } from "../components/ui/Numbers";
-import { Stat } from "../components/ui/Layout";
-import { GLOSSARY, shortDateTime } from "../lib/plainEnglish";
-import { describeBalance } from "../lib/balance";
-import { runWords } from "../lib/mode";
-import { usePreferences } from "../lib/preferences";
-import { dollarsFromPct, readNumericField } from "../lib/riskMath";
-import { useNow } from "../lib/useNow";
-import { useApi } from "../lib/useApi";
-import { activitySentence, latestResult } from "./home/activity";
-import { Checklist } from "./home/Checklist";
-import { GaugeCard } from "./home/GaugeCard";
-import { CurrencyShocks, NextEvent, nextHighImpact } from "./home/MarketNow";
-import { OpenPositions } from "./home/OpenPositions";
+import { api } from "@/api/client";
+import type { ShellContext } from "@/types/shell";
+import { Money, RelativeTime } from "@/components/ui/Numbers";
+import { Stat } from "@/components/ui/Layout";
+import { GLOSSARY, shortDateTime } from "@/utils/plainEnglish";
+import { describeBalance } from "@/utils/balance";
+import { runWords } from "@/utils/mode";
+import { usePreferences } from "@/providers/preferences";
+import { dollarsFromPct, readNumericField } from "@/utils/riskMath";
+import { useNow } from "@/hooks/useNow";
+import { useApi } from "@/hooks/useApi";
+import { activitySentence, latestResult } from "@/features/home/utils/activity";
+import { Checklist } from "@/features/home/components/Checklist";
+import { GaugeCard } from "@/features/home/components/GaugeCard";
+import { CurrencyShocks, NextEvent, nextHighImpact } from "@/features/home/components/MarketNow";
+import { OpenPositions } from "@/features/home/components/OpenPositions";
 
 const STATUS_LOOK = {
   ready: { color: "teal", Icon: IconCircleCheck, title: "All good" },

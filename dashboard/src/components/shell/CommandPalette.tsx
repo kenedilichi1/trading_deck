@@ -1,7 +1,7 @@
 import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlight";
 import { IconSearch } from "@tabler/icons-react";
 import { useNavigate } from "react-router-dom";
-import { ALL_NAV_ITEMS } from "./nav";
+import { ALL_NAV_ITEMS } from "@/config/nav";
 
 /** Ctrl/Cmd+K: type a page name, press Enter. Pages only; it never runs anything that writes. */
 export function CommandPalette({ search }: { search: string }) {

@@ -24,32 +24,21 @@ import {
 import { useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { api } from "@/api/client";
-import type { ShellContext } from "@/components/Shell";
+import type { ShellContext } from "@/types/shell";
 import { Empty, ErrorNote, Loaded } from "@/components/States";
-import { ImportCalendarModal } from "./news/ImportCalendarModal";
+import { ImportCalendarModal } from "@/features/news/components/ImportCalendarModal";
 import { PageHeader } from "@/components/ui/Layout";
-import {
-  type BlackoutRule,
-  blackoutWindows,
-  currencyShocks,
-  groupHeadlines,
-  weekAhead,
-} from "@/lib/newsNow";
-import { useNow } from "@/lib/useNow";
-import { HeadlineGroups } from "./news/HeadlineGroups";
-import { MarketNow } from "./news/MarketNow";
-import { WeekAhead } from "./news/WeekAhead";
-import { pairLabel, shortDateTime } from "@/lib/plainEnglish";
-import { SessionNotice, useSession } from "@/lib/session";
-import { useApi } from "@/lib/useApi";
-import {
-  PAIRS,
-  CURRENCIES,
-  impactColor,
-  formatMetricNumber,
-  isCompletelyEmpty,
-} from "./news/helpers";
-import { DirectionalBar, RecentAlertsCard } from "./news/PairDetail";
+import type { BlackoutRule } from "@/features/news/types/newsNow";
+import { blackoutWindows, currencyShocks, groupHeadlines, weekAhead } from "@/features/news/utils/newsNow";
+import { useNow } from "@/hooks/useNow";
+import { HeadlineGroups } from "@/features/news/components/HeadlineGroups";
+import { MarketNow } from "@/features/news/components/MarketNow";
+import { WeekAhead } from "@/features/news/components/WeekAhead";
+import { pairLabel, shortDateTime } from "@/utils/plainEnglish";
+import { SessionNotice, useSession } from "@/providers/session";
+import { useApi } from "@/hooks/useApi";
+import { PAIRS, CURRENCIES, impactColor, formatMetricNumber, isCompletelyEmpty } from "@/features/news/utils/newsOptions";
+import { DirectionalBar, RecentAlertsCard } from "@/features/news/components/PairDetail";
 
 export function NewsPage() {
   const navigate = useNavigate();

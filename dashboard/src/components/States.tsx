@@ -1,8 +1,8 @@
 import { Alert, Button, Card, Stack, Text, ThemeIcon } from "@mantine/core";
 import { IconAlertTriangle, IconInbox } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import type { ApiState } from "../lib/useApi";
-import { Skeletons } from "./ui/Skeletons";
+import type { ApiState } from "@/types/apiState";
+import { Skeletons } from "@/components/ui/Skeletons";
 
 export function Loading() {
   return <Skeletons.Page />;

@@ -1,15 +1,15 @@
 import { PageHeader } from "@/components/ui/Layout";
 import { Alert, Stack, Stepper } from "@mantine/core";
-import { AccountStep } from "./getStarted/AccountStep";
-import { DataStep } from "./getStarted/DataStep";
-import { PresetStep } from "./getStarted/PresetStep";
-import { StrategyStep } from "./getStarted/StrategyStep";
+import { AccountStep } from "@/features/getStarted/components/AccountStep";
+import { DataStep } from "@/features/getStarted/components/DataStep";
+import { PresetStep } from "@/features/getStarted/components/PresetStep";
+import { StrategyStep } from "@/features/getStarted/components/StrategyStep";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import type { ShellContext } from "../components/Shell";
-import { usePreferences } from "../lib/preferences";
-import { parseBalance } from "../lib/riskMath";
-import { useSession } from "../lib/session";
+import type { ShellContext } from "@/types/shell";
+import { usePreferences } from "@/providers/preferences";
+import { parseBalance } from "@/utils/riskMath";
+import { useSession } from "@/providers/session";
 
 export function GetStartedPage() {
   const { active: hasSession } = useSession();
