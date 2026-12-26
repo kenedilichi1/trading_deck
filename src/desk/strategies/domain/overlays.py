@@ -4,7 +4,10 @@ Pure domain module: no I/O, no lookahead. Each overlay series matches the input 
 timestamps and omits NaN warm-up bars so charts render cleanly.
 """
 
-from typing import Literal
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from itertools import chain
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -19,7 +22,7 @@ from desk.strategies.domain.indicators import (
     moving_average,
     sma,
 )
-from desk.strategies.domain.spec import StrategySpec
+from desk.strategies.domain.spec import BlockRef, StrategySpec
 
 OverlayLineStyle = Literal["solid", "dashed", "dotted"]
 
@@ -43,55 +46,138 @@ def _iso_utc(ts: pd.Timestamp) -> str:
     return ts.isoformat().replace("+00:00", "Z")
 
 
-def _to_series(
-    *,
-    series_id: str,
-    label: str,
-    color: str,
-    times: list[str],
-    values: FloatArray,
-    start_idx: int,
-    line_style: OverlayLineStyle = "solid",
-    line_width: Literal[1, 2, 3, 4] = 2,
-) -> OverlaySeries:
-    points = tuple(
-        OverlayPoint(time=times[i], value=round(float(values[i]), 6))
-        for i in range(start_idx, len(values))
-        if np.isfinite(values[i])
-    )
-    return OverlaySeries(
-        id=series_id,
-        label=label,
-        color=color,
-        line_style=line_style,
-        line_width=line_width,
-        points=points,
-    )
+Params = dict[str, Any]
+LineWidth = Literal[1, 2, 3, 4]
+
+_BLUE, _AMBER, _VIOLET, _SLATE = "#2563eb", "#d97706", "#7c3aed", "#64748b"
+_GREEN, _RED, _STEEL = "#16a34a", "#dc2626", "#94a3b8"
+
+
+@dataclass(frozen=True)
+class _Bars:
+    """A bar frame prepared for drawing: its timestamps, price arrays and first visible bar."""
+
+    frame: pd.DataFrame
+    times: list[str]
+    start_idx: int
+    close: FloatArray
+    high: FloatArray
+    low: FloatArray
+
+    @classmethod
+    def of(cls, frame: pd.DataFrame, tail: int | None) -> "_Bars":
+        return cls(
+            frame=frame,
+            times=[_iso_utc(pd.Timestamp(ts)) for ts in frame.index],
+            start_idx=max(0, len(frame) - tail) if tail is not None else 0,
+            close=frame["bid_close"].to_numpy(np.float64),
+            high=frame["bid_high"].to_numpy(np.float64),
+            low=frame["bid_low"].to_numpy(np.float64),
+        )
+
+    def line(
+        self,
+        series_id: str,
+        label: str,
+        color: str,
+        values: FloatArray,
+        *,
+        style: OverlayLineStyle = "solid",
+        width: LineWidth = 2,
+    ) -> OverlaySeries:
+        """One series over the visible bars; warm-up (NaN) bars are left out."""
+        points = tuple(
+            OverlayPoint(time=self.times[i], value=round(float(values[i]), 6))
+            for i in range(self.start_idx, len(values))
+            if np.isfinite(values[i])
+        )
+        return OverlaySeries(
+            id=series_id,
+            label=label,
+            color=color,
+            line_style=style,
+            line_width=width,
+            points=points,
+        )
+
+
+def _dedupe(series: Iterable[OverlaySeries]) -> tuple[OverlaySeries, ...]:
+    """Keep the first series per id and drop empty ones, so shared lines draw once."""
+    seen: set[str] = set()
+    kept: list[OverlaySeries] = []
+    for s in series:
+        if s.points and s.id not in seen:
+            seen.add(s.id)
+            kept.append(s)
+    return tuple(kept)
 
 
 def _ma_type(raw: object) -> MaType:
     return "ema" if str(raw).lower() == "ema" else "sma"
 
 
-def _range_breakout_overlays(
-    frame: pd.DataFrame,
-    times: list[str],
-    start_idx: int,
-    params: dict[str, object],
-) -> list[OverlaySeries]:
-    start_str = str(params.get("range_start", "00:00"))
-    end_str = str(params.get("range_end", "07:00"))
-    buffer_pips = float(params.get("buffer_pips", 0))  # type: ignore[arg-type]
+# --- blocks of a strategy spec ---------------------------------------------------------
+
+BlockOverlay = Callable[[_Bars, Params], list[OverlaySeries]]
+
+
+def _ma_cross(b: _Bars, p: Params) -> list[OverlaySeries]:
+    fast, slow = int(p["fast"]), int(p["slow"])
+    mt = _ma_type(p.get("ma_type", "ema"))
+    return [
+        b.line(f"{mt}_{fast}", f"{mt.upper()} {fast}", _BLUE, moving_average(b.close, fast, mt)),
+        b.line(f"{mt}_{slow}", f"{mt.upper()} {slow}", _AMBER, moving_average(b.close, slow, mt)),
+    ]
+
+
+def _trend_direction(b: _Bars, p: Params) -> list[OverlaySeries]:
+    period = int(p["period"])
+    mt = _ma_type(p.get("ma_type", "sma"))
+    return [
+        b.line(
+            f"{mt}_{period}", f"{mt.upper()} {period}", _VIOLET, moving_average(b.close, period, mt)
+        )
+    ]
+
+
+def _band_reversion(b: _Bars, p: Params) -> list[OverlaySeries]:
+    period, num_std = int(p["period"]), float(p["std"])
+    bands = bollinger_bands(b.close, period, num_std)
+    return [
+        b.line(
+            f"bb_upper_{period}", f"BB Upper ({period}, {num_std:g})", _BLUE, bands.upper, width=1
+        ),
+        b.line(
+            f"bb_mid_{period}", f"BB Mid ({period})", _SLATE, bands.middle, style="dashed", width=1
+        ),
+        b.line(
+            f"bb_lower_{period}", f"BB Lower ({period}, {num_std:g})", _BLUE, bands.lower, width=1
+        ),
+    ]
+
+
+def _donchian_channel(b: _Bars, p: Params) -> list[OverlaySeries]:
+    n = int(p["lookback"])
+    return [
+        b.line(
+            f"donchian_hi_{n}", f"Donchian High ({n})", _GREEN, donchian_high(b.high, n), width=1
+        ),
+        b.line(f"donchian_lo_{n}", f"Donchian Low ({n})", _RED, donchian_low(b.low, n), width=1),
+    ]
+
+
+def _asian_range(b: _Bars, p: Params) -> list[OverlaySeries]:
+    start_str = str(p.get("range_start", "00:00"))
+    end_str = str(p.get("range_end", "07:00"))
+    buffer_pips = float(p.get("buffer_pips", 0))
     buf = buffer_pips * 0.0001
 
-    idx = pd.DatetimeIndex(frame.index)
+    idx = pd.DatetimeIndex(b.frame.index)
     idx = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
     hhmm = idx.strftime("%H:%M")
     dates = idx.date
 
-    high = frame["bid_high"].to_numpy(np.float64)
-    low = frame["bid_low"].to_numpy(np.float64)
-    n = len(frame)
+    n = len(b.frame)
     hi_line = np.full(n, np.nan, dtype=np.float64)
     lo_line = np.full(n, np.nan, dtype=np.float64)
 
@@ -104,38 +190,88 @@ def _range_breakout_overlays(
             cur_date = d
             day_hi = np.nan
             day_lo = np.nan
-        t = hhmm[i]
-        if start_str <= t < end_str:
-            day_hi = high[i] if np.isnan(day_hi) else max(day_hi, high[i])
-            day_lo = low[i] if np.isnan(day_lo) else min(day_lo, low[i])
+        if start_str <= hhmm[i] < end_str:
+            day_hi = b.high[i] if np.isnan(day_hi) else max(day_hi, b.high[i])
+            day_lo = b.low[i] if np.isnan(day_lo) else min(day_lo, b.low[i])
         if np.isfinite(day_hi):
             hi_line[i] = day_hi + buf
         if np.isfinite(day_lo):
             lo_line[i] = day_lo - buf
 
-    label_suffix = f" ({start_str}-{end_str}" + (f" +{buffer_pips:g}p)" if buffer_pips else ")")
+    suffix = f" ({start_str}-{end_str}" + (f" +{buffer_pips:g}p)" if buffer_pips else ")")
     return [
-        _to_series(
-            series_id="range_high",
-            label=f"Range high{label_suffix}",
-            color="#2563eb",
-            times=times,
-            values=hi_line,
-            start_idx=start_idx,
-            line_style="dashed",
-            line_width=1,
+        b.line("range_high", f"Range high{suffix}", _BLUE, hi_line, style="dashed", width=1),
+        b.line("range_low", f"Range low{suffix}", _RED, lo_line, style="dashed", width=1),
+    ]
+
+
+def _trend_filter(b: _Bars, p: Params) -> list[OverlaySeries]:
+    if str(p.get("timeframe", "same")) != "same":
+        return []
+    period = int(p["period"])
+    mt = _ma_type(p.get("ma_type", "sma"))
+    return [
+        b.line(
+            f"{mt}_{period}",
+            f"Trend {mt.upper()} {period}",
+            _VIOLET,
+            moving_average(b.close, period, mt),
+            style="dashed",
+            width=1,
+        )
+    ]
+
+
+def _channel_trailing(b: _Bars, p: Params) -> list[OverlaySeries]:
+    n = int(p["lookback"])
+    return [
+        b.line(
+            f"exit_ch_hi_{n}",
+            f"Exit High ({n})",
+            _STEEL,
+            donchian_high(b.high, n),
+            style="dashed",
+            width=1,
         ),
-        _to_series(
-            series_id="range_low",
-            label=f"Range low{label_suffix}",
-            color="#dc2626",
-            times=times,
-            values=lo_line,
-            start_idx=start_idx,
-            line_style="dashed",
-            line_width=1,
+        b.line(
+            f"exit_ch_lo_{n}",
+            f"Exit Low ({n})",
+            _STEEL,
+            donchian_low(b.low, n),
+            style="dashed",
+            width=1,
         ),
     ]
+
+
+def _band_mid_target(b: _Bars, p: Params) -> list[OverlaySeries]:
+    period = int(p["period"])
+    return [
+        b.line(
+            f"bb_mid_{period}",
+            f"Mid Target ({period})",
+            _SLATE,
+            sma(b.close, period),
+            style="dashed",
+            width=1,
+        )
+    ]
+
+
+_ENTRY_OVERLAYS: dict[str, BlockOverlay] = {
+    "ma_cross": _ma_cross,
+    "trend_direction": _trend_direction,
+    "band_reversion": _band_reversion,
+    "channel_breakout": _donchian_channel,
+    "turtle_soup": _donchian_channel,
+    "range_breakout": _asian_range,
+    "range_sweep": _asian_range,
+}
+_FILTER_OVERLAYS: dict[str, BlockOverlay] = {"trend_filter": _trend_filter}
+_EXIT_OVERLAYS: dict[str, BlockOverlay] = {
+    "channel_trailing": _channel_trailing,
+    "band_mid_target": _band_mid_target,
+}
 
 
 def build_strategy_overlays(
@@ -147,205 +283,75 @@ def build_strategy_overlays(
     """Compute chart overlay series for a StrategySpec over a bar frame.
 
     Computes indicators across the full `frame` (so long warm-ups like SMA 200 are seeded),
-    then emits points only for the last `tail` bars when `tail` is provided.
+    then emits points only for the last `tail` bars when `tail` is provided. Blocks with no
+    overlay draw nothing; a line two blocks share is drawn once, from the first block.
     """
     if frame.empty:
         return ()
+    bars = _Bars.of(frame, tail)
 
-    close = frame["bid_close"].to_numpy(np.float64)
-    high = frame["bid_high"].to_numpy(np.float64)
-    low = frame["bid_low"].to_numpy(np.float64)
-    times = [_iso_utc(pd.Timestamp(ts)) for ts in frame.index]
-    start_idx = max(0, len(frame) - tail) if tail is not None else 0
+    def overlays_of(table: dict[str, BlockOverlay], ref: BlockRef) -> list[OverlaySeries]:
+        build = table.get(ref.block)
+        return build(bars, dict(ref.params)) if build is not None else []
 
-    overlays: list[OverlaySeries] = []
-    seen_ids: set[str] = set()
-
-    def add(series: OverlaySeries) -> None:
-        if series.id not in seen_ids and series.points:
-            seen_ids.add(series.id)
-            overlays.append(series)
-
-    # Entry block overlays
-    entry = spec.entry
-    ep = dict(entry.params)
-    if entry.block == "ma_cross":
-        fast = int(ep["fast"])
-        slow = int(ep["slow"])
-        mt = _ma_type(ep.get("ma_type", "ema"))
-        add(
-            _to_series(
-                series_id=f"{mt}_{fast}",
-                label=f"{mt.upper()} {fast}",
-                color="#2563eb",
-                times=times,
-                values=moving_average(close, fast, mt),
-                start_idx=start_idx,
-            )
+    return _dedupe(
+        chain(
+            overlays_of(_ENTRY_OVERLAYS, spec.entry),
+            *(overlays_of(_FILTER_OVERLAYS, f) for f in spec.filters),
+            *(overlays_of(_EXIT_OVERLAYS, x) for x in spec.exits),
         )
-        add(
-            _to_series(
-                series_id=f"{mt}_{slow}",
-                label=f"{mt.upper()} {slow}",
-                color="#d97706",
-                times=times,
-                values=moving_average(close, slow, mt),
-                start_idx=start_idx,
-            )
-        )
-    elif entry.block == "trend_direction":
-        period = int(ep["period"])
-        mt = _ma_type(ep.get("ma_type", "sma"))
-        add(
-            _to_series(
-                series_id=f"{mt}_{period}",
-                label=f"{mt.upper()} {period}",
-                color="#7c3aed",
-                times=times,
-                values=moving_average(close, period, mt),
-                start_idx=start_idx,
-            )
-        )
-    elif entry.block == "band_reversion":
-        period = int(ep["period"])
-        num_std = float(ep["std"])
-        bands = bollinger_bands(close, period, num_std)
-        add(
-            _to_series(
-                series_id=f"bb_upper_{period}",
-                label=f"BB Upper ({period}, {num_std:g})",
-                color="#2563eb",
-                times=times,
-                values=bands.upper,
-                start_idx=start_idx,
-                line_width=1,
-            )
-        )
-        add(
-            _to_series(
-                series_id=f"bb_mid_{period}",
-                label=f"BB Mid ({period})",
-                color="#64748b",
-                times=times,
-                values=bands.middle,
-                start_idx=start_idx,
-                line_style="dashed",
-                line_width=1,
-            )
-        )
-        add(
-            _to_series(
-                series_id=f"bb_lower_{period}",
-                label=f"BB Lower ({period}, {num_std:g})",
-                color="#2563eb",
-                times=times,
-                values=bands.lower,
-                start_idx=start_idx,
-                line_width=1,
-            )
-        )
-    elif entry.block in ("channel_breakout", "turtle_soup"):
-        lookback = int(ep["lookback"])
-        add(
-            _to_series(
-                series_id=f"donchian_hi_{lookback}",
-                label=f"Donchian High ({lookback})",
-                color="#16a34a",
-                times=times,
-                values=donchian_high(high, lookback),
-                start_idx=start_idx,
-                line_width=1,
-            )
-        )
-        add(
-            _to_series(
-                series_id=f"donchian_lo_{lookback}",
-                label=f"Donchian Low ({lookback})",
-                color="#dc2626",
-                times=times,
-                values=donchian_low(low, lookback),
-                start_idx=start_idx,
-                line_width=1,
-            )
-        )
-    elif entry.block in ("range_breakout", "range_sweep"):
-        for s in _range_breakout_overlays(frame, times, start_idx, ep):
-            add(s)
-
-    # Filter overlays
-    for flt in spec.filters:
-        fp = dict(flt.params)
-        if flt.block == "trend_filter" and str(fp.get("timeframe", "same")) == "same":
-            period = int(fp["period"])
-            mt = _ma_type(fp.get("ma_type", "sma"))
-            add(
-                _to_series(
-                    series_id=f"{mt}_{period}",
-                    label=f"Trend {mt.upper()} {period}",
-                    color="#7c3aed",
-                    times=times,
-                    values=moving_average(close, period, mt),
-                    start_idx=start_idx,
-                    line_style="dashed",
-                    line_width=1,
-                )
-            )
-
-    # Exit overlays
-    for exit_blk in spec.exits:
-        xp = dict(exit_blk.params)
-        if exit_blk.block == "channel_trailing":
-            lookback = int(xp["lookback"])
-            add(
-                _to_series(
-                    series_id=f"exit_ch_hi_{lookback}",
-                    label=f"Exit High ({lookback})",
-                    color="#94a3b8",
-                    times=times,
-                    values=donchian_high(high, lookback),
-                    start_idx=start_idx,
-                    line_style="dashed",
-                    line_width=1,
-                )
-            )
-            add(
-                _to_series(
-                    series_id=f"exit_ch_lo_{lookback}",
-                    label=f"Exit Low ({lookback})",
-                    color="#94a3b8",
-                    times=times,
-                    values=donchian_low(low, lookback),
-                    start_idx=start_idx,
-                    line_style="dashed",
-                    line_width=1,
-                )
-            )
-        elif exit_blk.block == "band_mid_target":
-            period = int(xp["period"])
-            add(
-                _to_series(
-                    series_id=f"bb_mid_{period}",
-                    label=f"Mid Target ({period})",
-                    color="#64748b",
-                    times=times,
-                    values=sma(close, period),
-                    start_idx=start_idx,
-                    line_style="dashed",
-                    line_width=1,
-                )
-            )
-
-    return tuple(overlays)
+    )
 
 
-INDICATOR_IDS: tuple[str, ...] = (
-    "ema_20",
-    "ema_50",
-    "ema_200",
-    "sma_200",
-    "bollinger",
-    "donchian_20",
-)
+# --- standalone indicators, picked by name on the chart --------------------------------
+
+IndicatorOverlay = Callable[[_Bars], list[OverlaySeries]]
+
+
+def _moving_average_indicator(
+    kind: MaType, period: int, color: str, style: OverlayLineStyle = "solid"
+) -> IndicatorOverlay:
+    def build(b: _Bars) -> list[OverlaySeries]:
+        return [
+            b.line(
+                f"ind_{kind}_{period}",
+                f"{kind.upper()} {period}",
+                color,
+                moving_average(b.close, period, kind),
+                style=style,
+            )
+        ]
+
+    return build
+
+
+def _bollinger_indicator(b: _Bars) -> list[OverlaySeries]:
+    bands = bollinger_bands(b.close, 20, 2.0)
+    return [
+        b.line("ind_bb_upper", "BB Upper (20, 2)", "#0284c7", bands.upper, width=1),
+        b.line("ind_bb_mid", "BB Mid (20)", _SLATE, bands.middle, style="dashed", width=1),
+        b.line("ind_bb_lower", "BB Lower (20, 2)", "#0284c7", bands.lower, width=1),
+    ]
+
+
+def _donchian_indicator(b: _Bars) -> list[OverlaySeries]:
+    return [
+        b.line(
+            "ind_donchian_hi_20", "Donchian High (20)", _GREEN, donchian_high(b.high, 20), width=1
+        ),
+        b.line("ind_donchian_lo_20", "Donchian Low (20)", _RED, donchian_low(b.low, 20), width=1),
+    ]
+
+
+_INDICATORS: dict[str, IndicatorOverlay] = {
+    "ema_20": _moving_average_indicator("ema", 20, _BLUE),
+    "ema_50": _moving_average_indicator("ema", 50, _AMBER),
+    "ema_200": _moving_average_indicator("ema", 200, _VIOLET),
+    "sma_200": _moving_average_indicator("sma", 200, _SLATE, "dashed"),
+    "bollinger": _bollinger_indicator,
+    "donchian_20": _donchian_indicator,
+}
+INDICATOR_IDS: tuple[str, ...] = tuple(_INDICATORS)
 
 
 def build_indicator_overlays(
@@ -357,126 +363,10 @@ def build_indicator_overlays(
     """Compute standalone chart indicators (mix & match independently of any strategy)."""
     if frame.empty or not names:
         return ()
-
-    close = frame["bid_close"].to_numpy(np.float64)
-    high = frame["bid_high"].to_numpy(np.float64)
-    low = frame["bid_low"].to_numpy(np.float64)
-    times = [_iso_utc(pd.Timestamp(ts)) for ts in frame.index]
-    start_idx = max(0, len(frame) - tail) if tail is not None else 0
-
-    overlays: list[OverlaySeries] = []
-    seen: set[str] = set()
-
-    def add(series: OverlaySeries) -> None:
-        if series.id not in seen and series.points:
-            seen.add(series.id)
-            overlays.append(series)
-
-    for raw in names:
-        name = raw.strip().lower()
-        if name == "ema_20":
-            add(
-                _to_series(
-                    series_id="ind_ema_20",
-                    label="EMA 20",
-                    color="#2563eb",
-                    times=times,
-                    values=moving_average(close, 20, "ema"),
-                    start_idx=start_idx,
-                )
-            )
-        elif name == "ema_50":
-            add(
-                _to_series(
-                    series_id="ind_ema_50",
-                    label="EMA 50",
-                    color="#d97706",
-                    times=times,
-                    values=moving_average(close, 50, "ema"),
-                    start_idx=start_idx,
-                )
-            )
-        elif name == "ema_200":
-            add(
-                _to_series(
-                    series_id="ind_ema_200",
-                    label="EMA 200",
-                    color="#7c3aed",
-                    times=times,
-                    values=moving_average(close, 200, "ema"),
-                    start_idx=start_idx,
-                )
-            )
-        elif name == "sma_200":
-            add(
-                _to_series(
-                    series_id="ind_sma_200",
-                    label="SMA 200",
-                    color="#64748b",
-                    times=times,
-                    values=moving_average(close, 200, "sma"),
-                    start_idx=start_idx,
-                    line_style="dashed",
-                )
-            )
-        elif name == "bollinger":
-            bands = bollinger_bands(close, 20, 2.0)
-            add(
-                _to_series(
-                    series_id="ind_bb_upper",
-                    label="BB Upper (20, 2)",
-                    color="#0284c7",
-                    times=times,
-                    values=bands.upper,
-                    start_idx=start_idx,
-                    line_width=1,
-                )
-            )
-            add(
-                _to_series(
-                    series_id="ind_bb_mid",
-                    label="BB Mid (20)",
-                    color="#64748b",
-                    times=times,
-                    values=bands.middle,
-                    start_idx=start_idx,
-                    line_style="dashed",
-                    line_width=1,
-                )
-            )
-            add(
-                _to_series(
-                    series_id="ind_bb_lower",
-                    label="BB Lower (20, 2)",
-                    color="#0284c7",
-                    times=times,
-                    values=bands.lower,
-                    start_idx=start_idx,
-                    line_width=1,
-                )
-            )
-        elif name == "donchian_20":
-            add(
-                _to_series(
-                    series_id="ind_donchian_hi_20",
-                    label="Donchian High (20)",
-                    color="#16a34a",
-                    times=times,
-                    values=donchian_high(high, 20),
-                    start_idx=start_idx,
-                    line_width=1,
-                )
-            )
-            add(
-                _to_series(
-                    series_id="ind_donchian_lo_20",
-                    label="Donchian Low (20)",
-                    color="#dc2626",
-                    times=times,
-                    values=donchian_low(low, 20),
-                    start_idx=start_idx,
-                    line_width=1,
-                )
-            )
-
-    return tuple(overlays)
+    bars = _Bars.of(frame, tail)
+    return _dedupe(
+        series
+        for raw in names
+        if (build := _INDICATORS.get(raw.strip().lower())) is not None
+        for series in build(bars)
+    )

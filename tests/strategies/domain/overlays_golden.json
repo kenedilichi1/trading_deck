@@ -1,0 +1,1039 @@
+{
+ "indicators:all_in_order": [
+  {
+   "color": "#16a34a",
+   "first": {
+    "time": "2026-01-01T20:00:00Z",
+    "value": 1.104422
+   },
+   "id": "ind_donchian_hi_20",
+   "label": "Donchian High (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.110516
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 280,
+   "sum": 312.932191
+  },
+  {
+   "color": "#dc2626",
+   "first": {
+    "time": "2026-01-01T20:00:00Z",
+    "value": 1.0992
+   },
+   "id": "ind_donchian_lo_20",
+   "label": "Donchian Low (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.101279
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 280,
+   "sum": 310.731656
+  },
+  {
+   "color": "#0284c7",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.103774
+   },
+   "id": "ind_bb_upper",
+   "label": "BB Upper (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.109937
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 314.088862
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "ind_bb_mid",
+   "label": "BB Mid (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105382
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 281,
+   "sum": 313.007117
+  },
+  {
+   "color": "#0284c7",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.09921
+   },
+   "id": "ind_bb_lower",
+   "label": "BB Lower (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.100828
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 311.925357
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-09T07:00:00Z",
+    "value": 1.111127
+   },
+   "id": "ind_sma_200",
+   "label": "SMA 200",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.112248
+   },
+   "line_style": "dashed",
+   "line_width": 2,
+   "n": 101,
+   "sum": 112.481004
+  },
+  {
+   "color": "#7c3aed",
+   "first": {
+    "time": "2026-01-09T07:00:00Z",
+    "value": 1.111127
+   },
+   "id": "ind_ema_200",
+   "label": "EMA 200",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.113946
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 101,
+   "sum": 112.558139
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-03T01:00:00Z",
+    "value": 1.107028
+   },
+   "id": "ind_ema_50",
+   "label": "EMA 50",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.110417
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 251,
+   "sum": 279.625524
+  },
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "ind_ema_20",
+   "label": "EMA 20",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.10554
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 281,
+   "sum": 312.986131
+  }
+ ],
+ "indicators:bollinger": [
+  {
+   "color": "#0284c7",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.103774
+   },
+   "id": "ind_bb_upper",
+   "label": "BB Upper (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.109937
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 314.088862
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "ind_bb_mid",
+   "label": "BB Mid (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105382
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 281,
+   "sum": 313.007117
+  },
+  {
+   "color": "#0284c7",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.09921
+   },
+   "id": "ind_bb_lower",
+   "label": "BB Lower (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.100828
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 311.925357
+  }
+ ],
+ "indicators:donchian_20": [
+  {
+   "color": "#16a34a",
+   "first": {
+    "time": "2026-01-11T00:00:00Z",
+    "value": 1.125715
+   },
+   "id": "ind_donchian_hi_20",
+   "label": "Donchian High (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.110516
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 60,
+   "sum": 67.281629
+  },
+  {
+   "color": "#dc2626",
+   "first": {
+    "time": "2026-01-11T00:00:00Z",
+    "value": 1.12211
+   },
+   "id": "ind_donchian_lo_20",
+   "label": "Donchian Low (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.101279
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 60,
+   "sum": 66.809061
+  }
+ ],
+ "indicators:ema_20": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "ind_ema_20",
+   "label": "EMA 20",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.10554
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 281,
+   "sum": 312.986131
+  }
+ ],
+ "indicators:ema_200": [
+  {
+   "color": "#7c3aed",
+   "first": {
+    "time": "2026-01-09T07:00:00Z",
+    "value": 1.111127
+   },
+   "id": "ind_ema_200",
+   "label": "EMA 200",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.113946
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 101,
+   "sum": 112.558139
+  }
+ ],
+ "indicators:ema_50": [
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-03T01:00:00Z",
+    "value": 1.107028
+   },
+   "id": "ind_ema_50",
+   "label": "EMA 50",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.110417
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 251,
+   "sum": 279.625524
+  }
+ ],
+ "indicators:empty_names": [],
+ "indicators:messy_names": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "ind_ema_20",
+   "label": "EMA 20",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.10554
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 281,
+   "sum": 312.986131
+  },
+  {
+   "color": "#0284c7",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.103774
+   },
+   "id": "ind_bb_upper",
+   "label": "BB Upper (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.109937
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 314.088862
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "ind_bb_mid",
+   "label": "BB Mid (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105382
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 281,
+   "sum": 313.007117
+  },
+  {
+   "color": "#0284c7",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.09921
+   },
+   "id": "ind_bb_lower",
+   "label": "BB Lower (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.100828
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 311.925357
+  }
+ ],
+ "indicators:sma_200_tail": [
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-10T04:00:00Z",
+    "value": 1.112997
+   },
+   "id": "ind_sma_200",
+   "label": "SMA 200",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.112248
+   },
+   "line_style": "dashed",
+   "line_width": 2,
+   "n": 80,
+   "sum": 89.129422
+  }
+ ],
+ "strategy:band_reversion": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.103774
+   },
+   "id": "bb_upper_20",
+   "label": "BB Upper (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.109937
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 314.088862
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "bb_mid_20",
+   "label": "BB Mid (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105382
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 281,
+   "sum": 313.007117
+  },
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.09921
+   },
+   "id": "bb_lower_20",
+   "label": "BB Lower (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.100828
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 311.925357
+  }
+ ],
+ "strategy:band_reversion_wide": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-09T18:00:00Z",
+    "value": 1.123235
+   },
+   "id": "bb_upper_30",
+   "label": "BB Upper (30, 2.5)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.117093
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 90,
+   "sum": 101.348362
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-09T18:00:00Z",
+    "value": 1.1128
+   },
+   "id": "bb_mid_30",
+   "label": "BB Mid (30)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.107637
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 90,
+   "sum": 100.692524
+  },
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-09T18:00:00Z",
+    "value": 1.102366
+   },
+   "id": "bb_lower_30",
+   "label": "BB Lower (30, 2.5)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.098181
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 90,
+   "sum": 100.036681
+  }
+ ],
+ "strategy:channel_breakout": [
+  {
+   "color": "#16a34a",
+   "first": {
+    "time": "2026-01-01T20:00:00Z",
+    "value": 1.104422
+   },
+   "id": "donchian_hi_20",
+   "label": "Donchian High (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.110516
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 280,
+   "sum": 312.932191
+  },
+  {
+   "color": "#dc2626",
+   "first": {
+    "time": "2026-01-01T20:00:00Z",
+    "value": 1.0992
+   },
+   "id": "donchian_lo_20",
+   "label": "Donchian Low (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.101279
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 280,
+   "sum": 310.731656
+  }
+ ],
+ "strategy:exit_channel_trailing": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T09:00:00Z",
+    "value": 1.100528
+   },
+   "id": "ema_10",
+   "label": "EMA 10",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.103506
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 291,
+   "sum": 324.03478
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-02T05:00:00Z",
+    "value": 1.102996
+   },
+   "id": "ema_30",
+   "label": "EMA 30",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.107514
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 271,
+   "sum": 301.900529
+  },
+  {
+   "color": "#94a3b8",
+   "first": {
+    "time": "2026-01-01T10:00:00Z",
+    "value": 1.101692
+   },
+   "id": "exit_ch_hi_10",
+   "label": "Exit High (10)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105985
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 290,
+   "sum": 323.538334
+  },
+  {
+   "color": "#94a3b8",
+   "first": {
+    "time": "2026-01-01T10:00:00Z",
+    "value": 1.0992
+   },
+   "id": "exit_ch_lo_10",
+   "label": "Exit Low (10)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.101279
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 290,
+   "sum": 322.211822
+  }
+ ],
+ "strategy:exit_mid_target_alone": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-11T10:00:00Z",
+    "value": 1.123654
+   },
+   "id": "ema_10",
+   "label": "EMA 10",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.103506
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 50,
+   "sum": 55.702847
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-11T10:00:00Z",
+    "value": 1.123272
+   },
+   "id": "ema_30",
+   "label": "EMA 30",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.107514
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 50,
+   "sum": 55.840282
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-11T10:00:00Z",
+    "value": 1.124472
+   },
+   "id": "bb_mid_25",
+   "label": "Mid Target (25)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.106486
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 50,
+   "sum": 55.846812
+  }
+ ],
+ "strategy:exit_mid_target_dedupes_against_entry": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.103774
+   },
+   "id": "bb_upper_20",
+   "label": "BB Upper (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.109937
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 314.088862
+  },
+  {
+   "color": "#64748b",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.101492
+   },
+   "id": "bb_mid_20",
+   "label": "BB Mid (20)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105382
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 281,
+   "sum": 313.007117
+  },
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T19:00:00Z",
+    "value": 1.09921
+   },
+   "id": "bb_lower_20",
+   "label": "BB Lower (20, 2)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.100828
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 281,
+   "sum": 311.925357
+  }
+ ],
+ "strategy:filter_dedupes_against_entry": [
+  {
+   "color": "#7c3aed",
+   "first": {
+    "time": "2026-01-03T01:00:00Z",
+    "value": 1.107028
+   },
+   "id": "sma_50",
+   "label": "SMA 50",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.112225
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 251,
+   "sum": 279.754464
+  }
+ ],
+ "strategy:filter_other_timeframe": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T09:00:00Z",
+    "value": 1.100528
+   },
+   "id": "ema_10",
+   "label": "EMA 10",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.103506
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 291,
+   "sum": 324.03478
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-02T05:00:00Z",
+    "value": 1.102996
+   },
+   "id": "ema_30",
+   "label": "EMA 30",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.107514
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 271,
+   "sum": 301.900529
+  }
+ ],
+ "strategy:filter_same_timeframe": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T09:00:00Z",
+    "value": 1.100528
+   },
+   "id": "ema_10",
+   "label": "EMA 10",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.103506
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 291,
+   "sum": 324.03478
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-02T05:00:00Z",
+    "value": 1.102996
+   },
+   "id": "ema_30",
+   "label": "EMA 30",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.107514
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 271,
+   "sum": 301.900529
+  },
+  {
+   "color": "#7c3aed",
+   "first": {
+    "time": "2026-01-03T01:00:00Z",
+    "value": 1.107028
+   },
+   "id": "sma_50",
+   "label": "Trend SMA 50",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.112225
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 251,
+   "sum": 279.754464
+  }
+ ],
+ "strategy:ma_cross_ema": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T09:00:00Z",
+    "value": 1.100528
+   },
+   "id": "ema_10",
+   "label": "EMA 10",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.103506
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 291,
+   "sum": 324.03478
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-02T05:00:00Z",
+    "value": 1.102996
+   },
+   "id": "ema_30",
+   "label": "EMA 30",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.107514
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 271,
+   "sum": 301.900529
+  }
+ ],
+ "strategy:ma_cross_sma_tail": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-11T00:00:00Z",
+    "value": 1.124961
+   },
+   "id": "sma_5",
+   "label": "SMA 5",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.10258
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 60,
+   "sum": 66.896799
+  },
+  {
+   "color": "#d97706",
+   "first": {
+    "time": "2026-01-11T00:00:00Z",
+    "value": 1.124642
+   },
+   "id": "sma_20",
+   "label": "SMA 20",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.105382
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 60,
+   "sum": 67.04984
+  }
+ ],
+ "strategy:range_breakout_buffer": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-01T00:00:00Z",
+    "value": 1.101
+   },
+   "id": "range_high",
+   "label": "Range high (00:00-03:00 +2p)",
+   "last": {
+    "time": "2026-01-04T02:45:00Z",
+    "value": 1.106597
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 300,
+   "sum": 334.10022
+  },
+  {
+   "color": "#dc2626",
+   "first": {
+    "time": "2026-01-01T00:00:00Z",
+    "value": 1.099
+   },
+   "id": "range_low",
+   "label": "Range low (00:00-03:00 +2p)",
+   "last": {
+    "time": "2026-01-04T02:45:00Z",
+    "value": 1.100811
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 300,
+   "sum": 332.473106
+  }
+ ],
+ "strategy:range_sweep_defaults": [
+  {
+   "color": "#2563eb",
+   "first": {
+    "time": "2026-01-02T21:00:00Z",
+    "value": 1.12253
+   },
+   "id": "range_high",
+   "label": "Range high (00:00-07:00)",
+   "last": {
+    "time": "2026-01-04T02:45:00Z",
+    "value": 1.106397
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 120,
+   "sum": 134.444495
+  },
+  {
+   "color": "#dc2626",
+   "first": {
+    "time": "2026-01-02T21:00:00Z",
+    "value": 1.108645
+   },
+   "id": "range_low",
+   "label": "Range low (00:00-07:00)",
+   "last": {
+    "time": "2026-01-04T02:45:00Z",
+    "value": 1.101011
+   },
+   "line_style": "dashed",
+   "line_width": 1,
+   "n": 120,
+   "sum": 133.103054
+  }
+ ],
+ "strategy:short_frame_warmup": [],
+ "strategy:trend_direction_default": [
+  {
+   "color": "#7c3aed",
+   "first": {
+    "time": "2026-01-03T01:00:00Z",
+    "value": 1.107028
+   },
+   "id": "sma_50",
+   "label": "SMA 50",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.112225
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 251,
+   "sum": 279.754464
+  }
+ ],
+ "strategy:trend_direction_ema": [
+  {
+   "color": "#7c3aed",
+   "first": {
+    "time": "2026-01-10T04:00:00Z",
+    "value": 1.114646
+   },
+   "id": "ema_50",
+   "label": "EMA 50",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.110417
+   },
+   "line_style": "solid",
+   "line_width": 2,
+   "n": 80,
+   "sum": 89.43772
+  }
+ ],
+ "strategy:turtle_soup": [
+  {
+   "color": "#16a34a",
+   "first": {
+    "time": "2026-01-10T14:00:00Z",
+    "value": 1.125431
+   },
+   "id": "donchian_hi_15",
+   "label": "Donchian High (15)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.108148
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 70,
+   "sum": 78.454963
+  },
+  {
+   "color": "#dc2626",
+   "first": {
+    "time": "2026-01-10T14:00:00Z",
+    "value": 1.120549
+   },
+   "id": "donchian_lo_15",
+   "label": "Donchian Low (15)",
+   "last": {
+    "time": "2026-01-13T11:00:00Z",
+    "value": 1.101279
+   },
+   "line_style": "solid",
+   "line_width": 1,
+   "n": 70,
+   "sum": 78.032244
+  }
+ ],
+ "strategy:unknown_entry": []
+}
