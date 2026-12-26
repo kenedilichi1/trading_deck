@@ -2,7 +2,6 @@ import {
   CandlestickSeries,
   createChart,
   createSeriesMarkers,
-  HistogramSeries,
   LineSeries,
   LineStyle,
   type IChartApi,
@@ -16,6 +15,8 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BarsView } from "../api/types";
+import { SessionBandsPrimitive } from "./sessionBandsPrimitive";
+import { mergeRuns } from "@/lib/sessions";
 import { chartColors, chartOptions, onThemeChange } from "./chartTheme";
 
 export interface ChartMarker {
@@ -76,6 +77,8 @@ export function CandleChart(props: {
   overlays?: ChartOverlay[];
   /** Background columns that shade trading sessions: one coloured column per bar. */
   sessions?: SessionBand[];
+  /** Timeframe of the bars, used to tell a weekend gap from neighbouring bars. */
+  sessionTimeframe?: string;
   precision?: number;
   height?: number;
   title?: string;
@@ -87,6 +90,7 @@ export function CandleChart(props: {
     lines,
     overlays,
     sessions,
+    sessionTimeframe,
     precision = 5,
     height = 380,
     title,
@@ -98,7 +102,7 @@ export function CandleChart(props: {
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const overlaySeriesRef = useRef<ISeriesApi<"Line">[]>([]);
-  const sessionSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const sessionPrimitiveRef = useRef<SessionBandsPrimitive | null>(null);
   const hasFittedRef = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [hovered, setHovered] = useState<OhlcReadout | null>(null);
@@ -184,7 +188,7 @@ export function CandleChart(props: {
       chart.unsubscribeCrosshairMove(onCrosshair);
       priceLinesRef.current = [];
       overlaySeriesRef.current = [];
-      sessionSeriesRef.current = null;
+      sessionPrimitiveRef.current = null;
       markersRef.current = null;
       seriesRef.current = null;
       chartRef.current = null;
@@ -286,32 +290,20 @@ export function CandleChart(props: {
     });
   }, [overlays]);
 
-  // 8. Shade trading sessions behind the candles (an invisible scale that always spans the full height).
+  // 8. Shade trading sessions: one continuous band per session, painted behind the candles.
   useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    if (sessionSeriesRef.current) {
-      chart.removeSeries(sessionSeriesRef.current);
-      sessionSeriesRef.current = null;
+    const series = seriesRef.current;
+    if (!series) return;
+    if (sessionPrimitiveRef.current) {
+      series.detachPrimitive(sessionPrimitiveRef.current);
+      sessionPrimitiveRef.current = null;
     }
     if (!sessions || sessions.length === 0) return;
-    const series = chart.addSeries(HistogramSeries, {
-      priceScaleId: "sessions",
-      priceLineVisible: false,
-      lastValueVisible: false,
-    });
-    chart
-      .priceScale("sessions")
-      .applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
-    series.setData(
-      sessions.map((b) => ({
-        time: seconds(b.time),
-        value: b.value,
-        color: b.color,
-      })),
-    );
-    sessionSeriesRef.current = series;
-  }, [sessions]);
+    const primitive = new SessionBandsPrimitive();
+    series.attachPrimitive(primitive);
+    primitive.setRuns(mergeRuns(sessions, sessionTimeframe ?? "H1"));
+    sessionPrimitiveRef.current = primitive;
+  }, [sessions, sessionTimeframe]);
 
   return (
     <div className="candle-chart-shell">

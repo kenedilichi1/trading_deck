@@ -7,20 +7,12 @@ import {
   MultiSelect,
   SegmentedControl,
   Select,
-  Slider,
   Stack,
   Switch,
   Text,
   Title,
 } from "@mantine/core";
-import {
-  IconArrowLeft,
-  IconPlayerPause,
-  IconPlayerPlay,
-  IconPlayerSkipForward,
-  IconRefresh,
-  IconRotateClockwise,
-} from "@tabler/icons-react";
+import { IconArrowLeft, IconRefresh } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useNavigate,
@@ -32,164 +24,35 @@ import {
   type ChartBarsQuery,
   type LiveChartView,
   type LiveTimeframe,
-} from "../api/client";
-import type { BarsView } from "../api/types";
+} from "@/api/client";
+import type { BarsView } from "@/api/types";
 import {
   CandleChart,
   type ChartLine,
   type ChartMarker,
   type ChartOverlay,
-} from "../components/CandleChart";
-import { ErrorNote, Loading } from "../components/States";
-import { describeFreshness, describeStoredHistory } from "../lib/freshness";
-import { FreshnessChip } from "../components/ui/Chips";
-import { Price } from "../components/ui/Numbers";
-import type { ShellContext } from "../components/Shell";
-import { eventMarkers } from "../lib/chartEvents";
-import { pairLabel } from "../lib/plainEnglish";
-import { SESSION_COLOR, SESSION_LABEL, sessionBands } from "../lib/sessions";
-import { useApi } from "../lib/useApi";
-
-const STORED_TIMEFRAMES: {
-  label: string;
-  value: NonNullable<ChartBarsQuery["timeframe"]>;
-}[] = [
-  { label: "M15", value: "M15" },
-  { label: "H1", value: "H1" },
-  { label: "H4", value: "H4" },
-  { label: "D1", value: "D1" },
-];
-
-const LIVE_TIMEFRAMES: { label: string; value: LiveTimeframe }[] = [
-  { label: "M1", value: "M1" },
-  { label: "M5", value: "M5" },
-  { label: "M15", value: "M15" },
-  { label: "H1", value: "H1" },
-  { label: "H4", value: "H4" },
-  { label: "D1", value: "D1" },
-  { label: "W1", value: "W1" },
-  { label: "MN1", value: "MN1" },
-];
-
-const INDICATOR_OPTIONS = [
-  { label: "EMA 20", value: "ema_20" },
-  { label: "EMA 50", value: "ema_50" },
-  { label: "EMA 200", value: "ema_200" },
-  { label: "SMA 200", value: "sma_200" },
-  { label: "Bollinger (20, 2)", value: "bollinger" },
-  { label: "Donchian (20)", value: "donchian_20" },
-];
-
-const LIMIT_OPTIONS = [
-  { label: "150 bars", value: "150" },
-  { label: "300 bars", value: "300" },
-  { label: "500 bars", value: "500" },
-  { label: "1000 bars", value: "1000" },
-];
-
-const SPEED_MS: Record<string, number> = {
-  "1": 600,
-  "2": 300,
-  "5": 120,
-  "10": 60,
-};
-
-const SPEED_OPTIONS = [
-  { label: "1×", value: "1" },
-  { label: "2×", value: "2" },
-  { label: "5×", value: "5" },
-  { label: "10×", value: "10" },
-];
-
-function startIndexFor(total: number): number {
-  if (total <= 2) return total;
-  return Math.max(1, Math.min(50, Math.floor(total / 3)));
-}
-
-function formatBarTime(iso: string): string {
-  return iso.replace("T", " ").replace("Z", " UTC");
-}
-
-function mergeBars(
-  existing: BarsView["bars"],
-  incoming: BarsView["bars"],
-): BarsView["bars"] {
-  const byTime = new Map<string, BarsView["bars"][number]>();
-  for (const bar of existing) byTime.set(bar.time, bar);
-  for (const bar of incoming) byTime.set(bar.time, bar);
-  return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
-}
-
-function bucketStartIso(tickIso: string, tf: LiveTimeframe): string {
-  const ms = Date.parse(tickIso);
-  const d = new Date(ms);
-  if (tf === "MN1") {
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1))
-      .toISOString()
-      .replace(".000Z", "Z");
-  }
-  if (tf === "W1") {
-    const day = d.getUTCDay();
-    const diff = day === 0 ? 6 : day - 1;
-    return new Date(
-      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff),
-    )
-      .toISOString()
-      .replace(".000Z", "Z");
-  }
-  const periodMs: Record<Exclude<LiveTimeframe, "W1" | "MN1">, number> = {
-    M1: 60_000,
-    M5: 300_000,
-    M15: 900_000,
-    H1: 3_600_000,
-    H4: 14_400_000,
-    D1: 86_400_000,
-  };
-  const step = periodMs[tf];
-  return new Date(Math.floor(ms / step) * step)
-    .toISOString()
-    .replace(".000Z", "Z");
-}
-
-function applyTickToBars(
-  bars: BarsView["bars"],
-  tickIso: string,
-  priceStr: string,
-  tf: LiveTimeframe,
-  precision: number,
-): BarsView["bars"] {
-  const bucket = bucketStartIso(tickIso, tf);
-  const px = Number(priceStr);
-  if (!Number.isFinite(px)) return bars;
-  const formatted = px.toFixed(precision);
-  const last = bars.at(-1);
-  if (!last || last.time < bucket) {
-    return [
-      ...bars,
-      {
-        time: bucket,
-        open: formatted,
-        high: formatted,
-        low: formatted,
-        close: formatted,
-        volume: 1,
-      },
-    ];
-  }
-  if (last.time !== bucket) return bars;
-  const nextHigh = Math.max(Number(last.high), px).toFixed(precision);
-  const nextLow = Math.min(Number(last.low), px).toFixed(precision);
-  return [
-    ...bars.slice(0, -1),
-    {
-      ...last,
-      high: nextHigh,
-      low: nextLow,
-      close: formatted,
-      volume: last.volume + 1,
-    },
-  ];
-}
+} from "@/components/CandleChart";
+import { ErrorNote, Loading } from "@/components/States";
+import { describeFreshness, describeStoredHistory } from "@/lib/freshness";
+import { FreshnessChip } from "@/components/ui/Chips";
+import { Price } from "@/components/ui/Numbers";
+import type { ShellContext } from "@/components/Shell";
+import { eventMarkers } from "@/lib/chartEvents";
+import { pairLabel } from "@/lib/plainEnglish";
+import { SESSION_COLOR, SESSION_LABEL, sessionBands } from "@/lib/sessions";
+import { useApi } from "@/lib/useApi";
+import { ReplayControls } from "./charts/ReplayControls";
+import {
+  STORED_TIMEFRAMES,
+  LIVE_TIMEFRAMES,
+  INDICATOR_OPTIONS,
+  LIMIT_OPTIONS,
+  SPEED_MS,
+  startIndexFor,
+  formatBarTime,
+  mergeBars,
+  applyTickToBars,
+} from "./charts/helpers";
 
 export function ChartsPage({
   defaultMode = "live",
@@ -749,6 +612,7 @@ export function ChartsPage({
                   Timeframe
                 </Text>
                 <SegmentedControl
+                  style={{ maxWidth: "100%", overflowX: "auto" }}
                   data={LIVE_TIMEFRAMES}
                   value={liveTimeframe}
                   onChange={(v) => {
@@ -923,6 +787,7 @@ export function ChartsPage({
                 markers={allMarkers}
                 lines={tradeLines}
                 sessions={sessionData}
+                sessionTimeframe={shownTimeframe}
                 precision={liveView?.precision ?? 5}
                 height={520}
                 title={`${symbol} · ${liveTimeframe}${liveView?.strategy ? ` · ${liveView.strategy}` : ""} · ${liveBars.length} bars (${formatBarTime(liveBars[0]?.time ?? "")} → ${formatBarTime(liveBars.at(-1)?.time ?? "")})`}
@@ -988,6 +853,7 @@ export function ChartsPage({
                   markers={allMarkers}
                   lines={tradeLines}
                   sessions={sessionData}
+                  sessionTimeframe={shownTimeframe}
                   precision={data.precision}
                   height={480}
                   title={`${data.symbol} · ${data.timeframe}${data.strategy ? ` · ${data.strategy}` : ""}`}
@@ -995,75 +861,23 @@ export function ChartsPage({
                 />
               </Card>
 
-              <Card withBorder radius="md" p="sm">
-                <Group gap="sm" align="center" wrap="wrap">
-                  <Button
-                    size="xs"
-                    variant={playing ? "filled" : "light"}
-                    leftSection={
-                      playing ? (
-                        <IconPlayerPause size={14} />
-                      ) : (
-                        <IconPlayerPlay size={14} />
-                      )
-                    }
-                    onClick={handleTogglePlay}
-                    aria-label={playing ? "Pause replay" : "Play replay"}
-                  >
-                    {playing ? "Pause" : "Play replay"}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<IconPlayerSkipForward size={14} />}
-                    onClick={handleStep}
-                    disabled={effectiveCount >= totalBars && cursor !== null}
-                    aria-label="Step forward"
-                  >
-                    Step +1
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<IconRotateClockwise size={14} />}
-                    onClick={handleReset}
-                    aria-label="Reset replay"
-                  >
-                    Reset
-                  </Button>
-                  {cursor !== null && (
-                    <Button size="xs" variant="subtle" onClick={handleShowAll}>
-                      Show all
-                    </Button>
-                  )}
-                  <SegmentedControl
-                    size="xs"
-                    data={SPEED_OPTIONS}
-                    value={speed}
-                    onChange={setSpeed}
-                    aria-label="Replay speed"
-                  />
-                  <Slider
-                    value={effectiveCount}
-                    min={1}
-                    max={totalBars}
-                    onChange={(v) => {
-                      setPlaying(false);
-                      setCursor(v);
-                    }}
-                    style={{ flex: 1, minWidth: 140 }}
-                    aria-label="Replay position"
-                  />
-                  <Badge
-                    variant="light"
-                    color={playing ? "teal" : "gray"}
-                    size="sm"
-                  >
-                    Bar {effectiveCount} / {totalBars}
-                    {cutoffTime ? ` · ${formatBarTime(cutoffTime)}` : ""}
-                  </Badge>
-                </Group>
-              </Card>
+              <ReplayControls
+                playing={playing}
+                speed={speed}
+                onSpeed={setSpeed}
+                cursor={cursor}
+                effectiveCount={effectiveCount}
+                totalBars={totalBars}
+                cutoffTime={cutoffTime}
+                onTogglePlay={handleTogglePlay}
+                onStep={handleStep}
+                onReset={handleReset}
+                onShowAll={handleShowAll}
+                onSeek={(v) => {
+                  setPlaying(false);
+                  setCursor(v);
+                }}
+              />
             </>
           )}
 

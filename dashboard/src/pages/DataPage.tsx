@@ -1,3 +1,4 @@
+import { PageHeader } from "../components/ui/Layout";
 import {
   Accordion,
   Alert,
@@ -10,7 +11,6 @@ import {
   Stack,
   Text,
   TextInput,
-  Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
@@ -38,7 +38,10 @@ function defaultRange(): { start: string; end: string } {
   end.setUTCDate(end.getUTCDate() - 1);
   const start = new Date(end);
   start.setUTCFullYear(start.getUTCFullYear() - 1);
-  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+  return {
+    start: start.toISOString().slice(0, 10),
+    end: end.toISOString().slice(0, 10),
+  };
 }
 
 function PairRow({
@@ -59,7 +62,11 @@ function PairRow({
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const { state } = useApi(() => api.dataStatus(symbol), `market-data:${symbol}:${activeJob?.id ?? "idle"}`, activeJob ? 4000 : undefined);
+  const { state } = useApi(
+    () => api.dataStatus(symbol),
+    `market-data:${symbol}:${activeJob?.id ?? "idle"}`,
+    activeJob ? 4000 : undefined,
+  );
 
   const updatePair = async (status: DataStatus | null) => {
     setBusy(true);
@@ -67,7 +74,9 @@ function PairRow({
     try {
       const range = defaultRange();
       const m1 = status?.timeframes.find((t) => t.timeframe === "M1");
-      const fetchStart = customStart || (m1?.last_time ? m1.last_time.slice(0, 10) : range.start);
+      const fetchStart =
+        customStart ||
+        (m1?.last_time ? m1.last_time.slice(0, 10) : range.start);
       const fetchEnd = customEnd || range.end;
       await api.startJob({
         kind: "data_fetch",
@@ -77,7 +86,8 @@ function PairRow({
         notifications.show({
           color: "indigo",
           title: `Updating ${pairLabel(symbol)}`,
-          message: "Downloading missing prices and preparing hourly bars automatically.",
+          message:
+            "Downloading missing prices and preparing hourly bars automatically.",
         });
       } else {
         notifications.show({
@@ -150,39 +160,52 @@ function PairRow({
               <Text fw={700} size="md">
                 {pairLabel(symbol)}
               </Text>
-              {state.status === "ready" && (() => {
-                const d = state.data;
-                const m1 = d.timeframes.find((t) => t.bars > 0);
-                const needsRepair = d.days_needing_rebuild.length > 0;
-                if (!m1) {
+              {state.status === "ready" &&
+                (() => {
+                  const d = state.data;
+                  const m1 = d.timeframes.find((t) => t.bars > 0);
+                  const needsRepair = d.days_needing_rebuild.length > 0;
+                  if (!m1) {
+                    return (
+                      <Badge color="gray" variant="light">
+                        No data yet
+                      </Badge>
+                    );
+                  }
+                  if (needsRepair) {
+                    return (
+                      <Badge
+                        color="yellow"
+                        variant="light"
+                        leftSection={<IconAlertTriangle size={12} />}
+                      >
+                        {d.days_needing_rebuild.length} days need repair
+                      </Badge>
+                    );
+                  }
                   return (
-                    <Badge color="gray" variant="light">
-                      No data yet
+                    <Badge
+                      color="teal"
+                      variant="light"
+                      leftSection={<IconCheck size={12} />}
+                    >
+                      Ready
                     </Badge>
                   );
-                }
-                if (needsRepair) {
-                  return (
-                    <Badge color="yellow" variant="light" leftSection={<IconAlertTriangle size={12} />}>
-                      {d.days_needing_rebuild.length} days need repair
-                    </Badge>
-                  );
-                }
-                return (
-                  <Badge color="teal" variant="light" leftSection={<IconCheck size={12} />}>
-                    Ready
-                  </Badge>
-                );
-              })()}
+                })()}
             </Group>
 
             <Loaded state={state}>
               {(data) => {
-                const stored = data.timeframes.find((t) => t.timeframe === "M1" && t.bars > 0) ?? data.timeframes.find((t) => t.bars > 0);
+                const stored =
+                  data.timeframes.find(
+                    (t) => t.timeframe === "M1" && t.bars > 0,
+                  ) ?? data.timeframes.find((t) => t.bars > 0);
                 if (!stored) {
                   return (
                     <Text size="sm" c="dimmed">
-                      No price history downloaded yet. Press Update to get started.
+                      No price history downloaded yet. Press Update to get
+                      started.
                     </Text>
                   );
                 }
@@ -191,7 +214,9 @@ function PairRow({
                 return (
                   <Text size="sm" c="dimmed">
                     {pairLabel(symbol)}: {from} to {to}
-                    {data.days_needing_rebuild.length === 0 ? " ✓" : ` — ${data.days_needing_rebuild.length} days need repairing`}
+                    {data.days_needing_rebuild.length === 0
+                      ? " ✓"
+                      : ` — ${data.days_needing_rebuild.length} days need repairing`}
                   </Text>
                 );
               }}
@@ -209,21 +234,22 @@ function PairRow({
                 void importFiles(e.target.files);
               }}
             />
-            {state.status === "ready" && state.data.days_needing_rebuild.length > 0 && (
-              <Button
-                variant="light"
-                color="yellow"
-                size="sm"
-                leftSection={<IconRefresh size={16} />}
-                loading={busy}
-                disabled={!hasSession || isThisRunning}
-                onClick={() => {
-                  void repairBars();
-                }}
-              >
-                Repair
-              </Button>
-            )}
+            {state.status === "ready" &&
+              state.data.days_needing_rebuild.length > 0 && (
+                <Button
+                  variant="light"
+                  color="yellow"
+                  size="sm"
+                  leftSection={<IconRefresh size={16} />}
+                  loading={busy}
+                  disabled={!hasSession || isThisRunning}
+                  onClick={() => {
+                    void repairBars();
+                  }}
+                >
+                  Repair
+                </Button>
+              )}
             <Button
               variant="light"
               size="sm"
@@ -256,14 +282,25 @@ function PairRow({
               Updating in the background…
             </Text>
             <Progress
-              value={activeJob.progress !== null && activeJob.progress !== undefined ? activeJob.progress * 100 : 100}
-              animated={activeJob.progress === null || activeJob.progress === undefined}
+              value={
+                activeJob.progress !== null && activeJob.progress !== undefined
+                  ? activeJob.progress * 100
+                  : 100
+              }
+              animated={
+                activeJob.progress === null || activeJob.progress === undefined
+              }
               size="sm"
             />
           </Stack>
         )}
 
-        {error && <ErrorNote message={error} hint="Make sure you are signed in and no other download is running." />}
+        {error && (
+          <ErrorNote
+            message={error}
+            hint="Make sure you are signed in and no other download is running."
+          />
+        )}
       </Stack>
     </Card>
   );
@@ -283,27 +320,29 @@ export function DataPage() {
   );
 
   const pairs =
-    settingsApi.state.status === "ready" && settingsApi.state.data.available_pairs.length > 0
+    settingsApi.state.status === "ready" &&
+    settingsApi.state.data.available_pairs.length > 0
       ? settingsApi.state.data.available_pairs
       : DEFAULT_PAIRS;
 
-  const activeJobs = jobsApi.state.status === "ready" ? jobsApi.state.data.filter(isJobActive) : [];
+  const activeJobs =
+    jobsApi.state.status === "ready"
+      ? jobsApi.state.data.filter(isJobActive)
+      : [];
 
   return (
     <Stack gap="lg">
-      <Stack gap={4}>
-        <Title order={2}>Market data</Title>
-        <Text c="dimmed" size="sm">
-          Price history used for testing and practice runs. Press Update to fetch what is missing and
-          keep bars in sync automatically.
-        </Text>
-      </Stack>
+      <PageHeader
+        title="Market data"
+        description="Price history used for testing and replays of the desk. Press Update to fetch what is missing and keep bars in sync automatically."
+      />
 
       <SessionNotice />
 
       <Alert color="indigo" variant="light" icon={<IconClock size={18} />}>
-        Need 10 years of prices fast? Download yearly M1 ZIP files from HistData.com and press
-        Import ZIP / CSV below. You can select multiple ZIP files at once.
+        Need 10 years of prices fast? Download yearly M1 ZIP files from
+        HistData.com and press Import ZIP / CSV below. You can select multiple
+        ZIP files at once.
       </Alert>
 
       {splitApi.state.status === "ready" && splitApi.state.data && (
@@ -315,7 +354,8 @@ export function DataPage() {
           </strong>
           , Locked test{" "}
           <strong>
-            {splitApi.state.data.locked_test_start} to {splitApi.state.data.locked_test_end}
+            {splitApi.state.data.locked_test_start} to{" "}
+            {splitApi.state.data.locked_test_end}
           </strong>
           . Backtests warn automatically if they touch the locked test window.
         </Alert>
@@ -325,7 +365,9 @@ export function DataPage() {
         {pairs.map((symbol) => {
           const matching = activeJobs.find(
             (j) =>
-              (j.kind === "data_fetch" || j.kind === "data_import" || j.kind === "rebuild_bars") &&
+              (j.kind === "data_fetch" ||
+                j.kind === "data_import" ||
+                j.kind === "rebuild_bars") &&
               JSON.stringify(j.params).includes(symbol),
           );
           return (
@@ -349,8 +391,8 @@ export function DataPage() {
           <Accordion.Panel>
             <Stack gap="sm">
               <Text size="xs" c="dimmed">
-                Leave blank to automatically download only missing recent days (or the past year if a
-                pair has no data yet).
+                Leave blank to automatically download only missing recent days
+                (or the past year if a pair has no data yet).
               </Text>
               <Group grow>
                 <TextInput

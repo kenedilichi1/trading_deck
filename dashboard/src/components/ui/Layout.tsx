@@ -28,7 +28,7 @@ export function PageHeader({
           {badge}
         </Group>
         {description && (
-          <Text c="dimmed" size="sm" maw={720}>
+          <Text c="dimmed" size="sm" maw={560}>
             {description}
           </Text>
         )}

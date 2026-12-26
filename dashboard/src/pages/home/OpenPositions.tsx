@@ -1,3 +1,6 @@
+import { FreshnessChip } from "@/components/ui/Chips";
+import { describeFetchAge } from "@/lib/freshness";
+import { useNow } from "@/lib/useNow";
 import {
   Badge,
   Card,
@@ -9,7 +12,7 @@ import {
   Title,
 } from "@mantine/core";
 import type { PositionView } from "../../api/types";
-import { Money, Pips, Price, RelativeTime } from "../../components/ui/Numbers";
+import { Money, Pips, Price } from "../../components/ui/Numbers";
 import { pipsBetween } from "../../lib/numbers";
 import { pairLabel } from "../../lib/plainEnglish";
 
@@ -26,15 +29,21 @@ export function OpenPositions({
   positions: PositionView[] | null;
   updatedAt: string | null;
 }) {
+  const now = useNow(5_000);
   return (
     <Card data-testid="open-positions">
       <Stack gap="sm">
         <Group justify="space-between">
           <Title order={3}>Open trades</Title>
           {updatedAt && (
-            <Text size="xs" c="dimmed">
-              Updated <RelativeTime past iso={updatedAt} />
-            </Text>
+            <FreshnessChip
+              freshness={describeFetchAge(
+                updatedAt,
+                now,
+                20_000,
+                "Open trades",
+              )}
+            />
           )}
         </Group>
         {positions === null ? (

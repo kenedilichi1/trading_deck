@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it } from "vitest";
 import { preloadPages } from "@tests/support/preloadPages";
@@ -89,6 +89,29 @@ describe("Top bar balance", () => {
       expect(screen.getByTestId("header-balance")).toHaveTextContent("$200.00");
     });
     expect(screen.getByTestId("header-balance")).toHaveAttribute("data-source", "broker");
+  });
+
+  it("marks the broker balance as current with an as-of chip", async () => {
+    mockApi(
+      routes({
+        "GET /api/ctrader/account": {
+          body: { connected: true, mode: "demo", account_id: "a1", balance: "200.00", equity: "200.00", currency: "USD", open_positions: 0, error: null },
+        },
+      }),
+    );
+    renderAt(<App />, "/");
+    const balance = await screen.findByTestId("header-balance");
+    await waitFor(() => {
+      expect(balance).toHaveAttribute("data-source", "broker");
+    });
+    expect(within(balance).getByTestId("freshness")).toHaveAttribute("data-level", "fresh");
+  });
+
+  it("shows no as-of chip on a planned balance, which is not a live figure", async () => {
+    mockApi(routes({ "GET /api/overview": { body: { ...fx.overview, balance: null } } }));
+    renderAt(<App />, "/");
+    const balance = await screen.findByTestId("header-balance");
+    expect(within(balance).queryByTestId("freshness")).toBeNull();
   });
 
   it("falls back to the planned balance and says so", async () => {

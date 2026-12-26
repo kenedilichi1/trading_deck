@@ -41,12 +41,12 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     title: "Trade",
     items: [
-      { to: "/strategies", label: "Strategies", icon: IconSparkles, hint: "Pick a strategy, test it, practise it", aliases: ["/run"] },
+      { to: "/strategies", label: "Strategies", icon: IconSparkles, hint: "Pick a strategy and test it", aliases: ["/run"] },
       {
         to: "/results",
         label: "Results",
         icon: IconChartBar,
-        hint: "What each test or practice run did, and why",
+        hint: "What each test or replay did, and why",
         aliases: ["/decisions", "/journal", "/jobs"],
         keepRun: true,
       },

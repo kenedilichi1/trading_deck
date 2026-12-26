@@ -7,6 +7,8 @@ import type {
   Job,
   NewsListResponse,
 } from "@/api/types";
+import { Outlet, Route, Routes } from "react-router-dom";
+import * as ctl from "@tests/support/controlFixtures";
 import { SessionProvider } from "@/lib/session";
 import { mockApi, renderAt, SESSION_CSRF, withoutSignIn, withSession } from "@tests/support/mockApi";
 import { NewsPage } from "@/pages/News";
@@ -436,5 +438,50 @@ describe("NewsPage", () => {
     await user.upload(fileInput as HTMLInputElement, hugeFile);
 
     expect(await screen.findByText(/5 MB/i)).toBeInTheDocument();
+  });
+
+  it("shows a shock light for every currency of every allowed pair, not only the one picked", async () => {
+    const jpySummary: IntelligenceSummaryResponse = {
+      ...populatedSummary,
+      symbol: "USDJPY",
+      snapshot: {
+        ...populatedSummary.snapshot,
+        base_shock: { ...populatedSummary.snapshot.quote_shock },
+        quote_shock: {
+          currency: "JPY",
+          level: "severe",
+          reasons: ["BoJ surprise"],
+          evaluated_at: "2026-04-20T14:00:00Z",
+        },
+      },
+    };
+    const riskSettings = {
+      ...ctl.riskSettings,
+      fields: ctl.riskSettings.fields.map((f) =>
+        f.path === "allowed_pairs" ? { ...f, value: ["EURUSD", "USDJPY"] } : f,
+      ),
+    };
+    const calls = mockApi({
+      ...withoutSignIn,
+      "GET /api/intelligence/summary": (call) => ({
+        body: call.url.searchParams.get("symbol") === "USDJPY" ? jpySummary : populatedSummary,
+      }),
+      "GET /api/intelligence/news": { body: populatedNews },
+      "GET /api/intelligence/calendar": { body: populatedCalendar },
+    });
+    renderAt(
+      <SessionProvider>
+        <Routes>
+          <Route element={<Outlet context={{ riskSettings }} />}>
+            <Route path="news" element={<NewsPage />} />
+          </Route>
+        </Routes>
+      </SessionProvider>,
+      "/news",
+    );
+    const jpy = await screen.findByTestId("shock-light-JPY");
+    expect(jpy).toHaveAttribute("data-level", "severe");
+    expect(screen.getByTestId("shock-light-EUR")).toBeInTheDocument();
+    expect(calls.some((c) => c.url.searchParams.get("symbol") === "USDJPY")).toBe(true);
   });
 });

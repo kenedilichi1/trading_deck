@@ -1,3 +1,4 @@
+import { PageHeader } from "../components/ui/Layout";
 import {
   Alert,
   Badge,
@@ -26,6 +27,7 @@ import { useOutletContext } from "react-router-dom";
 import { api } from "../api/client";
 import type { ShellContext } from "../components/Shell";
 import { Empty, Loaded } from "../components/States";
+import { runWords } from "../lib/mode";
 import { shortDateTime } from "../lib/plainEnglish";
 import { SessionNotice, useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
@@ -33,7 +35,7 @@ import { useApi } from "../lib/useApi";
 const CLEAR_WORD = "CLEAR";
 
 export function SafetyPage() {
-  const { run, reloadOverview } = useOutletContext<ShellContext>();
+  const { run, reloadOverview, mode } = useOutletContext<ShellContext>();
   const { active: hasSession } = useSession();
   const [dialog, setDialog] = useState<"stop" | "resume" | null>(null);
   const [reason, setReason] = useState("");
@@ -60,7 +62,8 @@ export function SafetyPage() {
         color: "red",
         icon: <IconAlertOctagon size={16} />,
         title: "Trading stopped",
-        message: "No new trades will be placed. Open trades keep their stop-loss.",
+        message:
+          "No new trades will be placed. Open trades keep their stop-loss.",
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -102,12 +105,10 @@ export function SafetyPage() {
 
   return (
     <Stack gap="lg">
-      <Stack gap={4}>
-        <Title order={2}>Safety</Title>
-        <Text c="dimmed" size="sm">
-          Stop all trading immediately or resume when you are ready. Every action is recorded below.
-        </Text>
-      </Stack>
+      <PageHeader
+        title="Safety"
+        description="Stop all trading immediately or resume when you are ready. Every action is recorded below."
+      />
 
       <SessionNotice />
 
@@ -121,8 +122,8 @@ export function SafetyPage() {
               <Stack gap={2}>
                 <Title order={3}>No active trading run yet</Title>
                 <Text size="sm" c="dimmed">
-                  Once you start a practice run or connect the desk, the emergency stop button controls
-                  it directly here.
+                  Once you start a {runWords(mode).lower} or connect the desk,
+                  the emergency stop button controls it directly here.
                 </Text>
               </Stack>
             </Group>
@@ -133,32 +134,58 @@ export function SafetyPage() {
           {(view) => {
             if (!view) return null;
             const engaged = view.kill_switch.engaged;
-            const safetyEvents = view.events.filter((e) => e.kind.includes("kill_switch"));
+            const safetyEvents = view.events.filter((e) =>
+              e.kind.includes("kill_switch"),
+            );
 
             return (
               <>
                 <Card
                   style={{
-                    borderColor: engaged ? "var(--mantine-color-red-6)" : undefined,
+                    borderColor: engaged
+                      ? "var(--mantine-color-red-6)"
+                      : undefined,
                     borderWidth: engaged ? 2 : 1,
                   }}
                 >
                   <Stack gap="lg">
-                    <Group justify="space-between" align="center" wrap="wrap" gap="md">
+                    <Group
+                      justify="space-between"
+                      align="center"
+                      wrap="wrap"
+                      gap="md"
+                    >
                       <Group gap="sm">
-                        <ThemeIcon size={48} radius="xl" color={engaged ? "red" : "teal"} variant="light">
-                          {engaged ? <IconAlertOctagon size={26} /> : <IconShieldCheck size={26} />}
+                        <ThemeIcon
+                          size={48}
+                          radius="xl"
+                          color={engaged ? "red" : "teal"}
+                          variant="light"
+                        >
+                          {engaged ? (
+                            <IconAlertOctagon size={26} />
+                          ) : (
+                            <IconShieldCheck size={26} />
+                          )}
                         </ThemeIcon>
                         <Stack gap={2}>
                           <Group gap="xs">
-                            <Title order={3}>{engaged ? "Trading is stopped" : "Trading is active"}</Title>
-                            <Badge color={engaged ? "red" : "teal"} variant="light">
+                            <Title order={3}>
+                              {engaged
+                                ? "Trading is stopped"
+                                : "Trading is active"}
+                            </Title>
+                            <Badge
+                              color={engaged ? "red" : "teal"}
+                              variant="light"
+                            >
                               {engaged ? "Stopped" : "Ready"}
                             </Badge>
                           </Group>
                           <Text size="sm" c="dimmed">
                             {engaged
-                              ? view.kill_switch.reason ?? "Paused by the emergency stop."
+                              ? (view.kill_switch.reason ??
+                                "Paused by the emergency stop.")
                               : "The emergency stop is ready whenever you need it."}
                           </Text>
                         </Stack>
@@ -196,8 +223,9 @@ export function SafetyPage() {
 
                     <Alert color={engaged ? "red" : "gray"} variant="light">
                       <Text size="sm">
-                        <strong>What &ldquo;stopped&rdquo; means:</strong> No new trades. Open trades
-                        keep their stop-loss so they stay protected.
+                        <strong>What &ldquo;stopped&rdquo; means:</strong> No
+                        new trades. Open trades keep their stop-loss so they
+                        stay protected.
                       </Text>
                     </Alert>
                   </Stack>
@@ -222,9 +250,13 @@ export function SafetyPage() {
                                 <Badge
                                   size="xs"
                                   variant="light"
-                                  color={e.kind.includes("engaged") ? "red" : "teal"}
+                                  color={
+                                    e.kind.includes("engaged") ? "red" : "teal"
+                                  }
                                 >
-                                  {e.kind.includes("engaged") ? "Stopped" : "Resumed"}
+                                  {e.kind.includes("engaged")
+                                    ? "Stopped"
+                                    : "Resumed"}
                                 </Badge>
                                 <Text size="sm">{e.detail}</Text>
                               </Group>
@@ -257,20 +289,25 @@ export function SafetyPage() {
             • Every trade must have a stop-loss order.
           </Text>
           <Text size="xs" c="dimmed">
-            • Live trading mode cannot be turned on from the dashboard.
+            • Whether the desk trades real money is set by hand, never from the dashboard.
           </Text>
           <Text size="xs" c="dimmed">
-            • Daily, weekly, and total drawdown limits stop new trades automatically.
+            • Daily, weekly, and total drawdown limits stop new trades
+            automatically.
           </Text>
         </Stack>
       </Card>
 
       {/* Stop dialog */}
-      <Modal opened={dialog === "stop"} onClose={close} title="Stop all trading?">
+      <Modal
+        opened={dialog === "stop"}
+        onClose={close}
+        title="Stop all trading?"
+      >
         <Stack gap="md">
           <Text size="sm">
-            No new trades will be placed. Any open trades keep their stop-loss. You can resume later
-            from this page.
+            No new trades will be placed. Any open trades keep their stop-loss.
+            You can resume later from this page.
           </Text>
           <TextInput
             label="Reason (optional)"
@@ -305,10 +342,15 @@ export function SafetyPage() {
       </Modal>
 
       {/* Resume dialog */}
-      <Modal opened={dialog === "resume"} onClose={close} title="Resume trading?">
+      <Modal
+        opened={dialog === "resume"}
+        onClose={close}
+        title="Resume trading?"
+      >
         <Stack gap="md">
           <Text size="sm">
-            The desk will be allowed to place new trades again. Make sure you know why it was stopped.
+            The desk will be allowed to place new trades again. Make sure you
+            know why it was stopped.
           </Text>
           <TextInput
             label={`Type ${CLEAR_WORD} to confirm`}

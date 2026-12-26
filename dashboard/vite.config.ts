@@ -27,5 +27,8 @@ export default defineConfig({
     include: ["tests/**/*.test.{ts,tsx}"],
     setupFiles: ["./tests/support/setup.ts"],
     css: false,
+    // Pages load on demand; App-level tests preload them in beforeAll (tests/support/preloadPages.ts).
+    testTimeout: 15_000,
+    hookTimeout: 60_000,
   },
 });

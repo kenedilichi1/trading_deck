@@ -29,7 +29,7 @@ export function nextHighImpact(
 
 export function NextEvent({ event }: { event: CalendarEventView | null }) {
   return (
-    <Card data-testid="next-event">
+    <Card data-testid="next-event" h="100%">
       <Stack gap={6}>
         <Text size="sm" c="dimmed" fw={500}>
           Next big news event
@@ -102,7 +102,7 @@ export function CurrencyShocks({
   pair: string;
 }) {
   return (
-    <Card data-testid="currency-shocks">
+    <Card data-testid="currency-shocks" h="100%">
       <Stack gap="sm">
         <Group justify="space-between">
           <Title order={4}>News shock · {pair}</Title>

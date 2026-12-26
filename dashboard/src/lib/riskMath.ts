@@ -32,7 +32,7 @@ export const RISK_PRESETS: readonly RiskPreset[] = [
   {
     id: "careful",
     name: "Careful",
-    tagline: "Balanced limits that let most small-account demo trades through.",
+    tagline: "Balanced limits that let most small-account trades through.",
     perTradePct: 2,
     dailyPct: 5,
     weeklyPct: 8,
@@ -211,7 +211,7 @@ export function strategyTradeability(
     return {
       status: "trading_off",
       label: "Trading is turned off",
-      explanation: "Go to My money & risk → Advanced and turn trading on before running live or practice trades.",
+      explanation: "Go to My money & risk → Advanced and turn trading on before the desk can place any trades.",
     };
   }
   if (riskPct === null || riskPct <= 0) {

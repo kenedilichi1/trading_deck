@@ -1,3 +1,5 @@
+import { Money } from "@/components/ui/Numbers";
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
   Badge,
@@ -25,25 +27,39 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useState } from "react";
+import type { AccountMode } from "../api/types";
+import { runWords } from "../lib/mode";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { api } from "../api/client";
 import type { StrategyEntry } from "../api/types";
 import { HelpTip } from "../components/HelpTip";
 import type { ShellContext } from "../components/Shell";
 import { Empty, Loaded } from "../components/States";
-import { GLOSSARY, pairLabel, shortDate, strategyMeta, timeframeWords } from "../lib/plainEnglish";
+import {
+  GLOSSARY,
+  pairLabel,
+  shortDate,
+  strategyMeta,
+  timeframeWords,
+} from "../lib/plainEnglish";
 import { usePreferences } from "../lib/preferences";
-import { formatDollars, readNumericField, strategyTradeability } from "../lib/riskMath";
+import {
+  formatDollars,
+  readNumericField,
+  strategyTradeability,
+} from "../lib/riskMath";
 import { SessionNotice, useSession } from "../lib/session";
 import { useApi } from "../lib/useApi";
 
 function RunStrategyModal({
   mode,
+  accountMode,
   strategy,
   defaultBalance,
   onClose,
 }: {
   mode: "backtest" | "replay";
+  accountMode: AccountMode;
   strategy: StrategyEntry;
   defaultBalance: number;
   onClose: () => void;
@@ -56,17 +72,21 @@ function RunStrategyModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const meta = strategyMeta(strategy.name);
+  const words = runWords(accountMode);
 
   const dataApi = useApi(() => api.dataStatus(pair), `modal-data:${pair}`);
   const storedRange =
     dataApi.state.status === "ready"
-      ? dataApi.state.data.timeframes.find((t) => t.timeframe === strategy.timeframe && t.bars > 0) ??
-        dataApi.state.data.timeframes.find((t) => t.bars > 0)
+      ? (dataApi.state.data.timeframes.find(
+          (t) => t.timeframe === strategy.timeframe && t.bars > 0,
+        ) ?? dataApi.state.data.timeframes.find((t) => t.bars > 0))
       : undefined;
   const noData = dataApi.state.status === "ready" && storedRange === undefined;
 
-  const defaultStart = mode === "replay" ? (storedRange?.first_time?.slice(0, 10) ?? "") : "";
-  const defaultEnd = mode === "replay" ? (storedRange?.last_time?.slice(0, 10) ?? "") : "";
+  const defaultStart =
+    mode === "replay" ? (storedRange?.first_time?.slice(0, 10) ?? "") : "";
+  const defaultEnd =
+    mode === "replay" ? (storedRange?.last_time?.slice(0, 10) ?? "") : "";
   const effectiveStart = start || defaultStart;
   const effectiveEnd = end || defaultEnd;
 
@@ -103,7 +123,7 @@ function RunStrategyModal({
         });
         notifications.show({
           color: "indigo",
-          title: `Starting practice run`,
+          title: `Starting ${words.lower}`,
           message: `${meta.title} is replaying ${pairLabel(pair)} with ${formatDollars(Number(balance))}.`,
         });
       }
@@ -120,17 +140,25 @@ function RunStrategyModal({
     <Modal
       opened
       onClose={onClose}
-      title={mode === "backtest" ? `Test ${meta.title} on history` : `Practice run: ${meta.title}`}
+      title={
+        mode === "backtest"
+          ? `Test ${meta.title} on history`
+          : `${words.title}: ${meta.title}`
+      }
     >
       <Stack gap="md">
         <Text size="sm" c="dimmed">
           {mode === "backtest"
             ? "Runs quickly on saved price history to show if this idea made or lost money."
-            : "Simulates the entire trading desk bar-by-bar—including every safety check and decision reason—using fake money."}
+            : `Replays the entire trading desk bar by bar, including every safety check and decision reason. ${accountMode === "demo" ? "It uses fake money." : "It places no orders and never touches your account."}`}
         </Text>
 
         {noData ? (
-          <Alert color="yellow" variant="light" title={`No ${pairLabel(pair)} price data yet`}>
+          <Alert
+            color="yellow"
+            variant="light"
+            title={`No ${pairLabel(pair)} price data yet`}
+          >
             <Stack gap="xs">
               <Text size="xs">
                 Download price history before testing this strategy.
@@ -151,9 +179,11 @@ function RunStrategyModal({
           storedRange?.first_time &&
           storedRange.last_time && (
             <Text size="xs" c="dimmed">
-              Saved {pairLabel(pair)} data: {shortDate(storedRange.first_time)} to{" "}
-              {shortDate(storedRange.last_time)}
-              {mode === "backtest" ? " — leave dates blank to test all of it." : "."}
+              Saved {pairLabel(pair)} data: {shortDate(storedRange.first_time)}{" "}
+              to {shortDate(storedRange.last_time)}
+              {mode === "backtest"
+                ? " — leave dates blank to test all of it."
+                : "."}
             </Text>
           )
         )}
@@ -171,7 +201,7 @@ function RunStrategyModal({
           data={strategy.pairs.map((p) => ({ value: p, label: pairLabel(p) }))}
         />
 
-        <Group grow>
+        <Group grow wrap="wrap">
           <TextInput
             label={mode === "backtest" ? "Start date (optional)" : "Start date"}
             type="date"
@@ -192,7 +222,7 @@ function RunStrategyModal({
 
         {mode === "replay" && (
           <NumberInput
-            label="Practice starting balance (USD)"
+            label={words.balanceLabel}
             prefix="$"
             min={1}
             thousandSeparator=","
@@ -215,13 +245,22 @@ function RunStrategyModal({
           </Button>
           <Button
             loading={busy}
-            disabled={noData || (mode === "replay" && (!effectiveStart || !effectiveEnd))}
-            leftSection={mode === "backtest" ? <IconFlask size={16} /> : <IconPlayerPlay size={16} />}
+            disabled={
+              noData ||
+              (mode === "replay" && (!effectiveStart || !effectiveEnd))
+            }
+            leftSection={
+              mode === "backtest" ? (
+                <IconFlask size={16} />
+              ) : (
+                <IconPlayerPlay size={16} />
+              )
+            }
             onClick={() => {
               void submit();
             }}
           >
-            {mode === "backtest" ? "Start test" : "Start practice run"}
+            {mode === "backtest" ? "Start test" : `Start ${words.lower}`}
           </Button>
         </Group>
       </Stack>
@@ -232,17 +271,24 @@ function RunStrategyModal({
 export function StrategiesPage() {
   const navigate = useNavigate();
   const { active: hasSession } = useSession();
-  const { riskSettings } = useOutletContext<ShellContext>();
+  const { riskSettings, mode } = useOutletContext<ShellContext>();
   const { balance } = usePreferences();
   const { state } = useApi(api.strategies, "strategies");
 
-  const [modal, setModal] = useState<{ mode: "backtest" | "replay"; entry: StrategyEntry } | null>(null);
+  const [modal, setModal] = useState<{
+    mode: "backtest" | "replay";
+    entry: StrategyEntry;
+  } | null>(null);
   const [validating, setValidating] = useState(false);
 
-  const riskPct = riskSettings?.valid ? readNumericField(riskSettings.fields, "per_trade.risk_pct") : null;
+  const riskPct = riskSettings?.valid
+    ? readNumericField(riskSettings.fields, "per_trade.risk_pct")
+    : null;
   const leverageSet =
     riskSettings?.valid === true &&
-    !riskSettings.fields.some((f) => f.path === "leverage.max_leverage" && f.value === null);
+    !riskSettings.fields.some(
+      (f) => f.path === "leverage.max_leverage" && f.value === null,
+    );
 
   const validateAll = async () => {
     setValidating(true);
@@ -266,29 +312,27 @@ export function StrategiesPage() {
 
   return (
     <Stack gap="lg">
-      <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
-        <Stack gap={4}>
-          <Group gap={6}>
-            <Title order={2}>Strategies</Title>
-            <HelpTip text={GLOSSARY.backtest} label="What is a history test?" />
-          </Group>
-          <Text c="dimmed" size="sm">
-            Pick an idea to test on past prices or run in a full practice simulation.
-          </Text>
-        </Stack>
-        <Button
-          variant="light"
-          size="sm"
-          leftSection={<IconRefresh size={16} />}
-          loading={validating}
-          disabled={!hasSession}
-          onClick={() => {
-            void validateAll();
-          }}
-        >
-          Check all strategies
-        </Button>
-      </Group>
+      <PageHeader
+        title="Strategies"
+        description={`Pick an idea to test on past prices or replay in a full ${runWords(mode).lower}.`}
+        badge={
+          <HelpTip text={GLOSSARY.backtest} label="What is a history test?" />
+        }
+        actions={
+          <Button
+            variant="light"
+            size="sm"
+            leftSection={<IconRefresh size={16} />}
+            loading={validating}
+            disabled={!hasSession}
+            onClick={() => {
+              void validateAll();
+            }}
+          >
+            Check all strategies
+          </Button>
+        }
+      />
 
       <SessionNotice />
 
@@ -302,13 +346,19 @@ export function StrategiesPage() {
                 void navigate("/get-started");
               }}
             >
-              Add a strategy file to strategies/inbox or check that the starter baselines are present.
+              Add a strategy file to strategies/inbox or check that the starter
+              baselines are present.
             </Empty>
           ) : (
             <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
               {data.strategies.map((entry) => {
                 const meta = strategyMeta(entry.name);
-                const tradeability = strategyTradeability(balance, riskPct, leverageSet, meta.stopPips);
+                const tradeability = strategyTradeability(
+                  balance,
+                  riskPct,
+                  leverageSet,
+                  meta.stopPips,
+                );
                 const latest = entry.latest_backtest;
                 const badgeColor =
                   tradeability.status === "ready"
@@ -321,25 +371,41 @@ export function StrategiesPage() {
                   <Card key={entry.path} aria-label={entry.name ?? entry.path}>
                     <Stack gap="sm" h="100%" justify="space-between">
                       <Stack gap="xs">
-                        <Group justify="space-between" align="flex-start" wrap="nowrap">
+                        <Group
+                          justify="space-between"
+                          align="flex-start"
+                          wrap="nowrap"
+                        >
                           <Stack gap={2}>
                             <Group gap="xs">
                               <Title order={4}>{meta.title}</Title>
                               {meta.recommended && (
-                                <Badge size="xs" variant="light" color="indigo" leftSection={<IconSparkles size={10} />}>
+                                <Badge
+                                  size="xs"
+                                  variant="light"
+                                  color="indigo"
+                                  leftSection={<IconSparkles size={10} />}
+                                >
                                   Starter pick
                                 </Badge>
                               )}
                             </Group>
                             <Text size="xs" c="dimmed">
-                              {entry.pairs.map(pairLabel).join(", ")} · {timeframeWords(entry.timeframe)}
+                              {entry.pairs.map(pairLabel).join(", ")} ·{" "}
+                              {timeframeWords(entry.timeframe)}
                             </Text>
                           </Stack>
                           <Badge
                             size="xs"
                             variant="light"
                             color={entry.ok ? "teal" : "red"}
-                            leftSection={entry.ok ? <IconCheck size={11} /> : <IconX size={11} />}
+                            leftSection={
+                              entry.ok ? (
+                                <IconCheck size={11} />
+                              ) : (
+                                <IconX size={11} />
+                              )
+                            }
                           >
                             {entry.ok ? "Ready" : "Needs fix"}
                           </Badge>
@@ -354,48 +420,54 @@ export function StrategiesPage() {
                         )}
 
                         <Group gap="xs" wrap="wrap">
-                          <Tooltip label={tradeability.explanation} multiline w={260} withArrow>
+                          <Tooltip
+                            label={tradeability.explanation}
+                            multiline
+                            w={260}
+                            withArrow
+                          >
                             <Badge size="sm" variant="dot" color={badgeColor}>
                               {tradeability.label}
                             </Badge>
                           </Tooltip>
                           <Text size="xs" c="dimmed">
-                            Typical stop: {meta.stopPips[0]}–{meta.stopPips[1]} pips
+                            Typical stop: {meta.stopPips[0]}–{meta.stopPips[1]}{" "}
+                            pips
                           </Text>
                         </Group>
 
-                        <Card p="xs" radius="sm" bg="var(--mantine-color-default-hover)" withBorder={false}>
+                        <Card
+                          p="xs"
+                          radius="sm"
+                          bg="var(--mantine-color-default-hover)"
+                          withBorder={false}
+                        >
                           {latest ? (
                             <Group justify="space-between" wrap="wrap" gap="xs">
                               <Text size="xs" c="dimmed">
                                 Last test ({pairLabel(latest.pair)}):
                               </Text>
-                              <Text
-                                size="xs"
-                                fw={600}
-                                className={
-                                  latest.metrics.net_pnl > 0
-                                    ? "gain"
-                                    : latest.metrics.net_pnl < 0
-                                      ? "loss"
-                                      : ""
-                                }
-                              >
-                                {formatDollars(latest.metrics.net_pnl, { signed: true, exact: true })} ·{" "}
-                                {latest.metrics.trades} {latest.metrics.trades === 1 ? "trade" : "trades"}
+                              <Text size="xs" fw={600}>
+                                <Money value={latest.metrics.net_pnl} signed />{" "}
+                                · {latest.metrics.trades}{" "}
+                                {latest.metrics.trades === 1
+                                  ? "trade"
+                                  : "trades"}
                               </Text>
                             </Group>
                           ) : (
                             <Text size="xs" c="dimmed">
-                              Not tested yet — run a history test to see how it performs.
+                              Not tested yet — run a history test to see how it
+                              performs.
                             </Text>
                           )}
                         </Card>
                       </Stack>
 
                       <Stack gap="xs">
-                        <Group grow>
+                        <Group grow wrap="wrap">
                           <Button
+                            miw="max-content"
                             variant="filled"
                             disabled={!hasSession || !entry.ok}
                             leftSection={<IconFlask size={16} />}
@@ -406,6 +478,7 @@ export function StrategiesPage() {
                             Test on history
                           </Button>
                           <Button
+                            miw="max-content"
                             variant="light"
                             disabled={!hasSession || !entry.ok}
                             leftSection={<IconPlayerPlay size={16} />}
@@ -413,11 +486,11 @@ export function StrategiesPage() {
                               setModal({ mode: "replay", entry });
                             }}
                           >
-                            Practice run
+                            {runWords(mode).title}
                           </Button>
                         </Group>
                         {entry.name && (
-                          <Group grow>
+                          <Group grow wrap="wrap">
                             <Button
                               variant="subtle"
                               size="xs"
@@ -426,7 +499,9 @@ export function StrategiesPage() {
                                 const params = new URLSearchParams({
                                   strategy: entry.name ?? "",
                                   symbol: entry.pairs[0] ?? "EURUSD",
-                                  ...(entry.timeframe ? { timeframe: entry.timeframe } : {}),
+                                  ...(entry.timeframe
+                                    ? { timeframe: entry.timeframe }
+                                    : {}),
                                 });
                                 void navigate(`/charts?${params.toString()}`);
                               }}
@@ -462,6 +537,7 @@ export function StrategiesPage() {
       {modal && (
         <RunStrategyModal
           mode={modal.mode}
+          accountMode={mode}
           strategy={modal.entry}
           defaultBalance={balance}
           onClose={() => {
