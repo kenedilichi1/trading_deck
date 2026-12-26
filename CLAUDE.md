@@ -45,7 +45,7 @@ src/desk/          the Python package (src layout), one folder per bounded conte
   entrypoints/     cli/ (the `desk` command), api/ (FastAPI: routes/, jobs/), runners/ (use cases both call). The only place that wires adapters together
   each context:    domain/ (pure, no I/O) · application/ (use cases, ports) · infrastructure/ (adapters)
 tests/             mirrors src/desk/ (tests/trading/domain/ tests src/desk/trading/domain/ ...); factories.py builds valid records
-dashboard/         React + lightweight-charts (M3)
+dashboard/         React + lightweight-charts (src/ is the app; tests/ mirrors src/, with shared helpers in tests/support/; no test files under src/)
 runtime/           gitignored: SQLite DB, logs, kill flag
 data/              gitignored: market data (Parquet)
 docs/              PLAN.md, ROADMAP.md, runbooks

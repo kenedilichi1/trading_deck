@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pipsBetween, pipSize, relativeTime, splitPrice } from "./numbers";
+import { pipsBetween, pipSize, relativeTime, splitPrice } from "@/lib/numbers";
 
 describe("pipSize", () => {
   it("is 0.0001 for most pairs and 0.01 for yen pairs", () => {

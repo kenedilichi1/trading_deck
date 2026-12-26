@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { renderAt } from "../../test/mockApi";
-import { Money, Pips, Price, RelativeTime } from "./Numbers";
+import { renderAt } from "@tests/support/mockApi";
+import { Money, Pips, Price, RelativeTime } from "@/components/ui/Numbers";
 
 describe("Money", () => {
   it("shows a loss in red with a down arrow and a real minus sign", () => {

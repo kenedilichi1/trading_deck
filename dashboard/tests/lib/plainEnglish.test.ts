@@ -8,7 +8,7 @@ import {
   spanWords,
   strategyMeta,
   timeframeWords,
-} from "./plainEnglish";
+} from "@/lib/plainEnglish";
 
 describe("plainEnglish", () => {
   it("translates strategy names, pairs, and timeframes", () => {

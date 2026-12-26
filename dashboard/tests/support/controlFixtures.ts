@@ -6,7 +6,7 @@ import type {
   RiskSettingsView,
   SettingField,
   StrategiesView,
-} from "../api/types";
+} from "@/api/types";
 
 export const metrics: Metrics = {
   net_pnl: 123.4,

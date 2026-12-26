@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { renderAt } from "../../test/mockApi";
-import { FreshnessChip, StatusChip } from "./Chips";
+import { renderAt } from "@tests/support/mockApi";
+import { FreshnessChip, StatusChip } from "@/components/ui/Chips";
 
 describe("StatusChip", () => {
   it("names the state in words, not only colour", () => {

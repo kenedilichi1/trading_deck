@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { renderAt } from "../../test/mockApi";
-import { PageHeader, Stat } from "./Layout";
+import { renderAt } from "@tests/support/mockApi";
+import { PageHeader, Stat } from "@/components/ui/Layout";
 
 describe("PageHeader", () => {
   it("has one h1 with the description and actions beside it", () => {

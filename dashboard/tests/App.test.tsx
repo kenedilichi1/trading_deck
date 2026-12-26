@@ -1,12 +1,12 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it } from "vitest";
-import { preloadPages } from "./test/preloadPages";
-import { App } from "./App";
-import type { ReportDetail, ReportSummary } from "./api/types";
-import * as ctl from "./test/controlFixtures";
-import * as fx from "./test/fixtures";
-import { mockApi, renderAt, withoutSignIn } from "./test/mockApi";
+import { preloadPages } from "@tests/support/preloadPages";
+import { App } from "@/App";
+import type { ReportDetail, ReportSummary } from "@/api/types";
+import * as ctl from "@tests/support/controlFixtures";
+import * as fx from "@tests/support/fixtures";
+import { mockApi, renderAt, withoutSignIn } from "@tests/support/mockApi";
 
 const reportSummary: ReportSummary = {
   id: "london_breakout-EURUSD-20240401T000000Z",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CalendarEventView, NewsItemView } from "../api/types";
-import { eventMarkers } from "./chartEvents";
+import type { CalendarEventView, NewsItemView } from "@/api/types";
+import { eventMarkers } from "@/lib/chartEvents";
 
 const bars = [
   { time: "2026-12-22T10:00:00Z" },

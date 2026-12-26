@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sessionBands, sessionOf } from "./sessions";
+import { sessionBands, sessionOf } from "@/lib/sessions";
 
 describe("sessionOf (UTC hours)", () => {
   it("labels the forex sessions", () => {

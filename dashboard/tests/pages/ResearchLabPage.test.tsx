@@ -2,8 +2,8 @@ import { MantineProvider } from "@mantine/core";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type ResearchStressResponse } from "../api/client";
-import { ResearchLabPage } from "./ResearchLabPage";
+import { api, type ResearchStressResponse } from "@/api/client";
+import { ResearchLabPage } from "@/pages/ResearchLabPage";
 
 const SAMPLE: ResearchStressResponse = {
   symbol: "EURUSD",

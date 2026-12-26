@@ -6,10 +6,10 @@ import type {
   IntelligenceSummaryResponse,
   Job,
   NewsListResponse,
-} from "../api/types";
-import { SessionProvider } from "../lib/session";
-import { mockApi, renderAt, SESSION_CSRF, withoutSignIn, withSession } from "../test/mockApi";
-import { NewsPage } from "./News";
+} from "@/api/types";
+import { SessionProvider } from "@/lib/session";
+import { mockApi, renderAt, SESSION_CSRF, withoutSignIn, withSession } from "@tests/support/mockApi";
+import { NewsPage } from "@/pages/News";
 
 const emptySummary: IntelligenceSummaryResponse = {
   symbol: "EURUSD",

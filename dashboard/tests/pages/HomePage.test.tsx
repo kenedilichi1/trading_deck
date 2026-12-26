@@ -1,14 +1,14 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
-import { App } from "../App";
+import { App } from "@/App";
 import type {
   CalendarEventView,
   IntelligenceSummaryResponse,
-} from "../api/types";
-import * as ctl from "../test/controlFixtures";
-import * as fx from "../test/fixtures";
-import { mockApi, renderAt, withoutSignIn } from "../test/mockApi";
-import { preloadPages } from "../test/preloadPages";
+} from "@/api/types";
+import * as ctl from "@tests/support/controlFixtures";
+import * as fx from "@tests/support/fixtures";
+import { mockApi, renderAt, withoutSignIn } from "@tests/support/mockApi";
+import { preloadPages } from "@tests/support/preloadPages";
 
 beforeAll(async () => {
   await preloadPages();
