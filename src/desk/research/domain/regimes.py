@@ -7,6 +7,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from desk.market_data.domain.bars import to_utc
 from desk.research.domain.result import Trade
 from desk.shared.domain.record import Record
 from desk.strategies.domain.indicators import adx, atr
@@ -121,8 +122,7 @@ def compute_regime_breakdown(
         .to_numpy(dtype=np.float64)
     )
 
-    idx = pd.DatetimeIndex(bars.index)
-    idx_utc = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    idx_utc = to_utc(pd.DatetimeIndex(bars.index))
     pos_by_time: dict[pd.Timestamp, int] = {ts: i for i, ts in enumerate(idx_utc)}
 
     for trade in trades:
@@ -130,8 +130,7 @@ def compute_regime_breakdown(
         grouped[("session", session_bucket)].append(trade)
 
         ts = pd.Timestamp(trade.signal_time)
-        ts_utc = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
-        bar_pos = pos_by_time.get(ts_utc)
+        bar_pos = pos_by_time.get(to_utc(ts))
         if bar_pos is None:
             continue
 

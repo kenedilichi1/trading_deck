@@ -12,6 +12,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from desk.market_data.domain.bars import to_utc
 from desk.shared.domain.record import Record
 from desk.shared.domain.time import iso_utc
 from desk.strategies.domain.indicators import (
@@ -168,8 +169,7 @@ def _asian_range(b: _Bars, p: Params) -> list[OverlaySeries]:
     buffer_pips = float(p.get("buffer_pips", 0))
     buf = buffer_pips * 0.0001
 
-    idx = pd.DatetimeIndex(b.frame.index)
-    idx = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    idx = to_utc(pd.DatetimeIndex(b.frame.index))
     hhmm = idx.strftime("%H:%M")
     dates = idx.date
 
