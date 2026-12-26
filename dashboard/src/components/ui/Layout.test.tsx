@@ -5,8 +5,16 @@ import { PageHeader, Stat } from "./Layout";
 
 describe("PageHeader", () => {
   it("has one h1 with the description and actions beside it", () => {
-    renderAt(<PageHeader title="Charts" description="Prices" actions={<button>Go</button>} />);
-    expect(screen.getByRole("heading", { level: 1, name: "Charts" })).toBeInTheDocument();
+    renderAt(
+      <PageHeader
+        title="Charts"
+        description="Prices"
+        actions={<button>Go</button>}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Charts" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Prices")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Go" })).toBeInTheDocument();
   });

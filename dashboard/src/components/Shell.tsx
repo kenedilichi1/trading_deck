@@ -47,6 +47,8 @@ export interface ShellContext {
   runs: RunInfo[];
   run: string | null;
   overview: Overview | null;
+  /** When the overview last arrived (ISO), for "updated 5 s ago" labels. */
+  overviewUpdatedAt: string | null;
   riskSettings: RiskSettingsView | null;
   deskStatus: DeskStatus;
   deskStatusText: string;
@@ -420,6 +422,7 @@ export function Shell() {
                     runs,
                     run: selectedRun,
                     overview,
+                  overviewUpdatedAt: overviewApi.updatedAt,
                     riskSettings,
                     deskStatus: status,
                     deskStatusText: text,

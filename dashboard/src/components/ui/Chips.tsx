@@ -12,12 +12,22 @@ export type DeskStatusKind = "ready" | "attention" | "stopped";
 
 const STATUS = {
   ready: { color: "teal", label: "Ready", Icon: IconCircleCheck },
-  attention: { color: "yellow", label: "Needs attention", Icon: IconAlertTriangle },
+  attention: {
+    color: "yellow",
+    label: "Needs attention",
+    Icon: IconAlertTriangle,
+  },
   stopped: { color: "red", label: "Stopped", Icon: IconAlertOctagon },
 } as const;
 
 /** The desk's status light. The icon shape differs per state, so it never relies on colour. */
-export function StatusChip({ status, label }: { status: DeskStatusKind; label?: string }) {
+export function StatusChip({
+  status,
+  label,
+}: {
+  status: DeskStatusKind;
+  label?: string;
+}) {
   const { color, label: defaultLabel, Icon } = STATUS[status];
   return (
     <Badge

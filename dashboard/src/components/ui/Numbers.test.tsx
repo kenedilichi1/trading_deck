@@ -72,10 +72,28 @@ describe("Pips", () => {
 
 describe("RelativeTime", () => {
   it("says how long ago and keeps the exact time as a tooltip", () => {
-    renderAt(<RelativeTime iso="2026-12-26T09:45:00Z" now={new Date("2026-12-26T10:00:00Z")} />);
+    renderAt(
+      <RelativeTime
+        iso="2026-12-26T09:45:00Z"
+        now={new Date("2026-12-26T10:00:00Z")}
+      />,
+    );
     const el = screen.getByText("15 min ago");
-    expect(el.closest("time")).toHaveAttribute("dateTime", "2026-12-26T09:45:00Z");
+    expect(el.closest("time")).toHaveAttribute(
+      "dateTime",
+      "2026-12-26T09:45:00Z",
+    );
     expect(el.closest("time")).toHaveAttribute("title", "26 Dec 09:45 UTC");
+  });
+  it("never shows a countdown for something that already happened (clock skew)", () => {
+    renderAt(
+      <RelativeTime
+        past
+        iso="2026-12-26T10:00:20Z"
+        now={new Date("2026-12-26T10:00:00Z")}
+      />,
+    );
+    expect(screen.getByText("just now")).toBeInTheDocument();
   });
   it("shows a dash for no time", () => {
     renderAt(<RelativeTime iso={null} />);

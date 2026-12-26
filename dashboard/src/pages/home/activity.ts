@@ -1,0 +1,55 @@
+import type { Job, ReportSummary } from "../../api/types";
+import { JOB_PLAIN_NAME } from "../../components/ActivityMonitor";
+import { pairLabel, spanWords, strategyMeta } from "../../lib/plainEnglish";
+import { formatDollars } from "../../lib/riskMath";
+
+const dollars = (n: number) => formatDollars(Math.abs(n), { exact: true });
+const outcome = (n: number) =>
+  n >= 0 ? `made ${dollars(n)}` : `lost ${dollars(n)}`;
+
+/** One plain sentence for a finished or running job. */
+export function activitySentence(job: Job): string {
+  const name = JOB_PLAIN_NAME[job.kind];
+  if (job.kind === "data_fetch" && job.result?.kind === "data_fetch") {
+    const r = job.result;
+    return `Downloaded ${pairLabel(r.symbol)} (${r.fetched.length} days)${r.failed.length === 0 ? " ✓" : `, ${r.failed.length} failed`}`;
+  }
+  if (job.kind === "backtest" && job.result?.kind === "backtest") {
+    const first = job.result.runs[0];
+    if (first)
+      return `Test of ${strategyMeta(first.strategy).title} finished: ${outcome(first.metrics.net_pnl)}`;
+  }
+  if (job.kind === "replay" && job.result?.kind === "replay") {
+    return `Practice run of ${strategyMeta(job.result.strategy).title} finished: ${outcome(Number(job.result.net_pnl))}`;
+  }
+  if (job.status === "running") return `${name} is running…`;
+  if (job.status === "failed") return `${name} stopped with an error`;
+  if (job.status === "done") return `${name} finished ✓`;
+  return `${name} (${job.status})`;
+}
+
+export function latestResult(
+  reports: ReportSummary[],
+  runsCount: number,
+): { pnl: number | null; text: string | null; caption: string } {
+  const latest = reports[0];
+  if (latest) {
+    return {
+      pnl: latest.metrics.net_pnl,
+      text: null,
+      caption: `${strategyMeta(latest.strategy).title} · ${spanWords(latest.first_bar, latest.last_bar)}`,
+    };
+  }
+  if (runsCount > 0) {
+    return {
+      pnl: null,
+      text: `${runsCount} run${runsCount === 1 ? "" : "s"}`,
+      caption: "Open Results to inspect",
+    };
+  }
+  return {
+    pnl: null,
+    text: "None yet",
+    caption: "Run your first strategy test",
+  };
+}

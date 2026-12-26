@@ -45,7 +45,9 @@ export function Money({
       data-tone={shown}
       style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
     >
-      {shown !== "neutral" && <Arrow size="1em" stroke={2.4} aria-label={shown} role="img" />}
+      {shown !== "neutral" && (
+        <Arrow size="1em" stroke={2.4} aria-label={shown} role="img" />
+      )}
       {text}
     </span>
   );
@@ -74,7 +76,10 @@ export function Price({
     <span className="num" data-testid="price">
       {head}
       {pipette !== "" && (
-        <span data-testid="price-pipette" style={{ fontSize: "0.72em", opacity: 0.85 }}>
+        <span
+          data-testid="price-pipette"
+          style={{ fontSize: "0.72em", opacity: 0.85 }}
+        >
           {pipette}
         </span>
       )}
@@ -83,7 +88,13 @@ export function Price({
 }
 
 /** A distance in pips, signed. */
-export function Pips({ value }: { value: number | null }) {
+export function Pips({
+  value,
+  unsigned = false,
+}: {
+  value: number | null;
+  unsigned?: boolean;
+}) {
   if (value === null || !Number.isFinite(value)) {
     return (
       <span className="num" data-testid="pips">
@@ -92,7 +103,7 @@ export function Pips({ value }: { value: number | null }) {
     );
   }
   const text = Math.abs(value).toFixed(1);
-  const sign = value < 0 ? "−" : value > 0 ? "+" : "";
+  const sign = value < 0 ? "−" : value > 0 && !unsigned ? "+" : "";
   return (
     <span className="num" data-testid="pips">
       {sign}
@@ -101,7 +112,20 @@ export function Pips({ value }: { value: number | null }) {
   );
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 export function utcLabel(iso: string): string {
   const d = new Date(iso);
@@ -111,12 +135,26 @@ export function utcLabel(iso: string): string {
 }
 
 /** "15 min ago" or "in 2 h", with the exact UTC time as a tooltip. Updates on its own. */
-export function RelativeTime({ iso, now }: { iso: string | null; now?: Date }) {
+export function RelativeTime({
+  iso,
+  now,
+  past = false,
+}: {
+  iso: string | null;
+  now?: Date;
+  /** The moment has already happened, so a slightly-ahead clock reads "just now", not a countdown. */
+  past?: boolean;
+}) {
   const tick = useNow(30_000);
   if (iso === null) return <span>{MISSING}</span>;
   return (
     <time dateTime={iso} title={utcLabel(iso)}>
-      {relativeTime(iso, now ?? tick)}
+      {relativeTime(
+        iso,
+        past
+          ? new Date(Math.max((now ?? tick).getTime(), Date.parse(iso)))
+          : (now ?? tick),
+      )}
     </time>
   );
 }

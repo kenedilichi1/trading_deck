@@ -15,7 +15,13 @@ export function PageHeader({
   badge?: ReactNode;
 }) {
   return (
-    <Group justify="space-between" align="flex-end" wrap="wrap" gap="md" mb="lg">
+    <Group
+      justify="space-between"
+      align="flex-end"
+      wrap="wrap"
+      gap="md"
+      mb="lg"
+    >
       <Stack gap={4}>
         <Group gap="sm">
           <Title order={1}>{title}</Title>
