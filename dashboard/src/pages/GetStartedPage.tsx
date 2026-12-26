@@ -1,3 +1,4 @@
+import { PageHeader } from "../components/ui/Layout";
 import {
   Alert,
   Badge,
@@ -230,13 +231,10 @@ export function GetStartedPage() {
 
   return (
     <Stack gap="lg" maw={820} mx="auto">
-      <Stack gap={4}>
-        <Title order={2}>Get started</Title>
-        <Text c="dimmed" size="sm">
-          Four short steps to set up your trading desk. You can re-run this
-          guide anytime from Home.
-        </Text>
-      </Stack>
+      <PageHeader
+        title="Get started"
+        description="Four short steps to set up your trading desk. You can re-run this guide anytime from Home."
+      />
 
       <Stepper active={step} onStepClick={setStep} allowNextStepsSelect={false}>
         <Stepper.Step label="Your account" description="Balance & mode" />

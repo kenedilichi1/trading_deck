@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
   Badge,
@@ -9,9 +10,12 @@ import {
   Table,
   Text,
   TextInput,
-  Title,
 } from "@mantine/core";
-import { IconAlertTriangle, IconCalendarEvent, IconCheck, IconRefresh } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconRefresh,
+} from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -41,26 +45,20 @@ export function DayReviewPage() {
 
   return (
     <Stack gap="md">
-      <Group justify="space-between" align="flex-end" wrap="wrap">
-        <div>
-          <Group gap="xs" align="center">
-            <IconCalendarEvent size={24} />
-            <Title order={2}>Day review</Title>
-          </Group>
-          <Text size="sm" c="dimmed">
-            Run every strategy independently on one UTC day and inspect entries, stops, filter
-            blocks, and overlaps side by side.
-          </Text>
-        </div>
-        <Button
-          variant="light"
-          size="xs"
-          leftSection={<IconRefresh size={14} />}
-          onClick={reviewApi.reload}
-        >
-          Refresh
-        </Button>
-      </Group>
+      <PageHeader
+        title="Day review"
+        description="Run every strategy independently on one UTC day and inspect entries, stops, filter blocks, and overlaps side by side."
+        actions={
+          <Button
+            variant="light"
+            size="xs"
+            leftSection={<IconRefresh size={14} />}
+            onClick={reviewApi.reload}
+          >
+            Refresh
+          </Button>
+        }
+      />
 
       <Card withBorder radius="md" p="md">
         <Group gap="md" align="flex-end" wrap="wrap">
@@ -100,7 +98,9 @@ export function DayReviewPage() {
       </Card>
 
       {reviewApi.state.status === "loading" && <Loading />}
-      {reviewApi.state.status === "error" && <ErrorNote message={reviewApi.state.message} />}
+      {reviewApi.state.status === "error" && (
+        <ErrorNote message={reviewApi.state.message} />
+      )}
 
       {data &&
         data.warnings.map((w) => (
@@ -125,7 +125,8 @@ export function DayReviewPage() {
           color={
             data.consensus.conflict
               ? "red"
-              : data.consensus.aligned_buy > 0 || data.consensus.aligned_sell > 0
+              : data.consensus.aligned_buy > 0 ||
+                  data.consensus.aligned_sell > 0
                 ? "teal"
                 : "gray"
           }
@@ -187,7 +188,11 @@ export function DayReviewPage() {
                               <Badge
                                 size="xs"
                                 color={sig.side === "buy" ? "teal" : "red"}
-                                variant={sig.status === "permitted" ? "filled" : "outline"}
+                                variant={
+                                  sig.status === "permitted"
+                                    ? "filled"
+                                    : "outline"
+                                }
                               >
                                 {sig.side.toUpperCase()}
                               </Badge>
@@ -220,7 +225,10 @@ export function DayReviewPage() {
                       )}
                     </Table.Td>
                     <Table.Td>
-                      <Text size="xs" c={s.status === "error" ? "red" : "dimmed"}>
+                      <Text
+                        size="xs"
+                        c={s.status === "error" ? "red" : "dimmed"}
+                      >
                         {s.note || "Evaluated"}
                       </Text>
                     </Table.Td>

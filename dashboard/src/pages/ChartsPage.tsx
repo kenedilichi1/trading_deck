@@ -12,10 +12,7 @@ import {
   Text,
   Title,
 } from "@mantine/core";
-import {
-  IconArrowLeft,
-  IconRefresh,
-} from "@tabler/icons-react";
+import { IconArrowLeft, IconRefresh } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useNavigate,

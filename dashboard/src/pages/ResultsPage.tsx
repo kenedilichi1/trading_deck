@@ -1,9 +1,9 @@
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Group,
   SegmentedControl,
   Select,
   Stack,
-  Text,
   Title,
 } from "@mantine/core";
 import { IconActivity } from "@tabler/icons-react";
@@ -53,31 +53,27 @@ export function ResultsPage() {
 
   return (
     <Stack gap="lg">
-      <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
-        <Stack gap={4}>
-          <Title order={2}>Results</Title>
-          <Text c="dimmed" size="sm">
-            See whether each test or {words.lower} made or lost money, and why
-            every trade happened.
-          </Text>
-        </Stack>
-
-        <SegmentedControl
-          value={showingActivity ? "activity" : sourceParam}
-          onChange={(v) => {
-            if (v === "activity") {
-              setParams({ tab: "activity" });
-            } else {
-              setParams({ source: v });
-            }
-          }}
-          data={[
-            { label: `History tests (${reports.length})`, value: "report" },
-            { label: `${words.plural} (${runs.length})`, value: "run" },
-            { label: "Activity", value: "activity" },
-          ]}
-        />
-      </Group>
+      <PageHeader
+        title="Results"
+        description={`See whether each test or ${words.lower} made or lost money, and why every trade happened.`}
+        actions={
+          <SegmentedControl
+            value={showingActivity ? "activity" : sourceParam}
+            onChange={(v) => {
+              if (v === "activity") {
+                setParams({ tab: "activity" });
+              } else {
+                setParams({ source: v });
+              }
+            }}
+            data={[
+              { label: `History tests (${reports.length})`, value: "report" },
+              { label: `${words.plural} (${runs.length})`, value: "run" },
+              { label: "Activity", value: "activity" },
+            ]}
+          />
+        }
+      />
 
       {showingActivity ? (
         <Stack gap="sm">

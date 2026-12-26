@@ -1,3 +1,4 @@
+import { PageHeader } from "../components/ui/Layout";
 import {
   Accordion,
   Alert,
@@ -145,14 +146,10 @@ export function MoneyRiskPage() {
 
   return (
     <Stack gap="lg">
-      <Stack gap={4}>
-        <Title order={2}>My money &amp; risk</Title>
-        <Text c="dimmed" size="sm">
-          Choose how much you are willing to lose, shown in dollars first.
-          Lowering risk is quick; raising it always shows before and after and
-          asks you to confirm.
-        </Text>
-      </Stack>
+      <PageHeader
+        title="My money & risk"
+        description="Choose how much you are willing to lose, shown in dollars first. Lowering risk is quick; raising it always shows before and after and asks you to confirm."
+      />
 
       <SessionNotice />
 

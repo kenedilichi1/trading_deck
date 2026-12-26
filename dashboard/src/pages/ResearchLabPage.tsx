@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui/Layout";
 import {
   Alert,
   Badge,
@@ -16,7 +17,6 @@ import {
   IconChartCandle,
   IconCheck,
   IconDatabase,
-  IconFlask,
   IconRefresh,
   IconX,
 } from "@tabler/icons-react";
@@ -36,8 +36,12 @@ const WINDOW_OPTIONS = [
 export function ResearchLabPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [symbol, setSymbol] = useState(searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD");
-  const [strategy, setStrategy] = useState(searchParams.get("strategy")?.trim() || "london_breakout");
+  const [symbol, setSymbol] = useState(
+    searchParams.get("symbol")?.trim().toUpperCase() || "EURUSD",
+  );
+  const [strategy, setStrategy] = useState(
+    searchParams.get("strategy")?.trim() || "london_breakout",
+  );
   const [limit, setLimit] = useState("1000");
 
   const queryKey = `research-stress:${symbol}:${strategy}:${limit}`;
@@ -58,48 +62,42 @@ export function ResearchLabPage() {
 
   return (
     <Stack gap="md">
-      <Group justify="space-between" align="flex-end" wrap="wrap">
-        <div>
-          <Group gap="xs" align="center">
-            <IconFlask size={24} />
-            <Title order={2}>Research lab</Title>
+      <PageHeader
+        title="Research lab"
+        description="Stress-test strategies against escalating slippage and commission, and inspect Monte Carlo drawdown risk before trusting any result."
+        actions={
+          <Group gap="xs">
+            <Button
+              variant="light"
+              size="xs"
+              leftSection={<IconChartCandle size={14} />}
+              onClick={() => {
+                void navigate("/charts");
+              }}
+            >
+              Charts
+            </Button>
+            <Button
+              variant="light"
+              size="xs"
+              leftSection={<IconDatabase size={14} />}
+              onClick={() => {
+                void navigate("/data");
+              }}
+            >
+              Market data
+            </Button>
+            <Button
+              variant="light"
+              size="xs"
+              leftSection={<IconRefresh size={14} />}
+              onClick={stressApi.reload}
+            >
+              Refresh
+            </Button>
           </Group>
-          <Text size="sm" c="dimmed">
-            Stress-test strategies against escalating slippage and commission, and inspect Monte
-            Carlo drawdown risk before trusting any result.
-          </Text>
-        </div>
-        <Group gap="xs">
-          <Button
-            variant="light"
-            size="xs"
-            leftSection={<IconChartCandle size={14} />}
-            onClick={() => {
-              void navigate("/charts");
-            }}
-          >
-            Charts
-          </Button>
-          <Button
-            variant="light"
-            size="xs"
-            leftSection={<IconDatabase size={14} />}
-            onClick={() => {
-              void navigate("/data");
-            }}
-          >
-            Market data
-          </Button>
-          <Button
-            variant="light"
-            size="xs"
-            leftSection={<IconRefresh size={14} />}
-            onClick={stressApi.reload}
-          >
-            Refresh
-          </Button>
-        </Group>
-      </Group>
+        }
+      />
 
       <Card withBorder radius="md" p="md">
         <Group gap="md" align="flex-end" wrap="wrap">
@@ -146,7 +144,9 @@ export function ResearchLabPage() {
       </Card>
 
       {stressApi.state.status === "loading" && <Loading />}
-      {stressApi.state.status === "error" && <ErrorNote message={stressApi.state.message} />}
+      {stressApi.state.status === "error" && (
+        <ErrorNote message={stressApi.state.message} />
+      )}
 
       {data &&
         data.warnings.map((w) => (
@@ -171,8 +171,8 @@ export function ResearchLabPage() {
           <Stack gap="xs">
             <Title order={4}>Cost stress scenarios</Title>
             <Text size="xs" c="dimmed">
-              A strategy is marked <strong>Survives</strong> when net return stays at or above 0%
-              under that scenario&apos;s costs.
+              A strategy is marked <strong>Survives</strong> when net return
+              stays at or above 0% under that scenario&apos;s costs.
             </Text>
             <Table.ScrollContainer minWidth={680}>
               <Table striped highlightOnHover verticalSpacing="xs">
@@ -194,25 +194,45 @@ export function ResearchLabPage() {
                   {data.scenarios.map((sc) => (
                     <Table.Tr key={sc.name}>
                       <Table.Td fw={500}>{sc.label}</Table.Td>
-                      <Table.Td ta="right">{sc.slippage_pips.toFixed(2)}</Table.Td>
-                      <Table.Td ta="right">${sc.commission_per_lot.toFixed(2)}</Table.Td>
+                      <Table.Td ta="right">
+                        {sc.slippage_pips.toFixed(2)}
+                      </Table.Td>
+                      <Table.Td ta="right">
+                        ${sc.commission_per_lot.toFixed(2)}
+                      </Table.Td>
                       <Table.Td ta="right">{sc.trades}</Table.Td>
-                      <Table.Td ta="right">{sc.win_rate_pct.toFixed(1)}%</Table.Td>
-                      <Table.Td ta="right" c={sc.net_return_pct >= 0 ? "teal" : "red"} fw={600}>
+                      <Table.Td ta="right">
+                        {sc.win_rate_pct.toFixed(1)}%
+                      </Table.Td>
+                      <Table.Td
+                        ta="right"
+                        c={sc.net_return_pct >= 0 ? "teal" : "red"}
+                        fw={600}
+                      >
                         {sc.net_return_pct >= 0 ? "+" : ""}
                         {sc.net_return_pct.toFixed(2)}%
                       </Table.Td>
-                      <Table.Td ta="right">{sc.expectancy_r.toFixed(3)}R</Table.Td>
-                      <Table.Td ta="right">{sc.max_drawdown_pct.toFixed(2)}%</Table.Td>
                       <Table.Td ta="right">
-                        {sc.profit_factor !== null ? sc.profit_factor.toFixed(2) : "—"}
+                        {sc.expectancy_r.toFixed(3)}R
+                      </Table.Td>
+                      <Table.Td ta="right">
+                        {sc.max_drawdown_pct.toFixed(2)}%
+                      </Table.Td>
+                      <Table.Td ta="right">
+                        {sc.profit_factor !== null
+                          ? sc.profit_factor.toFixed(2)
+                          : "—"}
                       </Table.Td>
                       <Table.Td ta="center">
                         <Badge
                           color={sc.survives ? "teal" : "red"}
                           variant="light"
                           leftSection={
-                            sc.survives ? <IconCheck size={12} /> : <IconX size={12} />
+                            sc.survives ? (
+                              <IconCheck size={12} />
+                            ) : (
+                              <IconX size={12} />
+                            )
                           }
                         >
                           {sc.survives ? "Survives" : "Fails"}
@@ -233,12 +253,13 @@ export function ResearchLabPage() {
             <Group justify="space-between" wrap="wrap">
               <Title order={4}>Monte Carlo drawdown</Title>
               <Badge variant="light" color="indigo">
-                {data.monte_carlo.iterations} shuffles · {data.monte_carlo.trades} trades
+                {data.monte_carlo.iterations} shuffles ·{" "}
+                {data.monte_carlo.trades} trades
               </Badge>
             </Group>
             <Text size="xs" c="dimmed">
-              Shuffles the realised baseline trade order deterministically to show how bad the
-              drawdown could get from an unlucky streak alone.
+              Shuffles the realised baseline trade order deterministically to
+              show how bad the drawdown could get from an unlucky streak alone.
             </Text>
             <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
               <Card withBorder radius="sm" p="sm">
@@ -275,8 +296,9 @@ export function ResearchLabPage() {
           <Stack gap="xs">
             <Title order={4}>Regime breakdown</Title>
             <Text size="xs" c="dimmed">
-              Groups baseline trades by market condition at signal close (no lookahead). Use this
-              to see where the strategy actually earns its edge.
+              Groups baseline trades by market condition at signal close (no
+              lookahead). Use this to see where the strategy actually earns its
+              edge.
             </Text>
             <Tabs defaultValue="trend" keepMounted={false}>
               <Tabs.List>
@@ -285,7 +307,9 @@ export function ResearchLabPage() {
                 <Tabs.Tab value="session">Session (UTC)</Tabs.Tab>
               </Tabs.List>
               {(["trend", "volatility", "session"] as const).map((dim) => {
-                const rows = (data.regimes ?? []).filter((r) => r.dimension === dim);
+                const rows = (data.regimes ?? []).filter(
+                  (r) => r.dimension === dim,
+                );
                 return (
                   <Tabs.Panel key={dim} value={dim} pt="xs">
                     <Table.ScrollContainer minWidth={520}>
@@ -305,17 +329,30 @@ export function ResearchLabPage() {
                             <Table.Tr key={`${r.dimension}:${r.bucket}`}>
                               <Table.Td fw={500}>{r.label}</Table.Td>
                               <Table.Td ta="right">{r.trades}</Table.Td>
-                              <Table.Td ta="right">{r.win_rate_pct.toFixed(1)}%</Table.Td>
+                              <Table.Td ta="right">
+                                {r.win_rate_pct.toFixed(1)}%
+                              </Table.Td>
                               <Table.Td
                                 ta="right"
-                                c={r.net_pnl > 0 ? "teal" : r.net_pnl < 0 ? "red" : undefined}
+                                c={
+                                  r.net_pnl > 0
+                                    ? "teal"
+                                    : r.net_pnl < 0
+                                      ? "red"
+                                      : undefined
+                                }
                                 fw={600}
                               >
-                                {r.net_pnl >= 0 ? "+" : ""}${r.net_pnl.toFixed(2)}
+                                {r.net_pnl >= 0 ? "+" : ""}$
+                                {r.net_pnl.toFixed(2)}
                               </Table.Td>
-                              <Table.Td ta="right">{r.average_r.toFixed(3)}R</Table.Td>
                               <Table.Td ta="right">
-                                {r.profit_factor !== null ? r.profit_factor.toFixed(2) : "—"}
+                                {r.average_r.toFixed(3)}R
+                              </Table.Td>
+                              <Table.Td ta="right">
+                                {r.profit_factor !== null
+                                  ? r.profit_factor.toFixed(2)
+                                  : "—"}
                               </Table.Td>
                             </Table.Tr>
                           ))}
