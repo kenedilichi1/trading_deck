@@ -14,6 +14,7 @@ from desk.market_data.domain.bar import StoredTimeframe, Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
+from desk.shared.domain.time import iso_utc
 from desk.shared.infrastructure.database import connect
 from desk.strategies.domain.blocks.base import EntryTrigger, Filter, MarketContext
 from desk.strategies.domain.blocks.registry import BLOCKS
@@ -117,7 +118,7 @@ def _build_strategy_markers(
                 seen_day_side.add((day_key, side))
             if i < visible_start_idx:
                 continue
-            ts = _iso_utc(pd.Timestamp(idx_utc[i]))
+            ts = iso_utc(pd.Timestamp(idx_utc[i]))
             if blocked_by is not None:
                 markers.append(
                     ChartMarkerItem(
@@ -149,11 +150,6 @@ def _build_strategy_markers(
                     )
                 )
     return tuple(markers)
-
-
-def _iso_utc(ts: pd.Timestamp) -> str:
-    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
-    return ts.isoformat().replace("+00:00", "Z")
 
 
 def discover_strategy_options(
@@ -213,7 +209,7 @@ def _build_news_markers(
         ev_ts = pd.Timestamp(ev.scheduled_at)
         ev_utc = ev_ts.tz_localize("UTC") if ev_ts.tzinfo is None else ev_ts.tz_convert("UTC")
         pos = int(idx_utc.searchsorted(ev_utc, side="right")) - 1
-        bar_ts = _iso_utc(pd.Timestamp(idx_utc[max(0, min(pos, len(idx_utc) - 1))]))
+        bar_ts = iso_utc(pd.Timestamp(idx_utc[max(0, min(pos, len(idx_utc) - 1))]))
         short_title = ev.title[:22].strip()
         markers.append(
             ChartMarkerItem(
@@ -298,7 +294,7 @@ def charts_router(
         # Keep extra warm-up bars before `limit` so SMA 200 / ATR / Donchian are fully seeded.
         work_frame = frame.tail(limit + _WARMUP_BARS)
         visible = work_frame.tail(limit)
-        visible_index = [_iso_utc(pd.Timestamp(ts)) for ts in visible.index]
+        visible_index = [iso_utc(pd.Timestamp(ts)) for ts in visible.index]
         bars = tuple(
             ChartBarPoint(
                 time=visible_index[i],

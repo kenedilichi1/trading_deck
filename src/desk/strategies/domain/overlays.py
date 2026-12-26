@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from desk.shared.domain.record import Record
+from desk.shared.domain.time import iso_utc
 from desk.strategies.domain.indicators import (
     FloatArray,
     MaType,
@@ -41,11 +42,6 @@ class OverlaySeries(Record):
     points: tuple[OverlayPoint, ...]
 
 
-def _iso_utc(ts: pd.Timestamp) -> str:
-    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
-    return ts.isoformat().replace("+00:00", "Z")
-
-
 Params = dict[str, Any]
 LineWidth = Literal[1, 2, 3, 4]
 
@@ -68,7 +64,7 @@ class _Bars:
     def of(cls, frame: pd.DataFrame, tail: int | None) -> "_Bars":
         return cls(
             frame=frame,
-            times=[_iso_utc(pd.Timestamp(ts)) for ts in frame.index],
+            times=[iso_utc(pd.Timestamp(ts)) for ts in frame.index],
             start_idx=max(0, len(frame) - tail) if tail is not None else 0,
             close=frame["bid_close"].to_numpy(np.float64),
             high=frame["bid_high"].to_numpy(np.float64),
