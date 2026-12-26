@@ -1,6 +1,47 @@
-/* Minimal global rules on top of Mantine's styles.css */
+/* Global rules on top of Mantine's styles.css.
+ * Semantic tokens: use these (or the Money/Price/StatusChip components) instead of picking
+ * colours per page, so gain, loss, warning and Live look the same everywhere. */
+:root {
+  --desk-gain: #0b7a5f;
+  --desk-loss: #c92a2a;
+  --desk-warn: #b45f06;
+  --desk-neutral: #5c6577;
+  --desk-live: #e03131;
+  --desk-live-soft: rgba(224, 49, 49, 0.1);
+  --desk-demo: #4c6ef5;
+}
+
+[data-mantine-color-scheme="dark"] {
+  --desk-gain: #3ddbb0;
+  --desk-loss: #ff8a8a;
+  --desk-warn: #ffc23d;
+  --desk-neutral: #8f9bad;
+  --desk-live: #ff4d4d;
+  --desk-live-soft: rgba(255, 77, 77, 0.14);
+  --desk-demo: #8da2ff;
+}
+
 body {
   margin: 0;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+.num,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  white-space: nowrap;
+}
+
+.gain {
+  color: var(--desk-gain);
+}
+.loss {
+  color: var(--desk-loss);
+}
+.warn {
+  color: var(--desk-warn);
 }
 
 .chart {
@@ -8,22 +49,42 @@ body {
   min-height: 360px;
 }
 
-.gain {
-  color: var(--mantine-color-teal-7);
+/* Live mode: a frame around the whole app that cannot be missed. */
+.live-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  pointer-events: none;
+  border: 3px solid var(--desk-live);
+  box-shadow: inset 0 0 28px var(--desk-live-soft);
 }
 
-.loss {
-  color: var(--mantine-color-red-7);
+:focus-visible {
+  outline: 2px solid var(--mantine-color-indigo-4);
+  outline-offset: 2px;
 }
 
-[data-mantine-color-scheme="dark"] .gain {
-  color: var(--mantine-color-teal-4);
+.skip-link {
+  position: absolute;
+  left: -999px;
+  top: 8px;
+  z-index: 1000;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--mantine-color-body);
+  border: 2px solid var(--mantine-color-indigo-4);
+}
+.skip-link:focus {
+  left: 8px;
 }
 
-[data-mantine-color-scheme="dark"] .loss {
-  color: var(--mantine-color-red-4);
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

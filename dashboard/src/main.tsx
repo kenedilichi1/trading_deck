@@ -16,7 +16,7 @@ if (root === null) throw new Error("index.html has no #root element");
 
 createRoot(root).render(
   <StrictMode>
-    <MantineProvider theme={deskTheme} defaultColorScheme="auto">
+    <MantineProvider theme={deskTheme} defaultColorScheme="dark">
       <Notifications position="bottom-right" autoClose={5000} />
       <HashRouter>
         <App />

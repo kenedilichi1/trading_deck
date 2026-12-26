@@ -28,7 +28,8 @@ import { api, type ChartBarsQuery, type LiveChartView, type LiveTimeframe } from
 import type { BarsView } from "../api/types";
 import { CandleChart, type ChartMarker, type ChartOverlay } from "../components/CandleChart";
 import { ErrorNote, Loading } from "../components/States";
-import { describeFreshness, describeStoredHistory, type Freshness } from "../lib/freshness";
+import { describeFreshness, describeStoredHistory } from "../lib/freshness";
+import { FreshnessChip } from "../components/ui/Chips";
 import { useApi } from "../lib/useApi";
 
 const STORED_TIMEFRAMES: { label: string; value: NonNullable<ChartBarsQuery["timeframe"]> }[] = [
@@ -145,28 +146,6 @@ function applyTickToBars(
     ...bars.slice(0, -1),
     { ...last, high: nextHigh, low: nextLow, close: formatted, volume: last.volume + 1 },
   ];
-}
-
-/** How current the newest price on the chart is: quiet when it is, an alert when it is not. */
-function FreshnessNote({ freshness }: { freshness: Freshness }) {
-  if (freshness.level === "none") return null;
-  if (freshness.level === "fresh") {
-    return (
-      <Text size="xs" c="dimmed" data-testid="freshness" data-level="fresh">
-        {freshness.text}
-      </Text>
-    );
-  }
-  return (
-    <Alert
-      color={freshness.level === "closed" ? "blue" : "yellow"}
-      variant="light"
-      data-testid="freshness"
-      data-level={freshness.level}
-    >
-      <Text size="sm">{freshness.text}</Text>
-    </Alert>
-  );
 }
 
 export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | "live" } = {}) {
@@ -695,7 +674,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
             </Alert>
           ))}
           {!liveLoading && liveBars.length > 0 && (
-            <FreshnessNote
+            <FreshnessChip
               freshness={describeFreshness(
                 liveBars.at(-1)?.time ?? null,
                 new Date(nowMs),
@@ -763,7 +742,7 @@ export function ChartsPage({ defaultMode = "live" }: { defaultMode?: "stored" | 
             ))}
 
           {data && data.bars.length > 0 && (
-            <FreshnessNote
+            <FreshnessChip
               freshness={describeStoredHistory(data.bars.at(-1)?.time ?? null, new Date(nowMs))}
             />
           )}
