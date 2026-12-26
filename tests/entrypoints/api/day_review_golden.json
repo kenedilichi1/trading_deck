@@ -1,0 +1,581 @@
+{
+ "late_january": {
+  "available_pairs": [
+   "AUDUSD",
+   "EURUSD",
+   "GBPUSD",
+   "USDJPY"
+  ],
+  "consensus": {
+   "aligned_buy": 1,
+   "aligned_sell": 2,
+   "conflict": true,
+   "note": "Conflict: 1 strategy(ies) signal BUY vs 2 strategy(ies) signal SELL (possible opposing hedge)."
+  },
+  "review_date": "2026-01-16",
+  "strategies": [
+   {
+    "group": "baseline",
+    "name": "bollinger_reversion",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": "adx_regime",
+      "entry_price": "1.07064",
+      "side": "sell",
+      "status": "blocked",
+      "stop_price": "1.07245",
+      "time": "2026-01-16T02:00:00Z"
+     },
+     {
+      "blocked_by": null,
+      "entry_price": "1.07118",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07302",
+      "time": "2026-01-16T07:00:00Z"
+     },
+     {
+      "blocked_by": "adx_regime",
+      "entry_price": "1.07250",
+      "side": "sell",
+      "status": "blocked",
+      "stop_price": "1.07461",
+      "time": "2026-01-16T11:00:00Z"
+     }
+    ],
+    "source": "Classic Bollinger Band mean reversion in ranging markets",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "baseline",
+    "name": "daily_trend_carry",
+    "note": "Note: skipped carry_filter (no rate data loaded).",
+    "permitted_buy": 1,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.10983",
+      "side": "buy",
+      "status": "permitted",
+      "stop_price": "1.10634",
+      "time": "2026-01-16T00:00:00Z"
+     }
+    ],
+    "source": "Classic daily trend-following, only in the direction that earns carry",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "baseline",
+    "name": "ema_crossover",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic EMA crossover with long-term trend filter",
+    "status": "ok",
+    "timeframe": "H4"
+   },
+   {
+    "group": "baseline",
+    "name": "london_breakout",
+    "note": "No M15 bars on 2026-01-16 (market closed or gap).",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic London open breakout of the Asian-session range",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "baseline",
+    "name": "turtle_breakout",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic Turtle System 1 (20-day breakout, 10-day exit, 2N stop)",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "inbox",
+    "name": "asian_sweep",
+    "note": "No M15 bars on 2026-01-16 (market closed or gap).",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Asian-session range liquidity sweep (failed London-open breakout reversal)",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.07123",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07223",
+      "time": "2026-01-16T01:00:00Z"
+     }
+    ],
+    "source": "Turtle Soup (Raschke & Connors, Street Smarts 1995): fade a failed break of the 20-bar low/high. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup_plus_one",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Turtle Soup Plus One (Raschke & Connors, Street Smarts 1995): a close beyond the 20-bar low/high, then a close back inside. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   }
+  ],
+  "symbol": "EURUSD",
+  "warnings": []
+ },
+ "latest": {
+  "available_pairs": [
+   "AUDUSD",
+   "EURUSD",
+   "GBPUSD",
+   "USDJPY"
+  ],
+  "consensus": {
+   "aligned_buy": 1,
+   "aligned_sell": 2,
+   "conflict": true,
+   "note": "Conflict: 1 strategy(ies) signal BUY vs 2 strategy(ies) signal SELL (possible opposing hedge)."
+  },
+  "review_date": "2026-01-17",
+  "strategies": [
+   {
+    "group": "baseline",
+    "name": "bollinger_reversion",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": "adx_regime",
+      "entry_price": "1.07359",
+      "side": "sell",
+      "status": "blocked",
+      "stop_price": "1.07577",
+      "time": "2026-01-17T00:00:00Z"
+     }
+    ],
+    "source": "Classic Bollinger Band mean reversion in ranging markets",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "baseline",
+    "name": "daily_trend_carry",
+    "note": "Note: skipped carry_filter (no rate data loaded).",
+    "permitted_buy": 1,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.11022",
+      "side": "buy",
+      "status": "permitted",
+      "stop_price": "1.10681",
+      "time": "2026-01-17T00:00:00Z"
+     }
+    ],
+    "source": "Classic daily trend-following, only in the direction that earns carry",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "baseline",
+    "name": "ema_crossover",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic EMA crossover with long-term trend filter",
+    "status": "ok",
+    "timeframe": "H4"
+   },
+   {
+    "group": "baseline",
+    "name": "london_breakout",
+    "note": "No M15 bars on 2026-01-17 (market closed or gap).",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic London open breakout of the Asian-session range",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "baseline",
+    "name": "turtle_breakout",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic Turtle System 1 (20-day breakout, 10-day exit, 2N stop)",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "inbox",
+    "name": "asian_sweep",
+    "note": "No M15 bars on 2026-01-17 (market closed or gap).",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Asian-session range liquidity sweep (failed London-open breakout reversal)",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.07428",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07528",
+      "time": "2026-01-17T03:00:00Z"
+     }
+    ],
+    "source": "Turtle Soup (Raschke & Connors, Street Smarts 1995): fade a failed break of the 20-bar low/high. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup_plus_one",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.07359",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07459",
+      "time": "2026-01-17T00:00:00Z"
+     }
+    ],
+    "source": "Turtle Soup Plus One (Raschke & Connors, Street Smarts 1995): a close beyond the 20-bar low/high, then a close back inside. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   }
+  ],
+  "symbol": "EURUSD",
+  "warnings": []
+ },
+ "mid_january": {
+  "available_pairs": [
+   "AUDUSD",
+   "EURUSD",
+   "GBPUSD",
+   "USDJPY"
+  ],
+  "consensus": {
+   "aligned_buy": 3,
+   "aligned_sell": 1,
+   "conflict": true,
+   "note": "Conflict: 3 strategy(ies) signal BUY vs 1 strategy(ies) signal SELL (possible opposing hedge)."
+  },
+  "review_date": "2026-01-09",
+  "strategies": [
+   {
+    "group": "baseline",
+    "name": "bollinger_reversion",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic Bollinger Band mean reversion in ranging markets",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "baseline",
+    "name": "daily_trend_carry",
+    "note": "Note: skipped carry_filter (no rate data loaded).",
+    "permitted_buy": 1,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.11161",
+      "side": "buy",
+      "status": "permitted",
+      "stop_price": "1.10762",
+      "time": "2026-01-09T00:00:00Z"
+     }
+    ],
+    "source": "Classic daily trend-following, only in the direction that earns carry",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "baseline",
+    "name": "ema_crossover",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic EMA crossover with long-term trend filter",
+    "status": "ok",
+    "timeframe": "H4"
+   },
+   {
+    "group": "baseline",
+    "name": "london_breakout",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.06933",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07756",
+      "time": "2026-01-09T07:30:00Z"
+     }
+    ],
+    "source": "Classic London open breakout of the Asian-session range",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "baseline",
+    "name": "turtle_breakout",
+    "note": "",
+    "permitted_buy": 1,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.11161",
+      "side": "buy",
+      "status": "permitted",
+      "stop_price": "1.10895",
+      "time": "2026-01-09T00:00:00Z"
+     }
+    ],
+    "source": "Classic Turtle System 1 (20-day breakout, 10-day exit, 2N stop)",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "inbox",
+    "name": "asian_sweep",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Asian-session range liquidity sweep (failed London-open breakout reversal)",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup",
+    "note": "",
+    "permitted_buy": 1,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.08859",
+      "side": "buy",
+      "status": "permitted",
+      "stop_price": "1.08759",
+      "time": "2026-01-09T04:00:00Z"
+     }
+    ],
+    "source": "Turtle Soup (Raschke & Connors, Street Smarts 1995): fade a failed break of the 20-bar low/high. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup_plus_one",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Turtle Soup Plus One (Raschke & Connors, Street Smarts 1995): a close beyond the 20-bar low/high, then a close back inside. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   }
+  ],
+  "symbol": "EURUSD",
+  "warnings": []
+ },
+ "weekend": {
+  "available_pairs": [
+   "AUDUSD",
+   "EURUSD",
+   "GBPUSD",
+   "USDJPY"
+  ],
+  "consensus": {
+   "aligned_buy": 1,
+   "aligned_sell": 2,
+   "conflict": true,
+   "note": "Conflict: 1 strategy(ies) signal BUY vs 2 strategy(ies) signal SELL (possible opposing hedge)."
+  },
+  "review_date": "2026-01-17",
+  "strategies": [
+   {
+    "group": "baseline",
+    "name": "bollinger_reversion",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": "adx_regime",
+      "entry_price": "1.07359",
+      "side": "sell",
+      "status": "blocked",
+      "stop_price": "1.07577",
+      "time": "2026-01-17T00:00:00Z"
+     }
+    ],
+    "source": "Classic Bollinger Band mean reversion in ranging markets",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "baseline",
+    "name": "daily_trend_carry",
+    "note": "Note: skipped carry_filter (no rate data loaded).",
+    "permitted_buy": 1,
+    "permitted_sell": 0,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.11022",
+      "side": "buy",
+      "status": "permitted",
+      "stop_price": "1.10681",
+      "time": "2026-01-17T00:00:00Z"
+     }
+    ],
+    "source": "Classic daily trend-following, only in the direction that earns carry",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "baseline",
+    "name": "ema_crossover",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic EMA crossover with long-term trend filter",
+    "status": "ok",
+    "timeframe": "H4"
+   },
+   {
+    "group": "baseline",
+    "name": "london_breakout",
+    "note": "No M15 bars on 2026-01-17 (market closed or gap).",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic London open breakout of the Asian-session range",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "baseline",
+    "name": "turtle_breakout",
+    "note": "No signals triggered on this day.",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Classic Turtle System 1 (20-day breakout, 10-day exit, 2N stop)",
+    "status": "ok",
+    "timeframe": "D1"
+   },
+   {
+    "group": "inbox",
+    "name": "asian_sweep",
+    "note": "No M15 bars on 2026-01-17 (market closed or gap).",
+    "permitted_buy": 0,
+    "permitted_sell": 0,
+    "signals": [],
+    "source": "Asian-session range liquidity sweep (failed London-open breakout reversal)",
+    "status": "ok",
+    "timeframe": "M15"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.07428",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07528",
+      "time": "2026-01-17T03:00:00Z"
+     }
+    ],
+    "source": "Turtle Soup (Raschke & Connors, Street Smarts 1995): fade a failed break of the 20-bar low/high. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   },
+   {
+    "group": "inbox",
+    "name": "turtle_soup_plus_one",
+    "note": "",
+    "permitted_buy": 0,
+    "permitted_sell": 1,
+    "signals": [
+     {
+      "blocked_by": null,
+      "entry_price": "1.07359",
+      "side": "sell",
+      "status": "permitted",
+      "stop_price": "1.07459",
+      "time": "2026-01-17T00:00:00Z"
+     }
+    ],
+    "source": "Turtle Soup Plus One (Raschke & Connors, Street Smarts 1995): a close beyond the 20-bar low/high, then a close back inside. Close-confirmed: enters at the next bar's open. Owner sizing: 10-pip stop ($1 at 0.01 lot), 5R target ($5)",
+    "status": "ok",
+    "timeframe": "H1"
+   }
+  ],
+  "symbol": "EURUSD",
+  "warnings": []
+ }
+}
