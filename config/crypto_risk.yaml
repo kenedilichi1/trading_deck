@@ -1,0 +1,35 @@
+# OWNER-ONLY CRYPTO RISK CONFIG (isolated from config/risk.yaml for Forex).
+# The crypto risk manager reads these limits and nothing upstream can override them.
+# Values match docs/M9-CRYPTO-DESIGN.md.
+
+account_mode: testnet          # paper | testnet | live. Default is testnet.
+
+allowed_pairs:                 # BTC and ETH first; no meme coins
+  - BTCUSDT
+  - ETHUSDT
+
+per_trade:
+  risk_pct: 0.5                # % of crypto equity risked per trade
+  max_risk_pct: 1.0            # hard ceiling per trade
+  min_stop_pct: 0.1            # minimum stop distance as % of entry
+
+leverage:
+  default_leverage: 1          # start at 1x
+  max_leverage: 2              # hard ceiling: 2x
+
+loss_limits:
+  daily_loss_pct: 3.0          # resets at 00:00 UTC
+  weekly_loss_pct: 6.0         # resets Monday 00:00 UTC
+  max_drawdown_pct: 15.0       # from equity peak; triggers the crypto kill switch
+
+exposure:
+  max_open_positions: 2        # max concurrent crypto positions
+  max_group_risk_pct: 1.5      # combined open risk across any correlated group
+  correlated_groups:
+    btc_eth:
+      - BTCUSDT
+      - ETHUSDT
+
+kill_switch:
+  flag_file: runtime/KILL_CRYPTO   # halts crypto only
+  global_flag_file: runtime/KILL   # halts both Forex and crypto
