@@ -7,7 +7,7 @@ from pydantic import Field, StringConstraints
 
 from desk.shared.domain.record import Record
 
-Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3,5}$")]
 
 _MINOR_UNITS = {"JPY": 0}  # ISO 4217 exponent; 2 for every other currency we trade
 
