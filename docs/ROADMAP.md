@@ -13,7 +13,7 @@ Each milestone ends with a demo for the owner and a go/no-go before the next sta
 | M6 | Research lab | Strategy inbox workflow, full starter pack, walk-forward + stress tests, Strategies page with owner approval | |
 | M7 | Expansion | GBP/USD and USD/JPY, per-currency exposure, multi-strategy view | |
 | M8 | Optional LLM brain | Only if budget allows and a demo A/B test shows it helps | |
-| M9 | Crypto (Bybit) | Separate crypto risk budget, Bybit public history + funding, crypto cost model & BTC benchmark, testnet `BybitBroker`, dashboard `All \| Forex \| Crypto` views ([M9-CRYPTO-DESIGN.md](M9-CRYPTO-DESIGN.md)) | In progress (M9c) |
+| M9 | Crypto (Bybit) | Separate crypto risk budget, Bybit public history + funding, crypto cost model & BTC benchmark, testnet `BybitBroker`, dashboard `All \| Forex \| Crypto` views ([M9-CRYPTO-DESIGN.md](M9-CRYPTO-DESIGN.md)) | Done (pending owner demo) |
 
 Small real money comes only after a strategy holds up on demo, with an amount the owner can afford to lose completely.
 

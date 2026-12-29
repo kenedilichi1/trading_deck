@@ -23,7 +23,10 @@ Adds crypto trading (Bybit V5, testnet-first) alongside the existing Forex desk 
   - Crypto backtest engine (`src/desk/research/domain/crypto_backtest.py`) with percentage maker/taker fees (`0.02%`/`0.055%` perp, `0.10%` spot), percentage slippage, and 8-hour perpetual funding accrual.
   - UTC-365 metrics and BTC buy-and-hold benchmark (`src/desk/research/domain/crypto_benchmark.py`).
   - Crypto starter specs in `strategies/crypto/`: Strategy A (`crypto_trend_4h.yaml`, 4H BTC/ETH trend following) and Strategy C (`crypto_range_1h.yaml`, 1H BTC/ETH range trading), validated strictly against `CRYPTO_INSTRUMENTS`.
-- **M9c — Dashboard Crypto Views (this milestone):**
-  - Crypto API routes (`src/desk/entrypoints/api/routes/crypto.py`) for `/api/crypto/status`, `/api/crypto/funding`, `/api/crypto/fetch` (background `crypto_fetch` job), and split kill-switch endpoints (`/api/crypto/kill-switch` for `runtime/KILL_CRYPTO` and `/api/kill-switch/global` for `runtime/KILL`).
+- **M9c — Dashboard Crypto Views (done, PR #51):**
+  - Crypto API routes (`src/desk/entrypoints/api/routes/crypto.py`) for `/api/crypto/status`, `/api/crypto/funding`, `/api/crypto/fetch` (background `crypto_fetch` job), and split kill-switch endpoints (`/api/forex/kill-switch`, `/api/crypto/kill-switch` for `runtime/KILL_CRYPTO`, and `/api/kill-switch/global` for `runtime/KILL`).
   - Dashboard top-level `All | Forex | Crypto` market switcher, per-market mode badges (`Demo` / `Crypto · Paper`), `/crypto` Funding & Strategies page with **Fetch Bybit data**, and split **Kill Forex / Kill Crypto / Kill All** controls on `/safety`.
-- **M9d — `BybitBroker` (`pybit`, testnet first) & Strategy B:** testnet connector wrapped in `DryRunBroker`, API-key permission check (no withdrawal), cancel-all/close-all kill switch, and two-leg spot+perp funding capture.
+- **M9d — `BybitBroker` (Testnet First), Crypto Risk Policy & Strategy B (this milestone):**
+  - Separate owner-only crypto risk config (`config/crypto_risk.yaml`), domain policy + UTC-roll `CryptoRiskBook` + `evaluate_crypto_risk` (`src/desk/risk/domain/crypto_policy.py`), and fail-closed loader (`src/desk/risk/infrastructure/crypto_policy_file.py`).
+  - Authenticated Bybit V5 `BybitBroker` & `DryRunBybitBroker` (`src/desk/trading/infrastructure/bybit_broker.py`): testnet by default, API-key permission check refusing any withdrawal/transfer permission, mandatory exchange stop-loss on every entry, and cancel-all/close-all emergency kill-switch handler.
+  - Strategy B two-leg spot + perp funding-rate capture simulator (`src/desk/research/domain/funding_capture.py`) with realistic spot/perp fees, slippage, 8h funding accrual, margin-buffer liquidation protection, and BTC buy-and-hold comparison.
