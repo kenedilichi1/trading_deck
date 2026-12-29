@@ -80,7 +80,9 @@ from desk.research.infrastructure.split_file import (
     ResearchSplitError,
     load_research_split,
 )
+from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.risk.domain.policy import RiskPolicy
+from desk.risk.infrastructure.crypto_policy_file import load_crypto_risk_policy
 from desk.risk.infrastructure.kill_switch import (
     FlagFileKillSwitch,
     clear_kill_switch,
@@ -94,6 +96,7 @@ from desk.shared.infrastructure.database import connect
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.blocks.registry import BLOCKS
+from desk.trading.infrastructure.bybit_broker import BybitBroker, BybitCredentials
 
 DEFAULT_PORT: Final = 8765
 DEFAULT_RUNTIME: Final = REPO_ROOT / "runtime"
@@ -175,6 +178,9 @@ class AppConfig:
     job_runner: JobRunner | None = None
     intelligence_feeds_factory: IntelligenceFeedsFactory | None = None
     bybit_factory: Callable[[], BybitPublicMarketData] | None = None
+    crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy
+    bybit_preflight_factory: Callable[[BybitCredentials], BybitBroker] | None = None
+    env_path: Path = REPO_ROOT / ".env"
     require_sign_in: bool = False
 
 
@@ -506,6 +512,9 @@ def _install_job_routers(
             clock=cfg.clock,
             jobs=jobs,
             write=write,
+            crypto_policy_loader=cfg.crypto_policy_loader,
+            bybit_preflight_factory=cfg.bybit_preflight_factory,
+            env_path=cfg.env_path,
         )
     )
 

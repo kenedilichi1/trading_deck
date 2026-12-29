@@ -24,6 +24,8 @@ JobKind = Literal[
     "replay",
     "intelligence_refresh",
     "crypto_fetch",
+    "crypto_backtest",
+    "crypto_funding_capture",
 ]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 
@@ -169,6 +171,45 @@ class CryptoFetchJob(BaseModel):
     params: CryptoFetchParams
 
 
+class CryptoBacktestParams(BaseModel):
+    spec: str
+    symbol: str
+    start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
+    risk_pct: float = Field(default=0.5, gt=0, le=1.0, allow_inf_nan=False)
+    max_leverage: float = Field(default=1.0, gt=0, le=2.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _valid(self) -> "CryptoBacktestParams":
+        if self.symbol not in CRYPTO_INSTRUMENTS:
+            raise ValueError(f"unknown crypto symbol {self.symbol!r}")
+        return self
+
+
+class CryptoBacktestJob(BaseModel):
+    kind: Literal["crypto_backtest"]
+    params: CryptoBacktestParams
+
+
+class CryptoFundingCaptureParams(BaseModel):
+    perp_symbol: Literal["BTCUSDT", "ETHUSDT"] = "BTCUSDT"
+    timeframe: Literal["H1", "H4"] = "H4"
+    start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
+    allocation_pct: float = Field(default=80.0, gt=0, le=100.0, allow_inf_nan=False)
+    entry_annualized_pct: float = Field(default=15.0, ge=0, allow_inf_nan=False)
+    exit_annualized_pct: float = Field(default=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _valid(self) -> "CryptoFundingCaptureParams":
+        if self.exit_annualized_pct >= self.entry_annualized_pct:
+            raise ValueError("exit_annualized_pct must be strictly less than entry_annualized_pct")
+        return self
+
+
+class CryptoFundingCaptureJob(BaseModel):
+    kind: Literal["crypto_funding_capture"]
+    params: CryptoFundingCaptureParams
+
+
 JobRequest = Annotated[
     DataFetchJob
     | DataImportJob
@@ -177,7 +218,9 @@ JobRequest = Annotated[
     | BacktestJob
     | ReplayJob
     | IntelligenceRefreshJob
-    | CryptoFetchJob,
+    | CryptoFetchJob
+    | CryptoBacktestJob
+    | CryptoFundingCaptureJob,
     Field(discriminator="kind"),
 ]
 
@@ -283,6 +326,49 @@ class CryptoFetchResult(BaseModel):
     end: datetime
 
 
+class CryptoBacktestJobResult(BaseModel):
+    kind: Literal["crypto_backtest"] = "crypto_backtest"
+    strategy: str
+    symbol: str
+    timeframe: str
+    bars_count: int
+    funding_count: int
+    trades: int
+    net_pnl: float
+    return_pct: float
+    cagr_pct: float
+    max_drawdown_pct: float
+    sharpe: float
+    calmar: float | None
+    win_rate_pct: float
+    total_fees: float
+    total_funding_pnl: float
+    benchmark_return_pct: float
+    benchmark_sharpe: float
+    benchmark_max_drawdown_pct: float
+    beats_benchmark: bool
+
+
+class CryptoFundingCaptureJobResult(BaseModel):
+    kind: Literal["crypto_funding_capture"] = "crypto_funding_capture"
+    perp_symbol: str
+    spot_symbol: str
+    timeframe: str
+    trades: int
+    net_pnl: float
+    return_pct: float
+    cagr_pct: float
+    max_drawdown_pct: float
+    sharpe: float
+    calmar: float | None
+    total_fees: float
+    total_funding_pnl: float
+    benchmark_return_pct: float
+    benchmark_sharpe: float
+    benchmark_max_drawdown_pct: float
+    beats_benchmark: bool
+
+
 JobResult = Annotated[
     DataFetchResult
     | DataImportResult
@@ -291,7 +377,9 @@ JobResult = Annotated[
     | BacktestResult
     | ReplayResult
     | IntelligenceRefreshResult
-    | CryptoFetchResult,
+    | CryptoFetchResult
+    | CryptoBacktestJobResult
+    | CryptoFundingCaptureJobResult,
     Field(discriminator="kind"),
 ]
 
@@ -307,6 +395,8 @@ class JobOutcome:
         | ReplayResult
         | IntelligenceRefreshResult
         | CryptoFetchResult
+        | CryptoBacktestJobResult
+        | CryptoFundingCaptureJobResult
     )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 
