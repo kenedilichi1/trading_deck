@@ -1,10 +1,11 @@
-import { ActionIcon, Alert, AppShell, Badge, Box, Burger, Button, Group, Text, Tooltip, useComputedColorScheme, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, Alert, AppShell, Badge, Box, Burger, Button, Group, SegmentedControl, Text, Tooltip, useComputedColorScheme, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import { IconAlertOctagon, IconBroadcast, IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
 import { Suspense, useEffect, useRef } from "react";
 import { Link, Outlet, useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import type { AccountMode } from "@/types/api";
+import type { CryptoMode, MarketScope } from "@/types/crypto";
 import { usePreferences } from "@/providers/preferences";
 import { formatDollars } from "@/utils/riskMath";
 import { useSession } from "@/providers/session";
@@ -50,6 +51,51 @@ export function ModeBadge({ mode }: { mode: AccountMode | null }) {
       style={{ flexShrink: 0 }}
     >
       {mode === "unknown" ? "Mode unknown" : "Demo · Practice money"}
+    </Badge>
+  );
+}
+
+export function CryptoModeBadge({ mode }: { mode: CryptoMode | null }) {
+  const resolved = mode ?? "paper";
+  if (resolved === "live") {
+    return (
+      <Badge
+        color="red"
+        variant="filled"
+        size="md"
+        leftSection={<IconBroadcast size={14} aria-hidden="true" />}
+        data-testid="crypto-mode-badge"
+        data-mode="live"
+        style={{ letterSpacing: "0.04em", flexShrink: 0 }}
+      >
+        Crypto · LIVE
+      </Badge>
+    );
+  }
+  if (resolved === "testnet") {
+    return (
+      <Badge
+        color="orange"
+        variant="light"
+        size="md"
+        data-testid="crypto-mode-badge"
+        data-mode="testnet"
+        style={{ flexShrink: 0 }}
+      >
+        Crypto · Testnet
+      </Badge>
+    );
+  }
+  return (
+    <Badge
+      color="teal"
+      variant="light"
+      size="md"
+      data-testid="crypto-mode-badge"
+      data-mode="paper"
+      style={{ flexShrink: 0 }}
+    >
+      Crypto · Paper
     </Badge>
   );
 }
@@ -102,12 +148,24 @@ export function Shell() {
     key: "desk-nav-collapsed",
     defaultValue: false,
   });
+  const [marketScope, setMarketScope] = useLocalStorage<MarketScope>({
+    key: "desk-market-scope",
+    defaultValue: "all",
+  });
   const collapsed = navCollapsed && !isMobile;
   const { balance: prefBalance } = usePreferences();
 
   const runsApi = useApi(api.runs, "runs");
   const riskApi = useApi(api.riskSettings, "shell-risk");
   const brokerApi = useApi(api.ctraderAccount, "shell-ctrader", 30_000);
+  const cryptoApi = useApi(
+    () =>
+      typeof api.cryptoStatus === "function"
+        ? api.cryptoStatus().catch(() => null)
+        : Promise.resolve(null),
+    "shell-crypto",
+    REFRESH_MS,
+  );
   const runs = runsApi.state.status === "ready" ? runsApi.state.data : [];
 
   const paramRun = params.get("run");
@@ -141,10 +199,14 @@ export function Shell() {
     brokerApi.state.status === "ready" && brokerApi.state.data.connected
       ? brokerApi.state.data
       : null;
+  const cryptoStatus =
+    cryptoApi.state.status === "ready" ? cryptoApi.state.data : null;
   const mode = deriveMode(overview, riskSettings, broker?.mode ?? null);
   const { status, text } = deriveStatus(overview, riskSettings, mode);
   const live = mode === "live";
   const engaged = overview?.kill_switch.engaged === true;
+  const globalKilled = cryptoStatus?.global_kill_switch.engaged === true;
+  const cryptoKilled = cryptoStatus?.kill_switch.engaged === true;
 
   useEffect(() => {
     document.title = live ? "LIVE · Trading Desk" : "Trading Desk";
@@ -229,7 +291,24 @@ export function Shell() {
             >
               Trading Desk
             </Text>
-            <ModeBadge mode={mode} />
+            <SegmentedControl
+              size="xs"
+              data-testid="market-switcher"
+              aria-label="Market view"
+              value={marketScope}
+              onChange={(value) => {
+                setMarketScope(value);
+              }}
+              data={[
+                { label: "All", value: "all" },
+                { label: "Forex", value: "forex" },
+                { label: "Crypto", value: "crypto" },
+              ]}
+            />
+            {marketScope !== "crypto" && <ModeBadge mode={mode} />}
+            {marketScope !== "forex" && (
+              <CryptoModeBadge mode={cryptoStatus?.mode ?? null} />
+            )}
           </Group>
 
           <Group gap="sm" wrap="nowrap">
@@ -284,7 +363,10 @@ export function Shell() {
               engaged={engaged}
               reason={overview?.kill_switch.reason ?? null}
               search={search}
-              onChanged={overviewApi.reload}
+              onChanged={() => {
+                overviewApi.reload();
+                cryptoApi.reload();
+              }}
             />
           </Group>
         </Group>
@@ -310,7 +392,41 @@ export function Shell() {
       <AppShell.Main id="main">
         <Box maw={1240} mx="auto">
           <SignInBanner />
-          {engaged && (
+          {globalKilled && (
+            <Alert
+              color="red"
+              variant="filled"
+              icon={<IconAlertOctagon size={18} />}
+              title="All trading is stopped (Forex & Crypto)"
+              mb="md"
+              role="alert"
+              data-testid="global-kill-banner"
+            >
+              No new Forex or Crypto trades are being placed. Open trades keep
+              their stop-loss.
+              {cryptoStatus.global_kill_switch.reason
+                ? ` Reason: ${cryptoStatus.global_kill_switch.reason}`
+                : ""}
+            </Alert>
+          )}
+          {cryptoKilled && !globalKilled && (
+            <Alert
+              color="orange"
+              variant="filled"
+              icon={<IconAlertOctagon size={18} />}
+              title="Crypto trading is stopped — Forex unaffected"
+              mb="md"
+              role="alert"
+              data-testid="crypto-kill-banner"
+            >
+              No new crypto trades are being placed. Forex trading continues
+              normally.
+              {cryptoStatus.kill_switch.reason
+                ? ` Reason: ${cryptoStatus.kill_switch.reason}`
+                : ""}
+            </Alert>
+          )}
+          {engaged && !globalKilled && (
             <Alert
               color="red"
               variant="filled"
@@ -343,6 +459,10 @@ export function Shell() {
                     reloadOverview: overviewApi.reload,
                     reloadRuns: runsApi.reload,
                     reloadRisk: riskApi.reload,
+                    marketScope,
+                    setMarketScope,
+                    cryptoStatus,
+                    reloadCryptoStatus: cryptoApi.reload,
                   } satisfies ShellContext
                 }
               />

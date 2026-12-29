@@ -3,13 +3,15 @@ stores, the risk policy and the report folders."""
 
 import shutil
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from desk.entrypoints.api.jobs.models import (
     BacktestJob,
     BacktestResult,
     BacktestRunView,
+    CryptoFetchJob,
+    CryptoFetchResult,
     DataFetchJob,
     DataFetchResult,
     DataImportJob,
@@ -43,6 +45,10 @@ from desk.intelligence.application.ingest import refresh_intelligence
 from desk.intelligence.application.ports import CotFeed, NewsFeed, RateFeed
 from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStore
 from desk.market_data.application.ports import MinuteBarSource
+from desk.market_data.domain.bar import Timeframe
+from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
+from desk.market_data.infrastructure.bybit_public import BybitCategory, BybitPublicMarketData
+from desk.market_data.infrastructure.funding_store import ParquetFundingStore
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.infrastructure.database import connect, migrate
@@ -70,6 +76,7 @@ class DeskJobRunner:
         clock: Callable[[], datetime],
         desk_db_path: Path | None = None,
         intelligence_feeds_factory: IntelligenceFeedsFactory | None = None,
+        bybit_factory: Callable[[], BybitPublicMarketData] | None = None,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -79,6 +86,7 @@ class DeskJobRunner:
         self._clock = clock
         self._desk_db_path = desk_db_path or (replays_dir.parent / "desk.db")
         self._intelligence_feeds_factory = intelligence_feeds_factory or default_intelligence_feeds
+        self._bybit_factory = bybit_factory or BybitPublicMarketData
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -122,6 +130,8 @@ class DeskJobRunner:
                 return self._replay(request, reporter)
             case IntelligenceRefreshJob():
                 return self._intelligence_refresh(reporter)
+            case CryptoFetchJob():
+                return self._crypto_fetch(request, reporter)
 
     def _import(self, request: DataImportJob, reporter: Reporter) -> JobOutcome:
         p = request.params
@@ -291,6 +301,49 @@ class DeskJobRunner:
             rates_saved=summary.rates_saved,
             cot_saved=summary.cot_saved,
             errors=list(summary.errors),
+        )
+        return JobOutcome(result, None)
+
+    def _crypto_fetch(self, request: CryptoFetchJob, reporter: Reporter) -> JobOutcome:
+        p = request.params
+        inst = CRYPTO_INSTRUMENTS[p.symbol]
+        end = self._clock()
+        start = end - timedelta(days=p.days)
+        category: BybitCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
+
+        reporter.log(f"fetching {p.symbol} {p.timeframe} ({category}) for last {p.days} days")
+        reporter.checkpoint()
+        client = self._bybit_factory()
+        tf = Timeframe(p.timeframe)
+        bars = client.fetch_klines_range(
+            p.symbol,
+            tf,
+            start=start,
+            end=end,
+            category=category,
+        )
+        if not bars.empty:
+            ParquetBarStore(self._data_root).write(p.symbol, tf, bars)
+        bars_fetched = len(bars)
+        reporter.progress(0.5)
+
+        funding_fetched = 0
+        if inst.market_kind == "crypto_perp":
+            reporter.checkpoint()
+            rates = client.fetch_funding_range(p.symbol, start=start, end=end)
+            ParquetFundingStore(self._data_root).write(p.symbol, rates)
+            funding_fetched = len(rates)
+
+        reporter.log(f"fetched {bars_fetched} bars and {funding_fetched} funding rates")
+        reporter.progress(1.0)
+        result = CryptoFetchResult(
+            kind="crypto_fetch",
+            symbol=p.symbol,
+            timeframe=p.timeframe,
+            bars_fetched=bars_fetched,
+            funding_fetched=funding_fetched,
+            start=start,
+            end=end,
         )
         return JobOutcome(result, None)
 

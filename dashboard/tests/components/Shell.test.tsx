@@ -192,3 +192,93 @@ describe("Navigation", () => {
     });
   });
 });
+
+describe("Market switcher and crypto mode badges", () => {
+  it("switches between All, Forex and Crypto and toggles per-market mode badges", async () => {
+    const user = userEvent.setup();
+    mockApi(routes({ "GET /api/crypto/status": { body: fx.cryptoStatus } }));
+    renderAt(<App />, "/");
+
+    const switcher = await screen.findByTestId("market-switcher");
+    expect(switcher).toBeInTheDocument();
+
+    // Default "All": both Forex and Crypto badges visible
+    expect(await screen.findByTestId("mode-badge")).toBeInTheDocument();
+    expect(await screen.findByTestId("crypto-mode-badge")).toHaveTextContent("Crypto · Paper");
+
+    // Switch to Forex: only Forex badge visible
+    await user.click(within(switcher).getByText("Forex"));
+    expect(screen.getByTestId("mode-badge")).toBeInTheDocument();
+    expect(screen.queryByTestId("crypto-mode-badge")).toBeNull();
+
+    // Switch to Crypto: only Crypto badge visible
+    await user.click(within(switcher).getByText("Crypto"));
+    expect(screen.queryByTestId("mode-badge")).toBeNull();
+    expect(screen.getByTestId("crypto-mode-badge")).toHaveTextContent("Crypto · Paper");
+
+    // Switch back to All
+    await user.click(within(switcher).getByText("All"));
+    expect(screen.getByTestId("mode-badge")).toBeInTheDocument();
+    expect(screen.getByTestId("crypto-mode-badge")).toBeInTheDocument();
+  });
+
+  it("shows Crypto · Testnet and Crypto · LIVE badges based on crypto status mode", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/status": { body: { ...fx.cryptoStatus, mode: "testnet" } },
+      }),
+    );
+    const { unmount } = renderAt(<App />, "/");
+    await waitFor(() => {
+      expect(screen.getByTestId("crypto-mode-badge")).toHaveTextContent("Crypto · Testnet");
+    });
+    unmount();
+
+    mockApi(
+      routes({
+        "GET /api/crypto/status": { body: { ...fx.cryptoStatus, mode: "live" } },
+      }),
+    );
+    renderAt(<App />, "/");
+    await waitFor(() => {
+      expect(screen.getByTestId("crypto-mode-badge")).toHaveTextContent("Crypto · LIVE");
+    });
+    expect(screen.getByTestId("crypto-mode-badge")).toHaveAttribute("data-mode", "live");
+  });
+
+  it("shows the global kill switch banner when global_kill_switch is engaged", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/status": {
+          body: {
+            ...fx.cryptoStatus,
+            global_kill_switch: { engaged: true, reason: "manual stop" },
+            effective_killed: true,
+          },
+        },
+      }),
+    );
+    renderAt(<App />, "/");
+    const banner = await screen.findByTestId("global-kill-banner");
+    expect(banner).toHaveTextContent("All trading is stopped (Forex & Crypto)");
+    expect(banner).toHaveTextContent("manual stop");
+  });
+
+  it("shows the crypto-only kill switch banner when only crypto kill_switch is engaged", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/status": {
+          body: {
+            ...fx.cryptoStatus,
+            kill_switch: { engaged: true, reason: "funding spike" },
+            effective_killed: true,
+          },
+        },
+      }),
+    );
+    renderAt(<App />, "/");
+    const banner = await screen.findByTestId("crypto-kill-banner");
+    expect(banner).toHaveTextContent("Crypto trading is stopped — Forex unaffected");
+    expect(banner).toHaveTextContent("funding spike");
+  });
+});

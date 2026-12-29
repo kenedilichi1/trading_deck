@@ -48,5 +48,8 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 afterEach(() => {
   cleanup();
   setCsrf(null);
+  if (typeof window !== "undefined") {
+    window.localStorage.clear();
+  }
   vi.unstubAllGlobals();
 });

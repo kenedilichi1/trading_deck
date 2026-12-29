@@ -1,5 +1,6 @@
 import type { CTraderAccountView } from "@/types/broker";
 import type { AccountMode, Overview, RiskSettingsView, RunInfo } from "@/types/api";
+import type { CryptoStatusResponse, MarketScope } from "@/types/crypto";
 
 export type DeskStatus = DeskStatusKind;
 
@@ -20,6 +21,10 @@ export interface ShellContext {
   reloadOverview: () => void;
   reloadRuns: () => void;
   reloadRisk: () => void;
+  marketScope: MarketScope;
+  setMarketScope: (scope: MarketScope) => void;
+  cryptoStatus: CryptoStatusResponse | null;
+  reloadCryptoStatus: () => void;
 }
 
 export type DeskStatusKind = "ready" | "attention" | "stopped";

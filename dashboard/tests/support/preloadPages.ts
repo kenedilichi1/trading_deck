@@ -5,6 +5,7 @@
 export async function preloadPages(): Promise<void> {
   await Promise.all([
     import("@/pages/ChartsPage"),
+    import("@/pages/CryptoPage"),
     import("@/pages/DataPage"),
     import("@/pages/DayReviewPage"),
     import("@/pages/GetStartedPage"),

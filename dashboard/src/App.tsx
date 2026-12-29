@@ -6,6 +6,7 @@ import { SessionProvider } from "@/providers/session";
 
 /** Each page is its own chunk, loaded when first opened. */
 const ChartsPage = lazy(() => import("@/pages/ChartsPage").then((m) => ({ default: m.ChartsPage })));
+const CryptoPage = lazy(() => import("@/pages/CryptoPage").then((m) => ({ default: m.CryptoPage })));
 const DataPage = lazy(() => import("@/pages/DataPage").then((m) => ({ default: m.DataPage })));
 const DayReviewPage = lazy(() => import("@/pages/DayReviewPage").then((m) => ({ default: m.DayReviewPage })));
 const GetStartedPage = lazy(() => import("@/pages/GetStartedPage").then((m) => ({ default: m.GetStartedPage })));
@@ -28,6 +29,7 @@ export function App() {
             <Route path="risk" element={<MoneyRiskPage />} />
             <Route path="strategies" element={<StrategiesPage />} />
             <Route path="charts" element={<ChartsPage />} />
+            <Route path="crypto" element={<CryptoPage />} />
             <Route path="day-review" element={<DayReviewPage />} />
             <Route path="research" element={<ResearchLabPage />} />
             <Route path="results" element={<ResultsPage />} />

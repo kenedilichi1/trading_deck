@@ -1,0 +1,744 @@
+"""Offline API tests for /api/crypto/*, crypto_fetch job, and split kill switches."""
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from desk.entrypoints.api.app import AppConfig, create_app
+from desk.market_data.domain.bar import Timeframe
+from desk.market_data.domain.funding import FundingRate
+from desk.market_data.infrastructure.bybit_public import BybitPublicMarketData
+from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from tests.risk.risk_fixtures import policy
+
+NOW = datetime(2026, 3, 20, 12, 0, tzinfo=UTC)
+
+
+def _to_ms(dt: datetime) -> str:
+    return str(int(dt.timestamp() * 1000))
+
+
+def _make_fake_bybit(calls: list[tuple[str, dict[str, str | int]]]) -> BybitPublicMarketData:
+    def fake_get(url: str, params: dict[str, str | int]) -> dict[str, Any]:
+        calls.append((url, dict(params)))
+        if url.endswith("/v5/market/kline"):
+            start_ms = int(params.get("start", 0))
+            end_ms = int(params.get("end", 0))
+            bar1_t = NOW - timedelta(hours=8)
+            bar2_t = NOW - timedelta(hours=4)
+            source_bars = (
+                ((bar2_t, "70500"),)
+                if params.get("category") == "spot"
+                else ((bar2_t, "70500"), (bar1_t, "70000"))
+            )
+            rows = []
+            for dt, price in source_bars:
+                ts = int(dt.timestamp() * 1000)
+                if start_ms <= ts <= end_ms:
+                    rows.append([str(ts), price, "71000", "69500", price, "12.5", "0"])
+            return {"retCode": 0, "retMsg": "OK", "result": {"list": rows}}
+
+        if url.endswith("/v5/market/funding/history"):
+            start_ms = int(params.get("start", 0))
+            end_ms = int(params.get("end", 0))
+            f1_t = NOW - timedelta(hours=16)
+            f2_t = NOW - timedelta(hours=8)
+            symbol = str(params["symbol"])
+            items = []
+            for dt, rate in ((f2_t, "0.00015"), (f1_t, "0.00010")):
+                ts = int(dt.timestamp() * 1000)
+                if start_ms <= ts <= end_ms:
+                    items.append(
+                        {
+                            "symbol": symbol,
+                            "fundingRate": rate,
+                            "fundingRateTimestamp": str(ts),
+                        }
+                    )
+            return {"retCode": 0, "retMsg": "OK", "result": {"list": items}}
+
+        raise AssertionError(f"unexpected URL {url}")
+
+    return BybitPublicMarketData(http_get=fake_get)
+
+
+def _make_client(
+    tmp_path: Path,
+    *,
+    strategies_root: Path | None = None,
+    bybit_factory: Any = None,
+    require_sign_in: bool = False,
+    session_token: str | None = None,
+    clock: Any = None,
+) -> TestClient:
+    kwargs: dict[str, Any] = {
+        "runtime_dir": tmp_path / "runtime",
+        "data_root": tmp_path / "data",
+        "policy_loader": lambda: policy(),
+        "frontend_dir": None,
+        "clock": clock or (lambda: NOW),
+        "require_sign_in": require_sign_in,
+        "session_token": session_token,
+        "bybit_factory": bybit_factory,
+    }
+    if strategies_root is not None:
+        kwargs["strategies_root"] = strategies_root
+    app = create_app(AppConfig(**kwargs))
+    return TestClient(app, base_url="http://127.0.0.1:8765")
+
+
+def _wait_job(client: TestClient, job_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + 5.0
+    job: dict[str, Any] = client.get(f"/api/jobs/{job_id}").json()
+    while job["status"] in ("queued", "running") and time.monotonic() < deadline:
+        time.sleep(0.02)
+        job = client.get(f"/api/jobs/{job_id}").json()
+    return job
+
+
+# --- GET /api/crypto/status ----------------------------------------------------------------
+
+
+def test_crypto_status_empty_store_and_discovers_repo_strategies(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/api/crypto/status")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["mode"] == "paper"
+    assert body["kill_switch"] == {"engaged": False, "reason": None}
+    assert body["global_kill_switch"] == {"engaged": False, "reason": None}
+    assert body["effective_killed"] is False
+
+    by_sym = {inst["symbol"]: inst for inst in body["instruments"]}
+    assert set(by_sym) == {"BTCUSDT", "ETHUSDT", "BTCUSDT_SPOT", "ETHUSDT_SPOT"}
+    btc = by_sym["BTCUSDT"]
+    assert btc["base"] == "BTC"
+    assert btc["quote"] == "USDT"
+    assert btc["market_kind"] == "crypto_perp"
+    assert btc["min_qty"] == "0.001"
+    assert btc["qty_step"] == "0.001"
+    assert btc["funding_interval_hours"] == 8
+    assert btc["latest_funding_rate_pct"] is None
+    assert btc["latest_annualized_pct"] is None
+    assert btc["latest_funding_time"] is None
+    assert btc["funding_count"] == 0
+
+    strat_by_name = {s["name"]: s for s in body["strategies"]}
+    assert {"crypto_trend_4h", "crypto_range_1h"} <= set(strat_by_name)
+    for name in ("crypto_trend_4h", "crypto_range_1h"):
+        s = strat_by_name[name]
+        assert s["ok"] is True
+        assert s["errors"] == []
+        assert s["pairs"] == ["BTCUSDT", "ETHUSDT"]
+        assert s["tunable_count"] == 3
+        assert s["source"]
+
+
+def test_crypto_status_populated_funding_and_broken_strategy_fails_gracefully(
+    tmp_path: Path,
+) -> None:
+    store = ParquetFundingStore(tmp_path / "data")
+    t1 = NOW - timedelta(hours=16)
+    t2 = NOW - timedelta(hours=8)
+    store.write(
+        "BTCUSDT",
+        [
+            FundingRate(symbol="BTCUSDT", funding_time=t1, rate=Decimal("0.0001")),
+            FundingRate(symbol="BTCUSDT", funding_time=t2, rate=Decimal("0.0002")),
+        ],
+    )
+
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    crypto_dir.mkdir(parents=True)
+    (crypto_dir / "broken.yaml").write_text("::: not valid yaml :::\n", encoding="utf-8")
+
+    client = _make_client(tmp_path, strategies_root=strat_root)
+    resp = client.get("/api/crypto/status")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    btc = next(i for i in body["instruments"] if i["symbol"] == "BTCUSDT")
+    assert btc["funding_count"] == 2
+    assert abs(btc["latest_funding_rate_pct"] - 0.02) < 1e-9
+    assert abs(btc["latest_annualized_pct"] - 21.9) < 1e-9
+    assert btc["latest_funding_time"] == t2.isoformat().replace("+00:00", "Z")
+
+    assert len(body["strategies"]) == 1
+    broken = body["strategies"][0]
+    assert broken["ok"] is False
+    assert broken["errors"]
+    assert broken["name"] == "broken"
+
+
+# --- GET /api/crypto/funding ---------------------------------------------------------------
+
+
+def test_crypto_funding_ordering_limit_summary_and_validation(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+
+    # FX / unknown symbol rejected with 422
+    bad = client.get("/api/crypto/funding?symbol=EURUSD")
+    assert bad.status_code == 422
+
+    # Empty store returns empty summary
+    empty = client.get("/api/crypto/funding?symbol=BTCUSDT")
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "symbol": "BTCUSDT",
+        "count": 0,
+        "latest_rate_pct": None,
+        "latest_annualized_pct": None,
+        "avg_annualized_pct": None,
+        "items": [],
+    }
+
+    store = ParquetFundingStore(tmp_path / "data")
+    t1 = NOW - timedelta(hours=24)
+    t2 = NOW - timedelta(hours=16)
+    t3 = NOW - timedelta(hours=8)
+    store.write(
+        "BTCUSDT",
+        [
+            FundingRate(symbol="BTCUSDT", funding_time=t1, rate=Decimal("0.0001")),
+            FundingRate(symbol="BTCUSDT", funding_time=t2, rate=Decimal("0.0002")),
+            FundingRate(symbol="BTCUSDT", funding_time=t3, rate=Decimal("0.0003")),
+        ],
+    )
+
+    resp = client.get("/api/crypto/funding?symbol=BTCUSDT&limit=2")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["symbol"] == "BTCUSDT"
+    assert body["count"] == 3
+    assert abs(body["latest_rate_pct"] - 0.03) < 1e-9
+    assert abs(body["latest_annualized_pct"] - 32.85) < 1e-9
+    assert abs(body["avg_annualized_pct"] - 21.9) < 1e-9
+
+    items = body["items"]
+    assert len(items) == 2
+    assert items[0]["rate"] == "0.0003"
+    assert items[1]["rate"] == "0.0002"
+    assert items[0]["funding_time"] > items[1]["funding_time"]
+    assert abs(items[0]["rate_pct"] - 0.03) < 1e-9
+    assert abs(items[0]["annualized_pct"] - 32.85) < 1e-9
+
+
+# --- POST /api/crypto/fetch ----------------------------------------------------------------
+
+
+def test_crypto_fetch_job_persists_perp_funding_and_handles_spot(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+    client = _make_client(tmp_path, bybit_factory=lambda: _make_fake_bybit(calls))
+
+    # Unknown FX symbol rejected
+    bad = client.post("/api/crypto/fetch", json={"symbol": "EURUSD"})
+    assert bad.status_code == 422
+
+    # Perp fetch: klines + funding persisted
+    resp = client.post(
+        "/api/crypto/fetch",
+        json={"symbol": "BTCUSDT", "timeframe": "H4", "days": 7},
+    )
+    assert resp.status_code == 200
+    job = resp.json()
+    assert job["kind"] == "crypto_fetch"
+
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "done", done
+    result = done["result"]
+    assert result["symbol"] == "BTCUSDT"
+    assert result["timeframe"] == "H4"
+    assert result["bars_fetched"] == 2
+    assert result["funding_fetched"] == 2
+
+    # Funding is now readable via GET /api/crypto/funding and bars are persisted in ParquetBarStore
+    funding = client.get("/api/crypto/funding?symbol=BTCUSDT").json()
+    assert funding["count"] == 2
+    assert funding["items"][0]["rate"] == "0.00015"
+    stored_perp = ParquetBarStore(tmp_path / "data").read("BTCUSDT", Timeframe.H4)
+    assert len(stored_perp) == 2
+
+    # Spot fetch: uses category="spot", persists bars, does not fetch funding
+    calls.clear()
+    spot_resp = client.post(
+        "/api/crypto/fetch",
+        json={"symbol": "BTCUSDT_SPOT", "timeframe": "H1", "days": 3},
+    )
+    assert spot_resp.status_code == 200
+    spot_done = _wait_job(client, spot_resp.json()["id"])
+    assert spot_done["status"] == "done", spot_done
+    assert spot_done["result"]["bars_fetched"] == 1
+    assert spot_done["result"]["funding_fetched"] == 0
+    stored_spot = ParquetBarStore(tmp_path / "data").read("BTCUSDT_SPOT", Timeframe.H1)
+    assert len(stored_spot) == 1
+    assert any(url.endswith("/v5/market/kline") and p.get("category") == "spot" for url, p in calls)
+    assert not any(url.endswith("/v5/market/funding/history") for url, _ in calls)
+
+
+def test_forex_crypto_and_global_kill_switches_strict_three_way_isolation(tmp_path: Path) -> None:
+    """KILL_FOREX, KILL_CRYPTO, and global KILL are strictly separate files; clearing Forex or
+    Crypto never clears Kill All."""
+    client = _make_client(tmp_path)
+    runtime = tmp_path / "runtime"
+
+    # Engage Forex ONLY -> does NOT touch KILL or KILL_CRYPTO
+    r_fx = client.post("/api/forex/kill-switch", json={"reason": "fx pause"})
+    assert r_fx.status_code == 200
+    assert r_fx.json()["engaged"] is True
+    assert (runtime / "KILL_FOREX").exists()
+    assert not (runtime / "KILL_CRYPTO").exists()
+    assert not (runtime / "KILL").exists()
+
+    st = client.get("/api/crypto/status").json()
+    assert st["forex_kill_switch"]["engaged"] is True
+    assert st["kill_switch"]["engaged"] is False
+    assert st["global_kill_switch"]["engaged"] is False
+    assert st["effective_killed"] is False
+
+    # Engage Kill All -> global KILL is engaged; clearing Forex does NOT clear global KILL
+    assert client.post("/api/kill-switch/global", json={"reason": "emergency"}).status_code == 200
+    assert (runtime / "KILL").exists()
+
+    r_fx_clear = client.post(
+        "/api/forex/kill-switch/clear",
+        json={"confirmation": "CLEAR", "reason": "fx ready"},
+    )
+    assert r_fx_clear.status_code == 200
+    assert r_fx_clear.json()["engaged"] is False
+    assert not (runtime / "KILL_FOREX").exists()
+    assert (runtime / "KILL").exists()  # Kill All MUST remain engaged!
+
+    st2 = client.get("/api/crypto/status").json()
+    assert st2["forex_kill_switch"]["engaged"] is False
+    assert st2["global_kill_switch"]["engaged"] is True
+    assert st2["effective_killed"] is True
+
+
+# --- Split kill switches -------------------------------------------------------------------
+
+
+def test_split_kill_switches_isolation_validation_and_audit(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    runtime = tmp_path / "runtime"
+    audit_log = runtime / "audit.log"
+
+    # 1. Engage crypto kill switch ONLY (no desk.db exists)
+    r_eng = client.post("/api/crypto/kill-switch", json={"reason": "funding spike"})
+    assert r_eng.status_code == 200
+    assert r_eng.json()["engaged"] is True
+    assert (runtime / "KILL_CRYPTO").exists()
+    assert not (runtime / "KILL").exists()
+
+    status = client.get("/api/crypto/status").json()
+    assert status["kill_switch"]["engaged"] is True
+    assert status["global_kill_switch"]["engaged"] is False
+    assert status["effective_killed"] is True
+
+    # Idempotent re-engage
+    r_eng2 = client.post("/api/crypto/kill-switch", json={"reason": "second call"})
+    assert r_eng2.status_code == 200
+    assert "funding spike" in (r_eng2.json()["reason"] or "")
+
+    # 2. Clear crypto kill switch: rejects bad confirmation / empty reason
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "clear", "reason": "ok"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "CLEAR", "reason": "   "},
+        ).status_code
+        == 422
+    )
+
+    r_clr = client.post(
+        "/api/crypto/kill-switch/clear",
+        json={"confirmation": "CLEAR", "reason": "funding normalized"},
+    )
+    assert r_clr.status_code == 200
+    assert r_clr.json() == {"engaged": False, "reason": None}
+    assert not (runtime / "KILL_CRYPTO").exists()
+
+    # 3. Engage global kill switch (works with no desk.db!)
+    assert not (runtime / "desk.db").exists()
+    r_glob = client.post("/api/kill-switch/global", json={"reason": "emergency halt"})
+    assert r_glob.status_code == 200
+    assert r_glob.json()["engaged"] is True
+    assert (runtime / "KILL").exists()
+
+    status2 = client.get("/api/crypto/status").json()
+    assert status2["global_kill_switch"]["engaged"] is True
+    assert status2["kill_switch"]["engaged"] is False
+    assert status2["effective_killed"] is True
+
+    # 4. Engage crypto switch too, then clear crypto switch -> effective_killed stays True!
+    assert client.post("/api/crypto/kill-switch").status_code == 200
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "CLEAR", "reason": "crypto ready"},
+        ).status_code
+        == 200
+    )
+    assert not (runtime / "KILL_CRYPTO").exists()
+    assert (runtime / "KILL").exists()
+    status3 = client.get("/api/crypto/status").json()
+    assert status3["kill_switch"]["engaged"] is False
+    assert status3["global_kill_switch"]["engaged"] is True
+    assert status3["effective_killed"] is True
+
+    # 5. Clear global kill switch: validation + audit
+    assert (
+        client.post(
+            "/api/kill-switch/global/clear",
+            json={"confirmation": "NOPE", "reason": "ok"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/kill-switch/global/clear",
+            json={"confirmation": "CLEAR", "reason": ""},
+        ).status_code
+        == 422
+    )
+    r_gclr = client.post(
+        "/api/kill-switch/global/clear",
+        json={"confirmation": "CLEAR", "reason": "all clear"},
+    )
+    assert r_gclr.status_code == 200
+    assert r_gclr.json() == {"engaged": False, "reason": None}
+    assert not (runtime / "KILL").exists()
+
+    status4 = client.get("/api/crypto/status").json()
+    assert status4["effective_killed"] is False
+
+    # Verify audit log events
+    events = [json.loads(line)["event"] for line in audit_log.read_text().splitlines()]
+    assert events == [
+        "crypto_kill_switch_engaged",
+        "crypto_kill_switch_cleared",
+        "global_kill_switch_engaged",
+        "crypto_kill_switch_engaged",
+        "crypto_kill_switch_cleared",
+        "global_kill_switch_cleared",
+    ]
+
+
+def test_split_kill_switches_and_fetch_respect_sign_in_gate(tmp_path: Path) -> None:
+    client = _make_client(
+        tmp_path,
+        require_sign_in=True,
+        session_token="test-secret-token",
+    )
+
+    # Engaging kill switches is ALWAYS one-click (no session needed)
+    assert client.post("/api/crypto/kill-switch").status_code == 200
+    assert client.post("/api/kill-switch/global").status_code == 200
+
+    # Clearing kill switches and starting fetch require session/CSRF
+    assert client.post(
+        "/api/crypto/kill-switch/clear",
+        json={"confirmation": "CLEAR", "reason": "test"},
+    ).status_code in (401, 403)
+    assert client.post(
+        "/api/kill-switch/global/clear",
+        json={"confirmation": "CLEAR", "reason": "test"},
+    ).status_code in (401, 403)
+    assert client.post(
+        "/api/crypto/fetch",
+        json={"symbol": "BTCUSDT"},
+    ).status_code in (401, 403)
+
+    # With valid session + CSRF header, clearing succeeds
+    sess = client.post("/api/session", json={"token": "test-secret-token"})
+    assert sess.status_code == 200
+    csrf = sess.json()["csrf"]
+    headers = {"X-Desk-CSRF": csrf}
+
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "CLEAR", "reason": "owner cleared"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/kill-switch/global/clear",
+            json={"confirmation": "CLEAR", "reason": "owner cleared"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+
+# --- Adversarial edge-case tests -----------------------------------------------------------
+
+
+def test_kill_switch_reengage_is_idempotent_preserves_timestamp_and_audit(
+    tmp_path: Path,
+) -> None:
+    t1 = NOW
+    t2 = NOW + timedelta(minutes=15)
+    current = [t1]
+    client = _make_client(tmp_path, clock=lambda: current[0])
+    runtime = tmp_path / "runtime"
+    audit_log = runtime / "audit.log"
+
+    # Crypto kill switch: first engage at t1, re-engage at t2
+    r1 = client.post("/api/crypto/kill-switch", json={"reason": "first crypto reason"})
+    assert r1.status_code == 200
+    original_crypto_text = (runtime / "KILL_CRYPTO").read_text(encoding="utf-8")
+    assert t1.isoformat() in original_crypto_text
+    assert "first crypto reason" in original_crypto_text
+
+    current[0] = t2
+    r2 = client.post("/api/crypto/kill-switch", json={"reason": "overwrite attempt"})
+    assert r2.status_code == 200
+    assert (runtime / "KILL_CRYPTO").read_text(encoding="utf-8") == original_crypto_text
+    assert r2.json()["engaged"] is True
+    assert t1.isoformat() in (r2.json()["reason"] or "")
+    assert "first crypto reason" in (r2.json()["reason"] or "")
+    assert "overwrite attempt" not in (r2.json()["reason"] or "")
+
+    # Global kill switch: first engage at t1, re-engage at t2
+    current[0] = t1
+    g1 = client.post("/api/kill-switch/global", json={"reason": "first global reason"})
+    assert g1.status_code == 200
+    original_global_text = (runtime / "KILL").read_text(encoding="utf-8")
+    assert t1.isoformat() in original_global_text
+    assert "first global reason" in original_global_text
+
+    current[0] = t2
+    g2 = client.post("/api/kill-switch/global", json={"reason": "second global attempt"})
+    assert g2.status_code == 200
+    assert (runtime / "KILL").read_text(encoding="utf-8") == original_global_text
+    assert g2.json()["engaged"] is True
+    assert t1.isoformat() in (g2.json()["reason"] or "")
+    assert "first global reason" in (g2.json()["reason"] or "")
+    assert "second global attempt" not in (g2.json()["reason"] or "")
+
+    # Audit log has exactly 2 entries (one per switch), no duplicates from re-engage
+    entries = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
+    assert [e["event"] for e in entries] == [
+        "crypto_kill_switch_engaged",
+        "global_kill_switch_engaged",
+    ]
+
+
+def test_clear_non_engaged_kill_switches_is_idempotent_and_writes_no_audit(
+    tmp_path: Path,
+) -> None:
+    client = _make_client(tmp_path)
+    audit_log = tmp_path / "runtime" / "audit.log"
+
+    # Clearing when not engaged succeeds and writes NO audit entry
+    for endpoint in ("/api/crypto/kill-switch/clear", "/api/kill-switch/global/clear"):
+        resp = client.post(
+            endpoint,
+            json={"confirmation": "CLEAR", "reason": "nothing to clear"},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"engaged": False, "reason": None}
+    assert not audit_log.exists()
+
+    # Engage, clear once, then clear again -> still only 2 audit entries
+    assert client.post("/api/crypto/kill-switch", json={"reason": "test"}).status_code == 200
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "CLEAR", "reason": "resolved"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "CLEAR", "reason": "duplicate clear"},
+        ).status_code
+        == 200
+    )
+    entries = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
+    assert [e["event"] for e in entries] == [
+        "crypto_kill_switch_engaged",
+        "crypto_kill_switch_cleared",
+    ]
+
+
+def test_kill_switch_validation_rejects_bad_confirmation_whitespace_and_long_reason(
+    tmp_path: Path,
+) -> None:
+    client = _make_client(tmp_path)
+
+    # Clear validation on both crypto and global endpoints
+    for clear_ep in ("/api/crypto/kill-switch/clear", "/api/kill-switch/global/clear"):
+        for payload in (
+            {"confirmation": "clear", "reason": "valid reason"},
+            {"confirmation": "CLEAR ", "reason": "valid reason"},
+            {"confirmation": "CLEAR", "reason": ""},
+            {"confirmation": "CLEAR", "reason": "   \t\n  "},
+            {"confirmation": "CLEAR", "reason": "x" * 501},
+        ):
+            resp = client.post(clear_ep, json=payload)
+            assert resp.status_code == 422, f"{clear_ep} accepted {payload!r}"
+
+    # Engage validation on both crypto and global endpoints
+    for engage_ep in ("/api/crypto/kill-switch", "/api/kill-switch/global"):
+        too_long = client.post(engage_ep, json={"reason": "x" * 501})
+        assert too_long.status_code == 422
+
+    # Boundary: 500-char reason accepted on crypto engage
+    ok_500 = client.post("/api/crypto/kill-switch", json={"reason": "x" * 500})
+    assert ok_500.status_code == 200
+    assert ok_500.json()["engaged"] is True
+
+    # Whitespace-only reason on global engage falls back to default reason
+    ws_eng = client.post("/api/kill-switch/global", json={"reason": "   \t  "})
+    assert ws_eng.status_code == 200
+    assert "engaged from the dashboard" in (ws_eng.json()["reason"] or "")
+
+
+def test_crypto_funding_limit_boundaries_path_traversal_and_spot_symbols(
+    tmp_path: Path,
+) -> None:
+    client = _make_client(tmp_path)
+
+    # Limit out-of-range rejected with 422
+    for bad_limit in (0, -1, 501):
+        resp = client.get(f"/api/crypto/funding?symbol=BTCUSDT&limit={bad_limit}")
+        assert resp.status_code == 422, f"limit={bad_limit} was not rejected"
+
+    # Boundary limits 1 and 500 accepted
+    for ok_limit in (1, 500):
+        resp = client.get(f"/api/crypto/funding?symbol=BTCUSDT&limit={ok_limit}")
+        assert resp.status_code == 200
+
+    # Path traversal and unknown symbols rejected with 422
+    for bad_symbol in ("../BTCUSDT", "../../etc/passwd", "BTCUSDT/..", "EURUSD", ""):
+        resp = client.get("/api/crypto/funding", params={"symbol": bad_symbol})
+        assert resp.status_code == 422, f"symbol={bad_symbol!r} was not rejected"
+
+    # Case/whitespace normalization works for known crypto symbol
+    norm = client.get("/api/crypto/funding", params={"symbol": "  btcusdt  "})
+    assert norm.status_code == 200
+    assert norm.json()["symbol"] == "BTCUSDT"
+
+    # Spot symbols return empty funding summary without crashing
+    for spot_symbol in ("BTCUSDT_SPOT", "ETHUSDT_SPOT"):
+        resp = client.get("/api/crypto/funding", params={"symbol": spot_symbol})
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "symbol": spot_symbol,
+            "count": 0,
+            "latest_rate_pct": None,
+            "latest_annualized_pct": None,
+            "avg_annualized_pct": None,
+            "items": [],
+        }
+
+
+def test_crypto_status_handles_malformed_empty_non_mapping_and_symlink_yamls(
+    tmp_path: Path,
+) -> None:
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    crypto_dir.mkdir(parents=True)
+
+    # 1. Malformed YAML syntax
+    (crypto_dir / "malformed.yaml").write_text("::: [unclosed\n", encoding="utf-8")
+    # 2. Empty file (parses to None)
+    (crypto_dir / "empty.yaml").write_text("", encoding="utf-8")
+    # 3. YAML list instead of mapping
+    (crypto_dir / "list_not_map.yaml").write_text("- one\n- two\n", encoding="utf-8")
+    # 4. Invalid UTF-8 bytes
+    (crypto_dir / "non_utf8.yaml").write_bytes(b"\xff\xfe\x00invalid")
+    # 5. Valid YAML mapping but invalid crypto spec (uses FX pair)
+    (crypto_dir / "fx_only.yaml").write_text(
+        "name: fx_only_strat\npairs: [EURUSD]\n", encoding="utf-8"
+    )
+    # 6. Symlink escaping strategies_root should be ignored
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("name: secret_outside\n", encoding="utf-8")
+    (crypto_dir / "escaped.yaml").symlink_to(outside)
+
+    client = _make_client(tmp_path, strategies_root=strat_root)
+    resp = client.get("/api/crypto/status")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    by_name = {s["name"]: s for s in body["strategies"]}
+    assert "secret_outside" not in by_name
+    assert "escaped" not in by_name
+    assert set(by_name) == {"malformed", "empty", "list_not_map", "non_utf8", "fx_only_strat"}
+    for name, view in by_name.items():
+        assert view["ok"] is False, f"{name} unexpectedly marked ok=True"
+        assert view["errors"], f"{name} missing errors"
+
+
+def test_crypto_status_missing_strategies_dir_returns_empty_list(tmp_path: Path) -> None:
+    empty_strat_root = tmp_path / "empty_strategies"
+    empty_strat_root.mkdir()
+    client = _make_client(tmp_path, strategies_root=empty_strat_root)
+    resp = client.get("/api/crypto/status")
+    assert resp.status_code == 200
+    assert resp.json()["strategies"] == []
+
+
+def test_crypto_fetch_rejects_invalid_timeframe_days_and_symbols(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+    client = _make_client(tmp_path, bybit_factory=lambda: _make_fake_bybit(calls))
+
+    invalid_payloads: list[dict[str, Any]] = [
+        {"symbol": "BTCUSDT", "timeframe": "M1", "days": 7},
+        {"symbol": "BTCUSDT", "timeframe": "M5", "days": 7},
+        {"symbol": "BTCUSDT", "timeframe": "H4", "days": 0},
+        {"symbol": "BTCUSDT", "timeframe": "H4", "days": -5},
+        {"symbol": "BTCUSDT", "timeframe": "H4", "days": 366},
+        {"symbol": "EURUSD", "timeframe": "H4", "days": 7},
+        {"symbol": "../BTCUSDT", "timeframe": "H4", "days": 7},
+    ]
+    for payload in invalid_payloads:
+        resp = client.post("/api/crypto/fetch", json=payload)
+        assert resp.status_code == 422, f"payload {payload!r} was not rejected"
+
+    # Valid boundary values: days=1 with M15, days=365 with D1
+    for ok_payload in (
+        {"symbol": "BTCUSDT", "timeframe": "M15", "days": 1},
+        {"symbol": "ETHUSDT", "timeframe": "D1", "days": 365},
+    ):
+        resp = client.post("/api/crypto/fetch", json=ok_payload)
+        assert resp.status_code == 200
+        done = _wait_job(client, resp.json()["id"])
+        assert done["status"] == "done", done
+
+
+def test_crypto_fetch_handles_bybit_outage_as_failed_job(tmp_path: Path) -> None:
+    def failing_get(url: str, params: dict[str, str | int]) -> dict[str, Any]:
+        raise RuntimeError("bybit 503 service unavailable")
+
+    client = _make_client(
+        tmp_path,
+        bybit_factory=lambda: BybitPublicMarketData(http_get=failing_get),
+    )
+    resp = client.post(
+        "/api/crypto/fetch",
+        json={"symbol": "BTCUSDT", "timeframe": "H4", "days": 3},
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "failed"
+    assert "503" in (done["error"] or "")

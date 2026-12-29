@@ -1,4 +1,4 @@
-import { IconCalendarEvent, IconChartBar, IconChartCandle, IconCompass, IconDatabase, IconFlask, IconHome, IconNews, IconShieldCheck, IconSparkles, IconWallet } from "@tabler/icons-react";
+import { IconCalendarEvent, IconChartBar, IconChartCandle, IconCompass, IconCurrencyBitcoin, IconDatabase, IconFlask, IconHome, IconNews, IconShieldCheck, IconSparkles, IconWallet } from "@tabler/icons-react";
 import type { NavItem, NavSection } from "@/types/nav";
 
 export const NAV_SECTIONS: NavSection[] = [
@@ -27,6 +27,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Market",
     items: [
       { to: "/charts", label: "Charts", icon: IconChartCandle, hint: "Prices, sessions and news events" },
+      { to: "/crypto", label: "Crypto", icon: IconCurrencyBitcoin, hint: "Bybit funding rates, pairs and crypto strategies" },
       { to: "/news", label: "News", icon: IconNews, hint: "Market now: currency shocks, calendar, headlines" },
       { to: "/day-review", label: "Day review", icon: IconCalendarEvent, hint: "What each strategy would have done on a day" },
     ],

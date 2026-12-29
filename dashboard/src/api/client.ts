@@ -1,5 +1,6 @@
 import type { AuditEntry, BarsView, CalendarImportRequest, CalendarImportResponse, CalendarListResponse, DashboardPreferences, DataStatus, DecisionDetail, DecisionsPage, EquityCurve, GetResponse, IntelligenceSummaryResponse, Job, JobRequest, KillSwitchState, NewsListResponse, Overview, ReportDetail, ReportSummary, ResearchSplit, RiskChanges, RiskPreview, RiskSaved, RiskSettingsView, SessionStatus, StagedFileResponse, StrategiesView, SystemView, TradesView } from "@/types/api";
 import type { ChartBarsQuery, LiveTimeframe, LiveChartView, ChartBarsView } from "@/types/charts";
+import type { CryptoFetchParams, CryptoFundingResponse, CryptoStatusResponse } from "@/types/crypto";
 import type { CTraderAccountView } from "@/types/broker";
 import type { DayReviewResponse } from "@/types/dayReview";
 import type { ResearchStressResponse } from "@/types/research";
@@ -159,5 +160,33 @@ export const api = {
   importCalendar: (body: CalendarImportRequest) =>
     write<CalendarImportResponse>("/api/intelligence/calendar/import", body),
   refreshIntelligence: () => write<Job>("/api/jobs/intelligence-refresh", {}),
+  cryptoStatus: () => request<CryptoStatusResponse>("/api/crypto/status"),
+  cryptoFunding: (symbol: string, limit = 50) =>
+    request<CryptoFundingResponse>(withQuery("/api/crypto/funding", { symbol, limit })),
+  fetchCryptoData: (params: CryptoFetchParams) => write<Job>("/api/crypto/fetch", params),
+  engageForexKillSwitch: (reason = "") =>
+    request<KillSwitchState>("/api/forex/kill-switch", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ reason }),
+    }),
+  clearForexKillSwitch: (confirmation: string, reason: string) =>
+    write<KillSwitchState>("/api/forex/kill-switch/clear", { confirmation, reason }),
+  engageCryptoKillSwitch: (reason = "") =>
+    request<KillSwitchState>("/api/crypto/kill-switch", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ reason }),
+    }),
+  clearCryptoKillSwitch: (confirmation: string, reason: string) =>
+    write<KillSwitchState>("/api/crypto/kill-switch/clear", { confirmation, reason }),
+  engageGlobalKillSwitch: (reason = "") =>
+    request<KillSwitchState>("/api/kill-switch/global", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ reason }),
+    }),
+  clearGlobalKillSwitch: (confirmation: string, reason: string) =>
+    write<KillSwitchState>("/api/kill-switch/global/clear", { confirmation, reason }),
 };
 

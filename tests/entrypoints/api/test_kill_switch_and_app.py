@@ -62,10 +62,16 @@ def test_engaging_the_desk_writes_runtime_kill(runtime: Runtime) -> None:
 
 
 def test_every_writing_endpoint_but_two_demands_the_session(shared_client: TestClient) -> None:
-    """The kill switch (the safe direction) and the session itself are open; the rest of the
-    writes carry the session dependency, which shows in the schema as the CSRF header."""
+    """Engaging a kill switch (the safe direction) and opening a session are open; every other
+    write (including clearing any kill switch) carries the session dependency (X-Desk-CSRF)."""
     paths = shared_client.get("/openapi.json").json()["paths"]
-    open_writes = {"/api/kill-switch", "/api/session"}
+    open_writes = {
+        "/api/kill-switch",
+        "/api/kill-switch/global",
+        "/api/forex/kill-switch",
+        "/api/crypto/kill-switch",
+        "/api/session",
+    }
     for path, methods in paths.items():
         for method, operation in methods.items():
             if method == "get" or path in open_writes:
