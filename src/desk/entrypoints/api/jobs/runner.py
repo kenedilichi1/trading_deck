@@ -36,7 +36,7 @@ from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.spec_views import spec_file_view
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
-from desk.entrypoints.runners.progress import Reporter
+from desk.entrypoints.runners.progress import Reporter, RunFailed
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
     BacktestEntry,
@@ -337,24 +337,40 @@ class DeskJobRunner:
         reporter.checkpoint()
         client = self._bybit_factory()
         tf = Timeframe(p.timeframe)
+        wire_symbol = f"{inst.base}{inst.quote}"
         bars = client.fetch_klines_range(
-            p.symbol,
+            wire_symbol,
             tf,
             start=start,
             end=end,
             category=category,
         )
+        bar_store = ParquetBarStore(self._data_root)
         if not bars.empty:
-            ParquetBarStore(self._data_root).write(p.symbol, tf, bars)
+            bar_store.write(p.symbol, tf, bars)
         bars_fetched = len(bars)
-        reporter.progress(0.5)
+        reporter.progress(0.4)
 
         funding_fetched = 0
         if inst.market_kind == "crypto_perp":
             reporter.checkpoint()
-            rates = client.fetch_funding_range(p.symbol, start=start, end=end)
+            rates = client.fetch_funding_range(wire_symbol, start=start, end=end)
             ParquetFundingStore(self._data_root).write(p.symbol, rates)
             funding_fetched = len(rates)
+            reporter.progress(0.7)
+            spot_symbol = f"{p.symbol}_SPOT"
+            if p.include_spot and spot_symbol in CRYPTO_INSTRUMENTS:
+                reporter.checkpoint()
+                spot_bars = client.fetch_klines_range(
+                    wire_symbol,
+                    tf,
+                    start=start,
+                    end=end,
+                    category="spot",
+                )
+                if not spot_bars.empty:
+                    bar_store.write(spot_symbol, tf, spot_bars)
+                bars_fetched += len(spot_bars)
 
         reporter.log(f"fetched {bars_fetched} bars and {funding_fetched} funding rates")
         reporter.progress(1.0)
@@ -385,9 +401,9 @@ class DeskJobRunner:
         reporter.checkpoint()
         bars = ParquetBarStore(self._data_root).read(p.symbol, spec.timeframe)
         if bars.empty:
-            raise ValueError(
+            raise RunFailed(
                 f"No stored bars for {p.symbol} {spec.timeframe} — "
-                "open Crypto → Fetch Bybit data first."
+                f"select {spec.timeframe} in Crypto → Fetch Bybit data first."
             )
 
         funding_rates = (
@@ -473,19 +489,19 @@ class DeskJobRunner:
         bar_store = ParquetBarStore(self._data_root)
         perp_bars = bar_store.read(p.perp_symbol, tf)
         if perp_bars.empty:
-            raise ValueError(
+            raise RunFailed(
                 f"No stored bars for {p.perp_symbol} {p.timeframe} — "
-                "open Crypto → Fetch Bybit data first."
+                f"select {p.timeframe} in Crypto → Fetch Bybit data first."
             )
         spot_bars = bar_store.read(spot_symbol, tf)
         if spot_bars.empty:
-            raise ValueError(
+            raise RunFailed(
                 f"No stored bars for {spot_symbol} {p.timeframe} — "
-                "open Crypto → Fetch Bybit data first."
+                f"select {p.timeframe} in Crypto → Fetch Bybit data first."
             )
         funding_rates = ParquetFundingStore(self._data_root).read(p.perp_symbol)
         if not funding_rates:
-            raise ValueError(
+            raise RunFailed(
                 f"No stored funding rates for {p.perp_symbol} — "
                 "open Crypto → Fetch Bybit data first."
             )

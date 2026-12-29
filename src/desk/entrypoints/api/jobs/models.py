@@ -158,6 +158,7 @@ class CryptoFetchParams(BaseModel):
     symbol: str
     timeframe: Literal["M15", "H1", "H4", "D1"] = "H4"
     days: int = Field(default=30, ge=1, le=365)
+    include_spot: bool = False
 
     @model_validator(mode="after")
     def _valid(self) -> "CryptoFetchParams":

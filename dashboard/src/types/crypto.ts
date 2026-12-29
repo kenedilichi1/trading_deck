@@ -94,6 +94,7 @@ export interface CryptoFetchParams {
   symbol: string;
   timeframe?: CryptoFetchTimeframe;
   days?: number;
+  include_spot?: boolean;
 }
 
 export interface CryptoBacktestParams {
