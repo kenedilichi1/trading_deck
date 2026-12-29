@@ -8,7 +8,7 @@ the previous files of the same account id are removed first.
 
 import re
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -89,7 +89,7 @@ class SqliteReplayEnvironments:
     @contextmanager
     def __call__(
         self, account_id: str, balance: Money, slippage_pips: Decimal, commission_per_lot: Decimal
-    ) -> Iterator[ReplayEnvironment]:
+    ) -> Generator[ReplayEnvironment]:
         db, flag = self.db_path(account_id), self.flag_path(account_id)
         if db.resolve() == DEFAULT_DB_PATH.resolve():
             raise ValueError(f"{db} is the desk's own database; a replay never opens it")

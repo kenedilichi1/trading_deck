@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
@@ -41,7 +41,7 @@ class SqliteIntelligenceStore:
         self._conn = conn
 
     @contextmanager
-    def _write_tx(self) -> Iterator[None]:
+    def _write_tx(self) -> Generator[None]:
         if self._conn.in_transaction:
             yield
             return

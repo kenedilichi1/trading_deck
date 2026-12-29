@@ -9,7 +9,7 @@ unit counts round down. So `units x loss_per_unit <= budget` holds exactly, not 
 float noise. The backtest engine sizes through this module too (one formula).
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 
@@ -36,7 +36,7 @@ class Sizing(Record):
 
 
 @contextmanager
-def _rounding(mode: str) -> Iterator[None]:
+def _rounding(mode: str) -> Generator[None]:
     with localcontext() as ctx:
         ctx.rounding = mode
         yield
