@@ -48,13 +48,31 @@ def test_conversion_is_explicit() -> None:
         eur.converted("USD", rate=D(0))
 
 
+@pytest.mark.parametrize("currency", ["USD", "EUR", "JPY", "USDT", "USDC", "STETH"])
+def test_three_to_five_letter_currencies_are_valid(currency: str) -> None:
+    m = Money(amount=D("100.25"), currency=currency)
+    assert m.currency == currency
+    assert m + Money.zero(currency) == m
+
+
+def test_mixing_crypto_and_fiat_currencies_is_an_error() -> None:
+    usdt = Money(amount=D("100"), currency="USDT")
+    with pytest.raises(CurrencyMismatch):
+        _ = usd("100") + usdt
+
+
 @pytest.mark.parametrize(
     "fields",
     [
         {"amount": "1", "currency": "usd"},
+        {"amount": "1", "currency": "usdt"},
         {"amount": "1", "currency": "US"},
+        {"amount": "1", "currency": "ABCDEF"},
+        {"amount": "1", "currency": "USD1"},
         {"amount": "NaN", "currency": "USD"},
         {"amount": "Infinity", "currency": "USD"},
+        {"amount": "-Infinity", "currency": "USDT"},
+        {"amount": "1", "currency": ""},
     ],
 )
 def test_invalid_money_is_rejected(fields: dict[str, str]) -> None:

@@ -41,7 +41,10 @@ def test_unsafe_values_are_rejected(section: str, key: str, value: object) -> No
         RiskPolicy.model_validate(raw)
 
 
-@pytest.mark.parametrize("pairs", [["EURUDS"], ["eurusd"], ["XAUUSD"], []])
+@pytest.mark.parametrize(
+    "pairs",
+    [["EURUDS"], ["eurusd"], ["XAUUSD"], ["BTCUSDT"], ["ETHUSDT"], ["BTCUSDT_SPOT"], []],
+)
 def test_unknown_pairs_are_rejected(pairs: list[str]) -> None:
     raw = raw_policy()
     raw["allowed_pairs"] = pairs
