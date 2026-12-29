@@ -1,0 +1,345 @@
+"""Crypto dashboard HTTP routes:
+`GET /api/crypto/status`, `GET /api/crypto/funding`, `POST /api/crypto/fetch`,
+and split kill switches (`/api/crypto/kill-switch[/clear]`, `/api/kill-switch/global[/clear]`).
+"""
+
+import json
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated, Final, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, field_validator
+
+from desk.entrypoints.api.jobs.manager import JobManager
+from desk.entrypoints.api.jobs.models import CryptoFetchJob, CryptoFetchParams, Job
+from desk.entrypoints.api.spec_views import display_path
+from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, MarketKind
+from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.risk.infrastructure.kill_switch import flag_engaged, write_flag
+from desk.risk.infrastructure.read_models import KillSwitchState, kill_switch_state
+from desk.strategies.application.ports import SpecFileError
+from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.spec import validate_spec
+from desk.strategies.infrastructure.spec_file import load_spec_file
+
+_DEFAULT_REASON: Final = "engaged from the dashboard"
+
+
+class CryptoInstrumentView(BaseModel):
+    symbol: str
+    base: str
+    quote: str
+    market_kind: MarketKind
+    min_qty: str
+    qty_step: str
+    funding_interval_hours: int | None
+    latest_funding_rate_pct: float | None
+    latest_annualized_pct: float | None
+    latest_funding_time: datetime | None
+    funding_count: int
+
+
+class CryptoStrategyView(BaseModel):
+    ok: bool
+    errors: list[str]
+    name: str
+    pairs: list[str]
+    timeframe: str | None
+    direction: str | None
+    tunable_count: int
+    source: str
+    path: str
+
+
+class CryptoStatusResponse(BaseModel):
+    mode: Literal["paper", "testnet", "live"] = "paper"
+    kill_switch: KillSwitchState
+    forex_kill_switch: KillSwitchState
+    global_kill_switch: KillSwitchState
+    effective_killed: bool
+    instruments: list[CryptoInstrumentView]
+    strategies: list[CryptoStrategyView]
+
+
+class CryptoFundingItem(BaseModel):
+    funding_time: datetime
+    rate: str
+    rate_pct: float
+    annualized_pct: float
+
+
+class CryptoFundingResponse(BaseModel):
+    symbol: str
+    count: int
+    latest_rate_pct: float | None
+    latest_annualized_pct: float | None
+    avg_annualized_pct: float | None
+    items: list[CryptoFundingItem]
+
+
+class _KillSwitchRequest(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+class _ClearKillSwitchRequest(BaseModel):
+    """Clearing is deliberate: the word CLEAR typed exactly, and why."""
+
+    confirmation: Literal["CLEAR"]
+    reason: str = Field(max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_given(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("say why the kill switch is being cleared")
+        return value.strip()
+
+
+def _append_audit(path: Path, entry: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def _format_reason(body: _KillSwitchRequest | None) -> str:
+    text = (body.reason.strip() if body else "") or ""
+    return f"dashboard: {text}" if text else _DEFAULT_REASON
+
+
+def _build_instruments(funding_store: ParquetFundingStore) -> list[CryptoInstrumentView]:
+    views: list[CryptoInstrumentView] = []
+    for inst in CRYPTO_INSTRUMENTS.values():
+        rates = funding_store.read(inst.symbol)
+        if rates:
+            latest = rates[-1]
+            latest_rate_pct: float | None = float(latest.rate * Decimal(100))
+            latest_ann_pct: float | None = float(latest.annualized_pct)
+            latest_time: datetime | None = latest.funding_time
+        else:
+            latest_rate_pct = None
+            latest_ann_pct = None
+            latest_time = None
+        views.append(
+            CryptoInstrumentView(
+                symbol=inst.symbol,
+                base=inst.base,
+                quote=inst.quote,
+                market_kind=inst.market_kind,
+                min_qty=str(inst.min_qty) if inst.min_qty is not None else str(inst.min_units),
+                qty_step=str(inst.qty_step) if inst.qty_step is not None else str(inst.unit_step),
+                funding_interval_hours=inst.funding_interval_hours,
+                latest_funding_rate_pct=latest_rate_pct,
+                latest_annualized_pct=latest_ann_pct,
+                latest_funding_time=latest_time,
+                funding_count=len(rates),
+            )
+        )
+    return views
+
+
+def _discover_crypto_strategies(
+    strategies_root: Path,
+    registry: Mapping[str, BlockDefinition],
+) -> list[CryptoStrategyView]:
+    crypto_dir = strategies_root / "crypto"
+    if not crypto_dir.is_dir():
+        return []
+    resolved_root = strategies_root.resolve()
+    views: list[CryptoStrategyView] = []
+    for path in sorted(crypto_dir.glob("*.yaml")):
+        if not path.resolve().is_relative_to(resolved_root):
+            continue
+        rel_path = display_path(path, strategies_root)
+        try:
+            raw = load_spec_file(path)
+        except SpecFileError as exc:
+            views.append(
+                CryptoStrategyView(
+                    ok=False,
+                    errors=[str(exc)],
+                    name=path.stem,
+                    pairs=[],
+                    timeframe=None,
+                    direction=None,
+                    tunable_count=0,
+                    source="",
+                    path=rel_path,
+                )
+            )
+            continue
+
+        report = validate_spec(raw, registry, CRYPTO_INSTRUMENTS)
+        spec = report.spec
+        if spec is not None:
+            views.append(
+                CryptoStrategyView(
+                    ok=report.ok,
+                    errors=list(report.errors),
+                    name=spec.name,
+                    pairs=list(spec.pairs),
+                    timeframe=str(spec.timeframe),
+                    direction=spec.direction,
+                    tunable_count=len(spec.tunable),
+                    source=spec.source,
+                    path=rel_path,
+                )
+            )
+        else:
+            raw_name = raw.get("name") if isinstance(raw, dict) else None
+            name = raw_name if isinstance(raw_name, str) and raw_name else path.stem
+            views.append(
+                CryptoStrategyView(
+                    ok=False,
+                    errors=list(report.errors),
+                    name=name,
+                    pairs=[],
+                    timeframe=None,
+                    direction=None,
+                    tunable_count=0,
+                    source="",
+                    path=rel_path,
+                )
+            )
+    return views
+
+
+def _engage_flag(
+    flag: Path,
+    body: _KillSwitchRequest | None,
+    now: datetime,
+    audit_path: Path,
+    event: str,
+) -> KillSwitchState:
+    reason = _format_reason(body)
+    if write_flag(flag, reason, now):
+        _append_audit(
+            audit_path,
+            {"time": now.isoformat(), "event": event, "reason": reason},
+        )
+    return kill_switch_state(flag)
+
+
+def _clear_flag(
+    flag: Path,
+    body: _ClearKillSwitchRequest,
+    now: datetime,
+    audit_path: Path,
+    event: str,
+) -> KillSwitchState:
+    if flag_engaged(flag):
+        flag.unlink(missing_ok=True)
+        _append_audit(
+            audit_path,
+            {"time": now.isoformat(), "event": event, "reason": body.reason},
+        )
+    return kill_switch_state(flag)
+
+
+def crypto_router(
+    *,
+    data_root: Path,
+    strategies_root: Path,
+    registry_factory: Callable[[], Mapping[str, BlockDefinition]],
+    forex_flag: Path,
+    crypto_flag: Path,
+    global_flag: Callable[[], Path],
+    audit_path: Path,
+    clock: Callable[[], datetime],
+    jobs: JobManager,
+    write: Callable[..., None],
+) -> APIRouter:
+    router = APIRouter()
+    funding_store = ParquetFundingStore(data_root)
+
+    @router.get("/api/crypto/status")
+    def get_crypto_status() -> CryptoStatusResponse:
+        ks_crypto = kill_switch_state(crypto_flag)
+        ks_forex = kill_switch_state(forex_flag)
+        ks_global = kill_switch_state(global_flag())
+        return CryptoStatusResponse(
+            mode="paper",
+            kill_switch=ks_crypto,
+            forex_kill_switch=ks_forex,
+            global_kill_switch=ks_global,
+            effective_killed=ks_crypto.engaged or ks_global.engaged,
+            instruments=_build_instruments(funding_store),
+            strategies=_discover_crypto_strategies(strategies_root, registry_factory()),
+        )
+
+    @router.get("/api/crypto/funding")
+    def get_crypto_funding(
+        symbol: str = "BTCUSDT",
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> CryptoFundingResponse:
+        sym = symbol.strip().upper()
+        if sym not in CRYPTO_INSTRUMENTS:
+            raise HTTPException(status_code=422, detail=f"unknown crypto symbol {symbol!r}")
+        rates = funding_store.read(sym)
+        if not rates:
+            return CryptoFundingResponse(
+                symbol=sym,
+                count=0,
+                latest_rate_pct=None,
+                latest_annualized_pct=None,
+                avg_annualized_pct=None,
+                items=[],
+            )
+        latest = rates[-1]
+        avg_ann = sum((r.annualized_pct for r in rates), Decimal(0)) / Decimal(len(rates))
+        newest_first = list(reversed(rates))[:limit]
+        return CryptoFundingResponse(
+            symbol=sym,
+            count=len(rates),
+            latest_rate_pct=float(latest.rate * Decimal(100)),
+            latest_annualized_pct=float(latest.annualized_pct),
+            avg_annualized_pct=float(avg_ann),
+            items=[
+                CryptoFundingItem(
+                    funding_time=r.funding_time,
+                    rate=str(r.rate),
+                    rate_pct=float(r.rate * Decimal(100)),
+                    annualized_pct=float(r.annualized_pct),
+                )
+                for r in newest_first
+            ],
+        )
+
+    @router.post("/api/crypto/fetch", dependencies=[Depends(write)])
+    def start_crypto_fetch(body: CryptoFetchParams) -> Job:
+        """Queue a Bybit public market-data fetch job."""
+        return jobs.submit(CryptoFetchJob(kind="crypto_fetch", params=body))
+
+    @router.post("/api/forex/kill-switch")
+    def engage_forex_kill_switch(body: _KillSwitchRequest | None = None) -> KillSwitchState:
+        """Engage the Forex kill switch (runtime/KILL_FOREX). One-click, idempotent."""
+        return _engage_flag(forex_flag, body, clock(), audit_path, "forex_kill_switch_engaged")
+
+    @router.post("/api/forex/kill-switch/clear", dependencies=[Depends(write)])
+    def clear_forex_kill_switch(body: _ClearKillSwitchRequest) -> KillSwitchState:
+        """Clear the Forex kill switch (requires CLEAR + reason). Does not touch global KILL."""
+        return _clear_flag(forex_flag, body, clock(), audit_path, "forex_kill_switch_cleared")
+
+    @router.post("/api/crypto/kill-switch")
+    def engage_crypto_kill_switch(body: _KillSwitchRequest | None = None) -> KillSwitchState:
+        """Engage the crypto kill switch (runtime/KILL_CRYPTO). One-click, idempotent."""
+        return _engage_flag(crypto_flag, body, clock(), audit_path, "crypto_kill_switch_engaged")
+
+    @router.post("/api/crypto/kill-switch/clear", dependencies=[Depends(write)])
+    def clear_crypto_kill_switch(body: _ClearKillSwitchRequest) -> KillSwitchState:
+        """Clear the crypto kill switch (requires CLEAR + reason). Does not touch global KILL."""
+        return _clear_flag(crypto_flag, body, clock(), audit_path, "crypto_kill_switch_cleared")
+
+    @router.post("/api/kill-switch/global")
+    def engage_global_kill_switch(body: _KillSwitchRequest | None = None) -> KillSwitchState:
+        """Engage the global kill switch (runtime/KILL). One-click, works without desk.db."""
+        return _engage_flag(global_flag(), body, clock(), audit_path, "global_kill_switch_engaged")
+
+    @router.post("/api/kill-switch/global/clear", dependencies=[Depends(write)])
+    def clear_global_kill_switch(body: _ClearKillSwitchRequest) -> KillSwitchState:
+        """Clear the global kill switch (requires CLEAR + reason)."""
+        return _clear_flag(global_flag(), body, clock(), audit_path, "global_kill_switch_cleared")
+
+    return router

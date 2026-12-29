@@ -1,4 +1,5 @@
 import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
+import type { CryptoFundingResponse, CryptoStatusResponse } from "@/types/crypto";
 
 export const RUN_ID = "replay:eurusd";
 
@@ -206,4 +207,127 @@ export const system: SystemView = {
   ],
   freshness: [{ symbol: "EURUSD", timeframe: "H1", last_bar_time: "2024-01-05T00:00:00Z" }],
   schema_version: 4,
+};
+
+export const cryptoStatus: CryptoStatusResponse = {
+  mode: "paper",
+  kill_switch: { engaged: false, reason: null },
+  global_kill_switch: { engaged: false, reason: null },
+  effective_killed: false,
+  instruments: [
+    {
+      symbol: "BTCUSDT",
+      base: "BTC",
+      quote: "USDT",
+      market_kind: "crypto_perp",
+      min_qty: "0.001",
+      qty_step: "0.001",
+      funding_interval_hours: 8,
+      latest_funding_rate_pct: 0.01,
+      latest_annualized_pct: 10.95,
+      latest_funding_time: "2024-01-05T00:00:00Z",
+      funding_count: 90,
+    },
+    {
+      symbol: "ETHUSDT",
+      base: "ETH",
+      quote: "USDT",
+      market_kind: "crypto_perp",
+      min_qty: "0.01",
+      qty_step: "0.01",
+      funding_interval_hours: 8,
+      latest_funding_rate_pct: 0.008,
+      latest_annualized_pct: 8.76,
+      latest_funding_time: "2024-01-05T00:00:00Z",
+      funding_count: 90,
+    },
+    {
+      symbol: "BTCUSDT_SPOT",
+      base: "BTC",
+      quote: "USDT",
+      market_kind: "crypto_spot",
+      min_qty: "0.0001",
+      qty_step: "0.0001",
+      funding_interval_hours: null,
+      latest_funding_rate_pct: null,
+      latest_annualized_pct: null,
+      latest_funding_time: null,
+      funding_count: 0,
+    },
+    {
+      symbol: "ETHUSDT_SPOT",
+      base: "ETH",
+      quote: "USDT",
+      market_kind: "crypto_spot",
+      min_qty: "0.001",
+      qty_step: "0.001",
+      funding_interval_hours: null,
+      latest_funding_rate_pct: null,
+      latest_annualized_pct: null,
+      latest_funding_time: null,
+      funding_count: 0,
+    },
+  ],
+  strategies: [
+    {
+      ok: true,
+      errors: [],
+      name: "crypto_trend_4h",
+      pairs: ["BTCUSDT", "ETHUSDT"],
+      timeframe: "H4",
+      direction: "both",
+      tunable_count: 3,
+      source: "EMA trend following on 4h crypto perps",
+      path: "crypto/crypto_trend_4h.yaml",
+    },
+    {
+      ok: true,
+      errors: [],
+      name: "crypto_range_1h",
+      pairs: ["BTCUSDT", "ETHUSDT"],
+      timeframe: "H1",
+      direction: "both",
+      tunable_count: 2,
+      source: "RSI mean reversion on 1h crypto perps",
+      path: "crypto/crypto_range_1h.yaml",
+    },
+  ],
+};
+
+export const cryptoFundingBtc: CryptoFundingResponse = {
+  symbol: "BTCUSDT",
+  count: 2,
+  latest_rate_pct: 0.01,
+  latest_annualized_pct: 10.95,
+  avg_annualized_pct: 9.85,
+  items: [
+    {
+      funding_time: "2024-01-05T00:00:00Z",
+      rate: "0.0001",
+      rate_pct: 0.01,
+      annualized_pct: 10.95,
+    },
+    {
+      funding_time: "2024-01-04T16:00:00Z",
+      rate: "0.00008",
+      rate_pct: 0.008,
+      annualized_pct: 8.76,
+    },
+  ],
+};
+
+export const cryptoFundingEth: CryptoFundingResponse = {
+  symbol: "ETHUSDT",
+  count: 1,
+  latest_rate_pct: 0.005,
+  latest_annualized_pct: 5.48,
+  avg_annualized_pct: 5.48,
+  items: [
+    {
+      funding_time: "2024-01-05T00:00:00Z",
+      rate: "0.00005",
+      rate_pct: 0.005,
+      annualized_pct: 5.48,
+    },
+  ],
 };

@@ -9,7 +9,7 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from desk.entrypoints.api.spec_views import SpecFileView
-from desk.market_data.domain.instrument import INSTRUMENTS
+from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, INSTRUMENTS
 from desk.market_data.infrastructure.csv_source import CsvFormat
 from desk.research.domain.result import Metrics
 
@@ -23,6 +23,7 @@ JobKind = Literal[
     "backtest",
     "replay",
     "intelligence_refresh",
+    "crypto_fetch",
 ]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 
@@ -151,6 +152,23 @@ class IntelligenceRefreshJob(BaseModel):
     params: IntelligenceRefreshParams = IntelligenceRefreshParams()
 
 
+class CryptoFetchParams(BaseModel):
+    symbol: str
+    timeframe: Literal["M15", "H1", "H4", "D1"] = "H4"
+    days: int = Field(default=30, ge=1, le=365)
+
+    @model_validator(mode="after")
+    def _valid(self) -> "CryptoFetchParams":
+        if self.symbol not in CRYPTO_INSTRUMENTS:
+            raise ValueError(f"unknown crypto symbol {self.symbol!r}")
+        return self
+
+
+class CryptoFetchJob(BaseModel):
+    kind: Literal["crypto_fetch"]
+    params: CryptoFetchParams
+
+
 JobRequest = Annotated[
     DataFetchJob
     | DataImportJob
@@ -158,7 +176,8 @@ JobRequest = Annotated[
     | StrategyValidateJob
     | BacktestJob
     | ReplayJob
-    | IntelligenceRefreshJob,
+    | IntelligenceRefreshJob
+    | CryptoFetchJob,
     Field(discriminator="kind"),
 ]
 
@@ -254,6 +273,16 @@ class IntelligenceRefreshResult(BaseModel):
     errors: list[str]
 
 
+class CryptoFetchResult(BaseModel):
+    kind: Literal["crypto_fetch"] = "crypto_fetch"
+    symbol: str
+    timeframe: str
+    bars_fetched: int
+    funding_fetched: int
+    start: datetime
+    end: datetime
+
+
 JobResult = Annotated[
     DataFetchResult
     | DataImportResult
@@ -261,7 +290,8 @@ JobResult = Annotated[
     | StrategyValidateResult
     | BacktestResult
     | ReplayResult
-    | IntelligenceRefreshResult,
+    | IntelligenceRefreshResult
+    | CryptoFetchResult,
     Field(discriminator="kind"),
 ]
 
@@ -276,6 +306,7 @@ class JobOutcome:
         | BacktestResult
         | ReplayResult
         | IntelligenceRefreshResult
+        | CryptoFetchResult
     )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 

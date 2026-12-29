@@ -16,6 +16,7 @@ const PAGES = [
   "/risk",
   "/strategies",
   "/charts",
+  "/crypto",
   "/day-review",
   "/research",
   "/results",

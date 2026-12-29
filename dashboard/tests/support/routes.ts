@@ -80,6 +80,8 @@ export function baseRoutes(overrides: Record<string, unknown> = {}) {
       },
     },
     "GET /api/system": { body: fx.system },
+    "GET /api/crypto/status": { body: fx.cryptoStatus },
+    "GET /api/crypto/funding": { body: fx.cryptoFundingBtc },
     ...overrides,
   } as Parameters<typeof mockApi>[0];
 }

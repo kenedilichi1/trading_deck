@@ -31,11 +31,13 @@ import { Empty, Loaded } from "@/components/States";
 import { runWords } from "@/utils/mode";
 import { SessionNotice, useSession } from "@/providers/session";
 import { useApi } from "@/hooks/useApi";
+import { MarketKillSwitchesCard } from "@/features/safety/components/MarketKillSwitchesCard";
 
 const CLEAR_WORD = "CLEAR";
 
 export function SafetyPage() {
-  const { run, reloadOverview, mode } = useOutletContext<ShellContext>();
+  const { run, reloadOverview, mode, cryptoStatus, reloadCryptoStatus } =
+    useOutletContext<ShellContext>();
   const { active: hasSession } = useSession();
   const [dialog, setDialog] = useState<"stop" | "resume" | null>(null);
   const [reason, setReason] = useState("");
@@ -58,6 +60,7 @@ export function SafetyPage() {
       setReason("");
       systemApi.reload();
       reloadOverview();
+      reloadCryptoStatus();
       notifications.show({
         color: "red",
         icon: <IconAlertOctagon size={16} />,
@@ -83,6 +86,7 @@ export function SafetyPage() {
       setReason("");
       systemApi.reload();
       reloadOverview();
+      reloadCryptoStatus();
       notifications.show({
         color: "teal",
         icon: <IconCheck size={16} />,
@@ -111,6 +115,16 @@ export function SafetyPage() {
       />
 
       <SessionNotice />
+
+      <MarketKillSwitchesCard
+        cryptoStatus={cryptoStatus}
+        hasSession={hasSession}
+        onChanged={() => {
+          reloadCryptoStatus();
+          reloadOverview();
+          systemApi.reload();
+        }}
+      />
 
       {!run ? (
         <Card>

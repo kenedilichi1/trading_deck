@@ -17,11 +17,13 @@ Adds crypto trading (Bybit V5, testnet-first) alongside the existing Forex desk 
   - Add `CRYPTO_INSTRUMENTS` (`BTCUSDT`, `ETHUSDT` perpetuals; `BTCUSDT_SPOT`, `ETHUSDT_SPOT` spot) with a helper `get_crypto_instrument()`. Keep `INSTRUMENTS` FX-only so existing `RiskPolicy.allowed_pairs` validation stays strictly FX until `crypto_risk.yaml` lands.
   - Add `FundingRate` domain record in `src/desk/market_data/domain/funding.py`.
   - Add Bybit V5 public REST market-data adapter (`src/desk/market_data/infrastructure/bybit_public.py`) for historical klines (`M15`, `H1`, `H4`, `D1`) and 8-hour funding-rate history — pure public endpoints, no API key required, fully tested with offline fixtures.
-- **M9b — Crypto Cost Model, Benchmark & Strategies A/C (this milestone):**
+- **M9b — Crypto Cost Model, Benchmark & Strategies A/C (done, PR #50):**
   - Pure `Decimal` crypto position sizing (`src/desk/risk/domain/crypto_sizing.py`) with fractional `min_qty`/`qty_step`, percentage fees, slippage bps, and leverage cap (`<= 2×`, default `1×`).
   - Bybit historical range pagination (`fetch_klines_range`, `fetch_funding_range`) and Parquet funding-rate persistence (`src/desk/market_data/infrastructure/funding_store.py`).
   - Crypto backtest engine (`src/desk/research/domain/crypto_backtest.py`) with percentage maker/taker fees (`0.02%`/`0.055%` perp, `0.10%` spot), percentage slippage, and 8-hour perpetual funding accrual.
   - UTC-365 metrics and BTC buy-and-hold benchmark (`src/desk/research/domain/crypto_benchmark.py`).
   - Crypto starter specs in `strategies/crypto/`: Strategy A (`crypto_trend_4h.yaml`, 4H BTC/ETH trend following) and Strategy C (`crypto_range_1h.yaml`, 1H BTC/ETH range trading), validated strictly against `CRYPTO_INSTRUMENTS`.
-- **M9c — Dashboard Crypto Views:** `All | Forex | Crypto` top switcher, per-market mode banners, Funding panel, Kill Forex / Kill Crypto / Kill All.
+- **M9c — Dashboard Crypto Views (this milestone):**
+  - Crypto API routes (`src/desk/entrypoints/api/routes/crypto.py`) for `/api/crypto/status`, `/api/crypto/funding`, `/api/crypto/fetch` (background `crypto_fetch` job), and split kill-switch endpoints (`/api/crypto/kill-switch` for `runtime/KILL_CRYPTO` and `/api/kill-switch/global` for `runtime/KILL`).
+  - Dashboard top-level `All | Forex | Crypto` market switcher, per-market mode badges (`Demo` / `Crypto · Paper`), `/crypto` Funding & Strategies page with **Fetch Bybit data**, and split **Kill Forex / Kill Crypto / Kill All** controls on `/safety`.
 - **M9d — `BybitBroker` (`pybit`, testnet first) & Strategy B:** testnet connector wrapped in `DryRunBroker`, API-key permission check (no withdrawal), cancel-all/close-all kill switch, and two-leg spot+perp funding capture.

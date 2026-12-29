@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from desk.entrypoints.api.jobs.manager import JobManager, JobRunner
 from desk.entrypoints.api.jobs.runner import DeskJobRunner, IntelligenceFeedsFactory
 from desk.entrypoints.api.routes.charts import charts_router
+from desk.entrypoints.api.routes.crypto import crypto_router
 from desk.entrypoints.api.routes.day_review import day_review_router
 from desk.entrypoints.api.routes.intelligence import intelligence_router
 from desk.entrypoints.api.routes.jobs import jobs_router
@@ -54,6 +55,7 @@ from desk.journal.infrastructure.read_models import (
 from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.domain.bar import StoredTimeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
+from desk.market_data.infrastructure.bybit_public import BybitPublicMarketData
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
 from desk.market_data.infrastructure.read_models import (
     BarsView,
@@ -172,6 +174,7 @@ class AppConfig:
     today: Callable[[], date] = lambda: datetime.now(UTC).date()
     job_runner: JobRunner | None = None
     intelligence_feeds_factory: IntelligenceFeedsFactory | None = None
+    bybit_factory: Callable[[], BybitPublicMarketData] | None = None
     require_sign_in: bool = False
 
 
@@ -461,7 +464,9 @@ def _install_kill_switch_routes(
         return kill_switch_state(run.flag)
 
 
-def _install_job_routers(app: FastAPI, cfg: AppConfig, write: Callable[..., None]) -> None:
+def _install_job_routers(
+    app: FastAPI, cfg: AppConfig, write: Callable[..., None], audit_path: Path
+) -> None:
     runner = cfg.job_runner or DeskJobRunner(
         strategies_root=cfg.strategies_root,
         data_root=cfg.data_root,
@@ -474,6 +479,7 @@ def _install_job_routers(app: FastAPI, cfg: AppConfig, write: Callable[..., None
         clock=cfg.clock,
         desk_db_path=cfg.runtime_dir / "desk.db",
         intelligence_feeds_factory=cfg.intelligence_feeds_factory,
+        bybit_factory=cfg.bybit_factory,
     )
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
@@ -482,6 +488,21 @@ def _install_job_routers(app: FastAPI, cfg: AppConfig, write: Callable[..., None
         intelligence_router(
             cfg.runtime_dir / "desk.db",
             policy_loader=cfg.policy_loader,
+            clock=cfg.clock,
+            jobs=jobs,
+            write=write,
+        )
+    )
+    global_flag: Callable[[], Path] = cfg.desk_flag or (lambda: cfg.runtime_dir / "KILL")
+    app.include_router(
+        crypto_router(
+            data_root=cfg.data_root,
+            strategies_root=cfg.strategies_root,
+            registry_factory=cfg.registry_factory,
+            forex_flag=cfg.runtime_dir / "KILL_FOREX",
+            crypto_flag=cfg.runtime_dir / "KILL_CRYPTO",
+            global_flag=global_flag,
+            audit_path=audit_path,
             clock=cfg.clock,
             jobs=jobs,
             write=write,
@@ -504,7 +525,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             write,  # every write but engaging the kill switch needs the session (when on)
         )
     )
-    _install_job_routers(app, cfg, write)
+    _install_job_routers(app, cfg, write, audit_path)
     app.include_router(
         strategies_router(cfg.registry_factory, cfg.strategies_root, cfg.reports_dir)
     )
