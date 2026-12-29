@@ -17,10 +17,11 @@ import { api } from "@/api/client";
 import { Empty, Loaded } from "@/components/States";
 import { Stat } from "@/components/ui/Layout";
 import { useApi } from "@/hooks/useApi";
-import type { CryptoFundingResponse } from "@/types/crypto";
+import type { CryptoFetchTimeframe, CryptoFundingResponse } from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
 const PERP_SYMBOLS = ["BTCUSDT", "ETHUSDT"] as const;
+const FETCH_TIMEFRAMES: readonly CryptoFetchTimeframe[] = ["H1", "H4", "D1"];
 
 function formatRate(value: number | null, decimals: number): string {
   if (value === null || !Number.isFinite(value)) return "—";
@@ -36,6 +37,7 @@ export function FundingPanel({
   onFetched: () => void;
 }) {
   const [symbol, setSymbol] = useState<string>("BTCUSDT");
+  const [timeframe, setTimeframe] = useState<CryptoFetchTimeframe>("H4");
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,14 +52,15 @@ export function FundingPanel({
     try {
       const job = await api.fetchCryptoData({
         symbol,
-        timeframe: "H4",
+        timeframe,
         days: 30,
+        include_spot: true,
       });
       notifications.show({
         color: "teal",
         icon: <IconCheck size={16} />,
         title: "Bybit data fetch queued",
-        message: `Fetching ${symbol} H4 bars and funding history (job ${job.id}).`,
+        message: `Fetching ${symbol} ${timeframe} perp + spot bars and funding history (job ${job.id}).`,
       });
       fundingApi.reload();
       onFetched();
@@ -86,6 +89,15 @@ export function FundingPanel({
               value={symbol}
               onChange={setSymbol}
               data={PERP_SYMBOLS.map((s) => ({ label: s, value: s }))}
+            />
+            <SegmentedControl
+              size="xs"
+              aria-label="Fetch timeframe"
+              value={timeframe}
+              onChange={(v) => {
+                if (v === "H1" || v === "H4" || v === "D1") setTimeframe(v);
+              }}
+              data={FETCH_TIMEFRAMES.map((tf) => ({ label: tf, value: tf }))}
             />
             <Button
               size="sm"

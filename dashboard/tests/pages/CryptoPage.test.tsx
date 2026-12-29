@@ -104,7 +104,12 @@ describe("CryptoPage", () => {
         (c) => c.method === "POST" && c.url.pathname === "/api/crypto/fetch",
       );
       expect(fetchCall).toBeDefined();
-      expect(fetchCall?.body).toEqual({ symbol: "BTCUSDT", timeframe: "H4", days: 30 });
+      expect(fetchCall?.body).toEqual({
+        symbol: "BTCUSDT",
+        timeframe: "H4",
+        days: 30,
+        include_spot: true,
+      });
     });
   });
 
