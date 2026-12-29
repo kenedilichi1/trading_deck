@@ -1,0 +1,756 @@
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal
+
+import pytest
+from pydantic import ValidationError
+
+from desk.operations.application.crypto_executor import (
+    CryptoDecisionEntry,
+    CryptoExecutionOutcome,
+    CryptoExecutor,
+    CryptoSignal,
+)
+from desk.risk.domain.crypto_policy import (
+    CryptoExposure,
+    CryptoKillSwitch,
+    CryptoLeverage,
+    CryptoLossLimits,
+    CryptoPerTrade,
+    CryptoRiskBook,
+    CryptoRiskPolicy,
+)
+from desk.shared.domain.money import Money
+from desk.shared.domain.primitives import Side
+from desk.trading.application.crypto_ports import (
+    BybitAccountMode,
+    BybitCategory,
+    BybitOpenPosition,
+    BybitOrderRequest,
+    BybitOrderResult,
+    EmergencyCloseReport,
+)
+
+FIXED_NOW = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+
+
+def _policy(*, account_mode: Literal["paper", "testnet", "live"] = "testnet") -> CryptoRiskPolicy:
+    return CryptoRiskPolicy(
+        account_mode=account_mode,
+        allowed_pairs=("BTCUSDT", "ETHUSDT", "BTCUSDT_SPOT"),
+        per_trade=CryptoPerTrade(
+            risk_pct=Decimal("0.5"),
+            max_risk_pct=Decimal("1.0"),
+            min_stop_pct=Decimal("0.2"),
+        ),
+        leverage=CryptoLeverage(
+            default_leverage=Decimal("1"),
+            max_leverage=Decimal("2"),
+        ),
+        loss_limits=CryptoLossLimits(
+            daily_loss_pct=Decimal("2.0"),
+            weekly_loss_pct=Decimal("5.0"),
+            max_drawdown_pct=Decimal("10.0"),
+        ),
+        exposure=CryptoExposure(
+            max_open_positions=2,
+            max_group_risk_pct=Decimal("2.0"),
+            correlated_groups={"majors": ("BTCUSDT", "ETHUSDT")},
+        ),
+        kill_switch=CryptoKillSwitch(
+            flag_file=Path("runtime/KILL_CRYPTO"),
+            global_flag_file=Path("runtime/KILL"),
+        ),
+    )
+
+
+def _book(
+    *,
+    equity: Decimal = Decimal("10000"),
+    day_start: Decimal = Decimal("10000"),
+    week_start: Decimal = Decimal("10000"),
+    peak: Decimal = Decimal("10000"),
+) -> CryptoRiskBook:
+    return CryptoRiskBook(
+        equity=Money(amount=equity, currency="USDT"),
+        day_start_equity=day_start,
+        week_start_equity=week_start,
+        peak_equity=peak,
+        utc_day=date(2026, 6, 1),
+        utc_week_start=date(2026, 6, 1),
+    )
+
+
+def _signal(
+    *,
+    symbol: str = "BTCUSDT",
+    side: Side = Side.BUY,
+    entry_price: Decimal = Decimal("60000"),
+    stop_loss: Decimal = Decimal("59000"),
+    take_profit: Decimal | None = Decimal("62000"),
+    multiplier: Decimal = Decimal("1"),
+) -> CryptoSignal:
+    return CryptoSignal(
+        strategy="btc_breakout",
+        symbol=symbol,
+        side=side,
+        entry_price=entry_price,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        multiplier=multiplier,
+        bull_case="strong breakout",
+        bear_case="resistance nearby",
+    )
+
+
+class FakeJournal:
+    def __init__(self) -> None:
+        self.entries: list[CryptoDecisionEntry] = []
+
+    def record(self, entry: CryptoDecisionEntry) -> None:
+        self.entries.append(entry)
+
+
+class FakeCryptoBroker:
+    def __init__(
+        self,
+        *,
+        account_mode: BybitAccountMode = "testnet",
+        dry_run: bool = False,
+        positions: tuple[BybitOpenPosition, ...] = (),
+        place_error: Exception | None = None,
+        positions_error: Exception | None = None,
+        emergency_error: Exception | None = None,
+    ) -> None:
+        self._account_mode = account_mode
+        self._dry_run = dry_run
+        self._positions = positions
+        self._place_error = place_error
+        self._positions_error = positions_error
+        self._emergency_error = emergency_error
+        self.placed_requests: list[BybitOrderRequest] = []
+        self.emergency_calls: int = 0
+
+    @property
+    def account_mode(self) -> BybitAccountMode:
+        return self._account_mode
+
+    def is_kill_switch_engaged(self) -> bool:
+        return False
+
+    def open_positions(self, category: BybitCategory = "linear") -> tuple[BybitOpenPosition, ...]:
+        del category
+        if self._positions_error is not None:
+            raise self._positions_error
+        return self._positions
+
+    def place_market_order(
+        self,
+        request: BybitOrderRequest,
+        *,
+        category: BybitCategory | None = None,
+    ) -> BybitOrderResult:
+        del category
+        self.placed_requests.append(request)
+        if self._place_error is not None:
+            raise self._place_error
+        return BybitOrderResult(
+            order_id="ord-123",
+            client_order_id=request.client_order_id,
+            symbol=request.symbol,
+            side=request.side,
+            qty=request.qty,
+            stop_loss=request.stop_loss,
+            dry_run=self._dry_run,
+        )
+
+    def emergency_cancel_and_close_all(
+        self,
+        category: BybitCategory = "linear",
+    ) -> EmergencyCloseReport:
+        del category
+        self.emergency_calls += 1
+        if self._emergency_error is not None:
+            raise self._emergency_error
+        return EmergencyCloseReport(
+            cancelled_orders=True,
+            closed_positions=("BTCUSDT",),
+            errors=(),
+        )
+
+
+def test_crypto_signal_validation() -> None:
+    with pytest.raises((ValueError, ValidationError)):
+        CryptoSignal(
+            strategy="   ",
+            symbol="BTCUSDT",
+            side=Side.BUY,
+            entry_price=Decimal("60000"),
+            stop_loss=Decimal("59000"),
+        )
+    with pytest.raises((ValueError, ValidationError)):
+        CryptoSignal(
+            strategy="s",
+            symbol="BTCUSDT",
+            side=Side.BUY,
+            entry_price=Decimal("0"),
+            stop_loss=Decimal("59000"),
+        )
+    with pytest.raises((ValueError, ValidationError)):
+        CryptoSignal(
+            strategy="s",
+            symbol="BTCUSDT",
+            side=Side.BUY,
+            entry_price=Decimal("60000"),
+            stop_loss=Decimal("59000"),
+            multiplier=Decimal("1.5"),
+        )
+
+
+def test_executor_rejects_invalid_stop_tolerance() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker()
+    with pytest.raises(ValueError, match="stop_tolerance_pct"):
+        CryptoExecutor(
+            policy=_policy(),
+            broker=broker,
+            crypto_kill_check=lambda: False,
+            global_kill_check=lambda: False,
+            engage_crypto_kill=lambda _r, _t: None,
+            journal=journal,
+            clock=lambda: FIXED_NOW,
+            stop_tolerance_pct=Decimal("-0.1"),
+        )
+    with pytest.raises(ValueError, match="stop_tolerance_pct"):
+        CryptoExecutor(
+            policy=_policy(),
+            broker=broker,
+            crypto_kill_check=lambda: False,
+            global_kill_check=lambda: False,
+            engage_crypto_kill=lambda _r, _t: None,
+            journal=journal,
+            clock=lambda: FIXED_NOW,
+            stop_tolerance_pct=Decimal("NaN"),
+        )
+
+
+def test_risk_rejection_does_not_call_broker_and_journals() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker()
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: True,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-1")
+    assert isinstance(outcome, CryptoExecutionOutcome)
+    assert outcome.outcome == "rejected"
+    assert outcome.qty == Decimal(0)
+    assert outcome.kill_switch_triggered is False
+    assert "crypto_kill_switch" in outcome.reasons
+    assert broker.placed_requests == []
+    assert kills == []
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "rejected"
+    assert journal.entries[0].bull_case == "strong breakout"
+    assert journal.entries[0].bear_case == "resistance nearby"
+
+
+def test_max_drawdown_breach_engages_crypto_kill_switch() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker()
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    # 10% max drawdown breached: equity 8900 vs peak 10000
+    outcome = executor.execute(
+        _signal(),
+        _book(equity=Decimal("8900"), peak=Decimal("10000")),
+        client_order_id="cid-dd",
+    )
+    assert outcome.outcome == "rejected"
+    assert outcome.kill_switch_triggered is True
+    assert broker.placed_requests == []
+    assert len(kills) == 1
+    assert kills[0] == ("crypto max drawdown breached", FIXED_NOW)
+    assert journal.entries[0].kill_switch_triggered is True
+
+
+def test_broker_order_exception_journals_rejected() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(place_error=RuntimeError("exchange timeout"))
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda _r, _t: None,
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-err")
+    assert outcome.outcome == "rejected"
+    assert outcome.qty == Decimal(0)
+    assert any("exchange timeout" in r for r in outcome.reasons)
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "rejected"
+
+
+def test_dry_run_fill_skips_post_fill_stop_verification() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(dry_run=True, positions=())
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-dry")
+    assert outcome.outcome == "dry_run"
+    assert outcome.qty > 0
+    assert outcome.order_result is not None
+    assert outcome.order_result.dry_run is True
+    assert broker.emergency_calls == 0
+    assert kills == []
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "dry_run"
+
+
+def test_filled_long_with_valid_stop_passes_verification() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        positions=(
+            BybitOpenPosition(
+                symbol="BTCUSDT",
+                side=Side.BUY,
+                qty=Decimal("0.045"),
+                avg_price=Decimal("60010"),
+                stop_loss=Decimal("58950"),  # within 0.5% tolerance of 59000
+                unrealised_pnl=Decimal("0"),
+            ),
+        )
+    )
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-ok-long")
+    assert outcome.outcome == "filled"
+    assert outcome.qty > 0
+    assert outcome.kill_switch_triggered is False
+    assert broker.emergency_calls == 0
+    assert kills == []
+    assert journal.entries[0].outcome == "filled"
+
+
+def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        positions=(
+            BybitOpenPosition(
+                symbol="BTCUSDT",  # wire symbol for BTCUSDT_SPOT
+                side=Side.SELL,
+                qty=Decimal("0.045"),
+                avg_price=Decimal("60000"),
+                stop_loss=Decimal("61200"),  # within 0.5% of 61000 (61000 * 1.005 = 61305)
+                unrealised_pnl=Decimal("0"),
+            ),
+        )
+    )
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda _r, _t: None,
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    sig = _signal(
+        symbol="BTCUSDT_SPOT",
+        side=Side.SELL,
+        entry_price=Decimal("60000"),
+        stop_loss=Decimal("61000"),
+        take_profit=Decimal("58000"),
+    )
+    outcome = executor.execute(sig, _book(), client_order_id="cid-ok-short")
+    assert outcome.outcome == "filled"
+    assert broker.emergency_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("label", "sig", "positions", "positions_error"),
+    [
+        (
+            "missing_position",
+            _signal(),
+            (),
+            None,
+        ),
+        (
+            "missing_stop_loss",
+            _signal(),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.BUY,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("60000"),
+                    stop_loss=None,
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            None,
+        ),
+        (
+            "long_stop_wrong_side_of_avg_price",
+            _signal(),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.BUY,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("58900"),
+                    stop_loss=Decimal("59000"),
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            None,
+        ),
+        (
+            "short_stop_wrong_side_of_avg_price",
+            _signal(
+                side=Side.SELL,
+                entry_price=Decimal("60000"),
+                stop_loss=Decimal("61000"),
+                take_profit=Decimal("58000"),
+            ),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.SELL,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("61100"),
+                    stop_loss=Decimal("61000"),
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            None,
+        ),
+        (
+            "long_stop_wider_than_tolerance",
+            _signal(),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.BUY,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("60000"),
+                    stop_loss=Decimal("58500"),  # < 59000 * 0.995 = 58705
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            None,
+        ),
+        (
+            "short_stop_wider_than_tolerance",
+            _signal(
+                side=Side.SELL,
+                entry_price=Decimal("60000"),
+                stop_loss=Decimal("61000"),
+                take_profit=Decimal("58000"),
+            ),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.SELL,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("60000"),
+                    stop_loss=Decimal("61500"),  # > 61000 * 1.005 = 61305
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            None,
+        ),
+        (
+            "open_positions_raises",
+            _signal(),
+            (),
+            RuntimeError("network down"),
+        ),
+    ],
+)
+def test_post_fill_stop_verification_failure_triggers_emergency_close_and_kill(
+    label: str,
+    sig: CryptoSignal,
+    positions: tuple[BybitOpenPosition, ...],
+    positions_error: Exception | None,
+) -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(positions=positions, positions_error=positions_error)
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(sig, _book(), client_order_id=f"cid-{label[:20]}")
+    assert outcome.outcome == "emergency_closed", label
+    assert outcome.kill_switch_triggered is True
+    assert outcome.emergency_report is not None
+    assert outcome.emergency_report.cancelled_orders is True
+    assert broker.emergency_calls == 1
+    assert len(kills) == 1
+    assert "post-fill stop verification failed" in kills[0][0]
+    assert kills[0][1] == FIXED_NOW
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "emergency_closed"
+    assert journal.entries[0].kill_switch_triggered is True
+
+
+@pytest.mark.parametrize(
+    ("label", "sig", "actual_stop", "tolerance_pct"),
+    [
+        (
+            "long_tighter_stop_passes",
+            _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
+            Decimal("59500"),
+            Decimal("0.5"),
+        ),
+        (
+            "short_tighter_stop_passes",
+            _signal(
+                side=Side.SELL,
+                entry_price=Decimal("60000"),
+                stop_loss=Decimal("61000"),
+                take_profit=Decimal("58000"),
+            ),
+            Decimal("60500"),
+            Decimal("0.5"),
+        ),
+        (
+            "long_exact_tolerance_boundary_passes",
+            _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
+            Decimal("58705"),  # 59000 * (1 - 0.005)
+            Decimal("0.5"),
+        ),
+        (
+            "short_exact_tolerance_boundary_passes",
+            _signal(
+                side=Side.SELL,
+                entry_price=Decimal("60000"),
+                stop_loss=Decimal("61000"),
+                take_profit=Decimal("58000"),
+            ),
+            Decimal("61305"),  # 61000 * (1 + 0.005)
+            Decimal("0.5"),
+        ),
+        (
+            "zero_tolerance_exact_stop_passes",
+            _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
+            Decimal("59000"),
+            Decimal("0"),
+        ),
+    ],
+)
+def test_post_fill_stop_tighter_and_exact_boundary_passes(
+    label: str,
+    sig: CryptoSignal,
+    actual_stop: Decimal,
+    tolerance_pct: Decimal,
+) -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        positions=(
+            BybitOpenPosition(
+                symbol="BTCUSDT",
+                side=sig.side,
+                qty=Decimal("0.045"),
+                avg_price=Decimal("60000"),
+                stop_loss=actual_stop,
+                unrealised_pnl=Decimal("0"),
+            ),
+        )
+    )
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+        stop_tolerance_pct=tolerance_pct,
+    )
+
+    outcome = executor.execute(sig, _book(), client_order_id=f"cid-{label[:20]}")
+    assert outcome.outcome == "filled", label
+    assert broker.emergency_calls == 0
+    assert kills == []
+
+
+@pytest.mark.parametrize(
+    ("label", "sig", "positions", "tolerance_pct"),
+    [
+        (
+            "long_stop_equal_avg_price",
+            _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.BUY,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("59000"),
+                    stop_loss=Decimal("59000"),
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            Decimal("0.5"),
+        ),
+        (
+            "short_stop_equal_avg_price",
+            _signal(
+                side=Side.SELL,
+                entry_price=Decimal("60000"),
+                stop_loss=Decimal("61000"),
+                take_profit=Decimal("58000"),
+            ),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.SELL,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("61000"),
+                    stop_loss=Decimal("61000"),
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            Decimal("0.5"),
+        ),
+        (
+            "opposite_side_position_only",
+            _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.SELL,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("60000"),
+                    stop_loss=Decimal("61000"),
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            Decimal("0.5"),
+        ),
+        (
+            "zero_tolerance_one_cent_wider_short",
+            _signal(
+                side=Side.SELL,
+                entry_price=Decimal("60000"),
+                stop_loss=Decimal("61000"),
+                take_profit=Decimal("58000"),
+            ),
+            (
+                BybitOpenPosition(
+                    symbol="BTCUSDT",
+                    side=Side.SELL,
+                    qty=Decimal("0.045"),
+                    avg_price=Decimal("60000"),
+                    stop_loss=Decimal("61000.01"),
+                    unrealised_pnl=Decimal("0"),
+                ),
+            ),
+            Decimal("0"),
+        ),
+    ],
+)
+def test_post_fill_stop_adversarial_boundaries_trigger_emergency_close_and_kill(
+    label: str,
+    sig: CryptoSignal,
+    positions: tuple[BybitOpenPosition, ...],
+    tolerance_pct: Decimal,
+) -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(positions=positions)
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+        stop_tolerance_pct=tolerance_pct,
+    )
+
+    outcome = executor.execute(sig, _book(), client_order_id=f"cid-{label[:20]}")
+    assert outcome.outcome == "emergency_closed", label
+    assert outcome.kill_switch_triggered is True
+    assert broker.emergency_calls == 1
+    assert len(kills) == 1
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "emergency_closed"
+
+
+def test_emergency_close_exception_still_engages_kill_switch_and_journals() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        positions=(),  # triggers post-fill stop verification failure
+        emergency_error=RuntimeError("exchange unreachable during emergency close"),
+    )
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-emg-raises")
+    assert outcome.outcome == "emergency_closed"
+    assert outcome.kill_switch_triggered is True
+    assert broker.emergency_calls == 1
+    assert len(kills) == 1
+    assert "post-fill stop verification failed" in kills[0][0]
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "emergency_closed"
+    assert journal.entries[0].kill_switch_triggered is True
