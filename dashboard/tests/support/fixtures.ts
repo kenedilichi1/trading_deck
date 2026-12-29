@@ -1,5 +1,12 @@
 import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
-import type { CryptoFundingResponse, CryptoStatusResponse } from "@/types/crypto";
+import type {
+  CryptoBacktestJobResult,
+  CryptoFundingCaptureJobResult,
+  CryptoFundingResponse,
+  CryptoPolicySummary,
+  CryptoPreflightResponse,
+  CryptoStatusResponse,
+} from "@/types/crypto";
 
 export const RUN_ID = "replay:eurusd";
 
@@ -209,8 +216,24 @@ export const system: SystemView = {
   schema_version: 4,
 };
 
+export const cryptoPolicy: CryptoPolicySummary = {
+  account_mode: "testnet",
+  allowed_pairs: ["BTCUSDT", "ETHUSDT", "BTCUSDT_SPOT", "ETHUSDT_SPOT"],
+  risk_pct: 0.5,
+  max_risk_pct: 1.0,
+  default_leverage: 1.0,
+  max_leverage: 2.0,
+  daily_loss_pct: 3.0,
+  weekly_loss_pct: 6.0,
+  max_drawdown_pct: 15.0,
+  max_open_positions: 2,
+  max_group_risk_pct: 1.5,
+};
+
 export const cryptoStatus: CryptoStatusResponse = {
   mode: "paper",
+  policy: cryptoPolicy,
+  policy_error: null,
   kill_switch: { engaged: false, reason: null },
   global_kill_switch: { engaged: false, reason: null },
   effective_killed: false,
@@ -330,4 +353,85 @@ export const cryptoFundingEth: CryptoFundingResponse = {
       annualized_pct: 5.48,
     },
   ],
+};
+
+export const cryptoPreflightPass: CryptoPreflightResponse = {
+  ok: true,
+  configured: true,
+  account_mode: "testnet",
+  has_contract_trade: true,
+  has_spot_trade: true,
+  has_withdrawal_permission: false,
+  checks: [
+    { name: "policy", ok: true, detail: "account_mode=testnet" },
+    { name: "credentials", ok: true, detail: "Bybit testnet API key configured" },
+    {
+      name: "api_key_permissions",
+      ok: true,
+      detail: "trade-only verified (contract=True, spot=True, withdrawal=False)",
+    },
+  ],
+  error: null,
+};
+
+export const cryptoPreflightFail: CryptoPreflightResponse = {
+  ok: false,
+  configured: true,
+  account_mode: "testnet",
+  has_contract_trade: false,
+  has_spot_trade: false,
+  has_withdrawal_permission: true,
+  checks: [
+    { name: "policy", ok: true, detail: "account_mode=testnet" },
+    { name: "credentials", ok: true, detail: "Bybit testnet API key configured" },
+    {
+      name: "api_key_permissions",
+      ok: false,
+      detail: "API key has withdrawal permission enabled — refuse to use",
+    },
+  ],
+  error: "API key has withdrawal permission enabled — refuse to use",
+};
+
+export const cryptoBacktestResult: CryptoBacktestJobResult = {
+  kind: "crypto_backtest",
+  strategy: "crypto_trend_4h",
+  symbol: "BTCUSDT",
+  timeframe: "H4",
+  bars_count: 540,
+  funding_count: 270,
+  trades: 18,
+  net_pnl: 1420.5,
+  return_pct: 14.21,
+  cagr_pct: 28.4,
+  max_drawdown_pct: 4.8,
+  sharpe: 1.85,
+  calmar: 5.92,
+  win_rate_pct: 55.6,
+  total_fees: 42.3,
+  total_funding_pnl: 85.4,
+  benchmark_return_pct: 9.5,
+  benchmark_sharpe: 1.12,
+  benchmark_max_drawdown_pct: 12.4,
+  beats_benchmark: true,
+};
+
+export const cryptoFundingCaptureResult: CryptoFundingCaptureJobResult = {
+  kind: "crypto_funding_capture",
+  perp_symbol: "BTCUSDT",
+  spot_symbol: "BTCUSDT_SPOT",
+  timeframe: "H4",
+  trades: 4,
+  net_pnl: 615.25,
+  return_pct: 6.15,
+  cagr_pct: 12.3,
+  max_drawdown_pct: 0.9,
+  sharpe: 2.45,
+  calmar: 13.67,
+  total_fees: 24.75,
+  total_funding_pnl: 640.0,
+  benchmark_return_pct: 4.2,
+  benchmark_sharpe: 0.85,
+  benchmark_max_drawdown_pct: 11.2,
+  beats_benchmark: true,
 };

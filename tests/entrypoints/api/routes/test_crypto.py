@@ -1,12 +1,15 @@
 """Offline API tests for /api/crypto/*, crypto_fetch job, and split kill switches."""
 
 import json
+import math
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 
 from desk.entrypoints.api.app import AppConfig, create_app
@@ -15,6 +18,20 @@ from desk.market_data.domain.funding import FundingRate
 from desk.market_data.infrastructure.bybit_public import BybitPublicMarketData
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from desk.risk.domain.crypto_policy import (
+    CryptoExposure,
+    CryptoKillSwitch,
+    CryptoLeverage,
+    CryptoLossLimits,
+    CryptoPerTrade,
+    CryptoRiskPolicy,
+)
+from desk.risk.infrastructure.crypto_policy_file import CryptoRiskPolicyError
+from desk.trading.infrastructure.bybit_broker import (
+    BybitBroker,
+    BybitBrokerError,
+    BybitCredentials,
+)
 from tests.risk.risk_fixtures import policy
 
 NOW = datetime(2026, 3, 20, 12, 0, tzinfo=UTC)
@@ -73,6 +90,9 @@ def _make_client(
     *,
     strategies_root: Path | None = None,
     bybit_factory: Any = None,
+    crypto_policy_loader: Any = None,
+    bybit_preflight_factory: Any = None,
+    env_path: Path | None = None,
     require_sign_in: bool = False,
     session_token: str | None = None,
     clock: Any = None,
@@ -89,6 +109,12 @@ def _make_client(
     }
     if strategies_root is not None:
         kwargs["strategies_root"] = strategies_root
+    if crypto_policy_loader is not None:
+        kwargs["crypto_policy_loader"] = crypto_policy_loader
+    if bybit_preflight_factory is not None:
+        kwargs["bybit_preflight_factory"] = bybit_preflight_factory
+    if env_path is not None:
+        kwargs["env_path"] = env_path
     app = create_app(AppConfig(**kwargs))
     return TestClient(app, base_url="http://127.0.0.1:8765")
 
@@ -111,7 +137,10 @@ def test_crypto_status_empty_store_and_discovers_repo_strategies(tmp_path: Path)
     assert resp.status_code == 200
     body = resp.json()
 
-    assert body["mode"] == "paper"
+    assert body["mode"] == "testnet"
+    assert body["policy"] is not None
+    assert body["policy"]["account_mode"] == "testnet"
+    assert body["policy_error"] is None
     assert body["kill_switch"] == {"engaged": False, "reason": None}
     assert body["global_kill_switch"] == {"engaged": False, "reason": None}
     assert body["effective_killed"] is False
@@ -742,3 +771,642 @@ def test_crypto_fetch_handles_bybit_outage_as_failed_job(tmp_path: Path) -> None
     done = _wait_job(client, resp.json()["id"])
     assert done["status"] == "failed"
     assert "503" in (done["error"] or "")
+
+
+# --- M9e: policy status, crypto backtest, funding capture, testnet preflight ---------------
+
+
+def _crypto_policy(mode: Literal["paper", "testnet", "live"] = "testnet") -> CryptoRiskPolicy:
+    return CryptoRiskPolicy(
+        account_mode=mode,
+        allowed_pairs=("BTCUSDT", "ETHUSDT"),
+        per_trade=CryptoPerTrade(
+            risk_pct=Decimal("0.5"),
+            max_risk_pct=Decimal("1.0"),
+            min_stop_pct=Decimal("0.1"),
+        ),
+        leverage=CryptoLeverage(
+            default_leverage=Decimal("1"),
+            max_leverage=Decimal("2"),
+        ),
+        loss_limits=CryptoLossLimits(
+            daily_loss_pct=Decimal("3.0"),
+            weekly_loss_pct=Decimal("6.0"),
+            max_drawdown_pct=Decimal("15.0"),
+        ),
+        exposure=CryptoExposure(
+            max_open_positions=2,
+            max_group_risk_pct=Decimal("1.5"),
+            correlated_groups={"btc_eth": ("BTCUSDT", "ETHUSDT")},
+        ),
+        kill_switch=CryptoKillSwitch(
+            flag_file=Path("runtime/KILL_CRYPTO"),
+            global_flag_file=Path("runtime/KILL"),
+        ),
+    )
+
+
+def _synthetic_h4_bars(count: int, *, start_price: float = 60_000.0) -> pd.DataFrame:
+    start = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    times = [start + timedelta(hours=4 * i) for i in range(count)]
+    rows: list[dict[str, float]] = []
+    for i in range(count):
+        # Gentle uptrend with sine oscillation so MA cross fires after SMA200 warmup
+        mid = start_price + i * 35.0 + math.sin(i / 8.0) * 1800.0
+        spread = 10.0
+        bid_o = mid - spread / 2
+        bid_c = mid + 15.0 - spread / 2
+        bid_h = max(bid_o, bid_c) + 250.0
+        bid_l = min(bid_o, bid_c) - 250.0
+        rows.append(
+            {
+                "bid_open": bid_o,
+                "bid_high": bid_h,
+                "bid_low": bid_l,
+                "bid_close": bid_c,
+                "ask_open": bid_o + spread,
+                "ask_high": bid_h + spread,
+                "ask_low": bid_l + spread,
+                "ask_close": bid_c + spread,
+                "volume": 100.0,
+            }
+        )
+    idx = pd.DatetimeIndex(times, name="time", tz="UTC")
+    return pd.DataFrame(rows, index=idx)
+
+
+def _synthetic_funding(
+    symbol: str, count: int, rate: Decimal = Decimal("0.0002")
+) -> list[FundingRate]:
+    start = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    return [
+        FundingRate(
+            symbol=symbol,
+            funding_time=start + timedelta(hours=8 * i),
+            rate=rate,
+        )
+        for i in range(count)
+    ]
+
+
+def test_crypto_status_surfaces_policy_and_fails_closed_on_policy_error(tmp_path: Path) -> None:
+    client = _make_client(tmp_path, crypto_policy_loader=lambda: _crypto_policy("testnet"))
+    resp = client.get("/api/crypto/status")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["mode"] == "testnet"
+    assert body["policy_error"] is None
+    assert body["policy"] == {
+        "account_mode": "testnet",
+        "allowed_pairs": ["BTCUSDT", "ETHUSDT"],
+        "risk_pct": 0.5,
+        "max_risk_pct": 1.0,
+        "default_leverage": 1.0,
+        "max_leverage": 2.0,
+        "daily_loss_pct": 3.0,
+        "weekly_loss_pct": 6.0,
+        "max_drawdown_pct": 15.0,
+        "max_open_positions": 2,
+        "max_group_risk_pct": 1.5,
+    }
+
+    def broken_loader() -> CryptoRiskPolicy:
+        raise CryptoRiskPolicyError("config/crypto_risk.yaml: invalid YAML")
+
+    fail_client = _make_client(tmp_path / "fail", crypto_policy_loader=broken_loader)
+    fail_resp = fail_client.get("/api/crypto/status")
+    assert fail_resp.status_code == 200
+    fail_body = fail_resp.json()
+    assert fail_body["mode"] == "paper"
+    assert fail_body["policy"] is None
+    assert "invalid YAML" in (fail_body["policy_error"] or "")
+
+
+def test_crypto_backtest_job_runs_strategy_a_and_handles_missing_bars_and_bad_spec(
+    tmp_path: Path,
+) -> None:
+    data_root = tmp_path / "data"
+    bars = _synthetic_h4_bars(260)
+    ParquetBarStore(data_root).write("BTCUSDT", Timeframe.H4, bars)
+    ParquetFundingStore(data_root).write("BTCUSDT", _synthetic_funding("BTCUSDT", 120))
+
+    client = _make_client(tmp_path)
+
+    # Run with relative "crypto/crypto_trend_4h.yaml"
+    resp = client.post(
+        "/api/crypto/backtest",
+        json={
+            "spec": "crypto/crypto_trend_4h.yaml",
+            "symbol": "BTCUSDT",
+            "start_equity": 10_000.0,
+            "risk_pct": 0.5,
+            "max_leverage": 1.0,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    job = resp.json()
+    assert job["kind"] == "crypto_backtest"
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "done", done
+    result = done["result"]
+    assert result["kind"] == "crypto_backtest"
+    assert result["strategy"] == "crypto_trend_4h"
+    assert result["symbol"] == "BTCUSDT"
+    assert result["timeframe"] == "H4"
+    assert result["bars_count"] == 260
+    assert result["funding_count"] == 120
+    assert isinstance(result["benchmark_return_pct"], float)
+    assert isinstance(result["benchmark_sharpe"], float)
+    assert isinstance(result["benchmark_max_drawdown_pct"], float)
+    assert isinstance(result["beats_benchmark"], bool)
+
+    # Also accepts bare filename under strategies/crypto/
+    resp2 = client.post(
+        "/api/crypto/backtest",
+        json={"spec": "crypto_trend_4h.yaml", "symbol": "BTCUSDT"},
+    )
+    assert resp2.status_code == 200, resp2.text
+    done2 = _wait_job(client, resp2.json()["id"])
+    assert done2["status"] == "done", done2
+
+    # Missing bars for ETHUSDT -> job fails with clear dashboard instruction
+    resp_missing = client.post(
+        "/api/crypto/backtest",
+        json={"spec": "crypto/crypto_trend_4h.yaml", "symbol": "ETHUSDT"},
+    )
+    assert resp_missing.status_code == 200
+    done_missing = _wait_job(client, resp_missing.json()["id"])
+    assert done_missing["status"] == "failed"
+    assert "Fetch Bybit data" in (done_missing["error"] or "")
+
+    # Spec escaping strategies/crypto/ rejected with 422
+    for bad_spec in ("../baselines/ma_cross.yaml", "baselines/ma_cross.yaml", "/etc/passwd"):
+        bad = client.post(
+            "/api/crypto/backtest",
+            json={"spec": bad_spec, "symbol": "BTCUSDT"},
+        )
+        assert bad.status_code == 422, f"{bad_spec!r} was not rejected"
+
+    # Unknown FX symbol rejected with 422
+    assert (
+        client.post(
+            "/api/crypto/backtest",
+            json={"spec": "crypto/crypto_trend_4h.yaml", "symbol": "EURUSD"},
+        ).status_code
+        == 422
+    )
+
+
+def test_crypto_funding_capture_job_runs_strategy_b_and_handles_missing_bars(
+    tmp_path: Path,
+) -> None:
+    data_root = tmp_path / "data"
+    bars = _synthetic_h4_bars(60)
+    ParquetBarStore(data_root).write("BTCUSDT", Timeframe.H4, bars)
+    ParquetBarStore(data_root).write("BTCUSDT_SPOT", Timeframe.H4, bars)
+    # 0.0003 per 8h = 32.85% annualized -> above 15% entry threshold
+    ParquetFundingStore(data_root).write(
+        "BTCUSDT", _synthetic_funding("BTCUSDT", 25, rate=Decimal("0.0003"))
+    )
+
+    client = _make_client(tmp_path)
+
+    # Validation: exit_annualized_pct >= entry_annualized_pct rejected with 422
+    bad = client.post(
+        "/api/crypto/funding-capture",
+        json={"perp_symbol": "BTCUSDT", "entry_annualized_pct": 10.0, "exit_annualized_pct": 10.0},
+    )
+    assert bad.status_code == 422
+
+    resp = client.post(
+        "/api/crypto/funding-capture",
+        json={
+            "perp_symbol": "BTCUSDT",
+            "timeframe": "H4",
+            "start_equity": 10_000.0,
+            "allocation_pct": 80.0,
+            "entry_annualized_pct": 15.0,
+            "exit_annualized_pct": 0.0,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    job = resp.json()
+    assert job["kind"] == "crypto_funding_capture"
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "done", done
+    result = done["result"]
+    assert result["kind"] == "crypto_funding_capture"
+    assert result["perp_symbol"] == "BTCUSDT"
+    assert result["spot_symbol"] == "BTCUSDT_SPOT"
+    assert result["timeframe"] == "H4"
+    assert result["trades"] >= 1
+    assert result["total_funding_pnl"] > 0.0
+    assert isinstance(result["benchmark_return_pct"], float)
+    assert isinstance(result["beats_benchmark"], bool)
+
+    # Missing bars for ETHUSDT -> fails cleanly pointing to Crypto -> Fetch Bybit data
+    resp_missing = client.post(
+        "/api/crypto/funding-capture",
+        json={"perp_symbol": "ETHUSDT", "timeframe": "H4"},
+    )
+    assert resp_missing.status_code == 200
+    done_missing = _wait_job(client, resp_missing.json()["id"])
+    assert done_missing["status"] == "failed"
+    assert "Fetch Bybit data" in (done_missing["error"] or "")
+
+
+def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BYBIT_TESTNET_API_KEY", raising=False)
+    monkeypatch.delenv("BYBIT_TESTNET_API_SECRET", raising=False)
+    empty_env = tmp_path / "empty.env"
+    empty_env.write_text("# no keys yet\n", encoding="utf-8")
+
+    # 1. Unconfigured keys -> ok=False, configured=False
+    client_empty = _make_client(
+        tmp_path / "empty",
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=empty_env,
+    )
+    r_empty = client_empty.post("/api/crypto/preflight")
+    assert r_empty.status_code == 200
+    b_empty = r_empty.json()
+    assert b_empty["ok"] is False
+    assert b_empty["configured"] is False
+    assert b_empty["account_mode"] == "testnet"
+    assert any("BYBIT_TESTNET_API_KEY" in c["detail"] for c in b_empty["checks"])
+
+    # 2. Valid testnet trade-only key -> ok=True, configured=True
+    secret_value = "SUPER_SECRET_TESTNET_VALUE_987654"
+    keyed_env = tmp_path / "keyed.env"
+    keyed_env.write_text(
+        f"BYBIT_TESTNET_API_KEY=testnet_key_123\nBYBIT_TESTNET_API_SECRET={secret_value}\n",
+        encoding="utf-8",
+    )
+
+    def ok_http(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        data: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        assert url.startswith("https://api-testnet.bybit.com")
+        return {
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {
+                "readOnly": 0,
+                "permissions": {
+                    "ContractTrade": ["Order", "Position"],
+                    "Spot": ["SpotTrade"],
+                    "Wallet": [],
+                },
+            },
+        }
+
+    client_ok = _make_client(
+        tmp_path / "ok",
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=keyed_env,
+        bybit_preflight_factory=lambda creds: BybitBroker(
+            account_mode="testnet", credentials=creds, http_request=ok_http
+        ),
+    )
+    r_ok = client_ok.post("/api/crypto/preflight")
+    assert r_ok.status_code == 200
+    b_ok = r_ok.json()
+    assert b_ok["ok"] is True
+    assert b_ok["configured"] is True
+    assert b_ok["has_contract_trade"] is True
+    assert b_ok["has_spot_trade"] is True
+    assert b_ok["has_withdrawal_permission"] is False
+    assert b_ok["error"] is None
+    assert secret_value not in r_ok.text
+
+    # 3. Key with withdrawal permission -> ok=False, configured=True, secret NEVER leaked
+    def withdrawal_http(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        data: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        return {
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {
+                "readOnly": 0,
+                "permissions": {
+                    "ContractTrade": ["Order"],
+                    "Wallet": ["AccountTransfer"],
+                },
+            },
+        }
+
+    client_wd = _make_client(
+        tmp_path / "wd",
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=keyed_env,
+        bybit_preflight_factory=lambda creds: BybitBroker(
+            account_mode="testnet", credentials=creds, http_request=withdrawal_http
+        ),
+    )
+    r_wd = client_wd.post("/api/crypto/preflight")
+    assert r_wd.status_code == 200
+    b_wd = r_wd.json()
+    assert b_wd["ok"] is False
+    assert b_wd["configured"] is True
+    assert b_wd["has_withdrawal_permission"] is True
+    assert "withdrawal" in (b_wd["error"] or "").lower()
+    assert secret_value not in r_wd.text
+
+    # 4. Policy in "live" mode -> refused without calling broker
+    called = False
+
+    def fail_if_called(creds: BybitCredentials) -> BybitBroker:
+        nonlocal called
+        called = True
+        raise AssertionError("broker must not be called in live mode")
+
+    client_live = _make_client(
+        tmp_path / "live",
+        crypto_policy_loader=lambda: _crypto_policy("live"),
+        env_path=keyed_env,
+        bybit_preflight_factory=fail_if_called,
+    )
+    r_live = client_live.post("/api/crypto/preflight")
+    assert r_live.status_code == 200
+    b_live = r_live.json()
+    assert b_live["ok"] is False
+    assert b_live["account_mode"] == "live"
+    assert "live" in (b_live["error"] or "").lower()
+    assert called is False
+    assert secret_value not in r_live.text
+
+
+def test_m9e_write_endpoints_respect_sign_in_gate(tmp_path: Path) -> None:
+    client = _make_client(
+        tmp_path,
+        require_sign_in=True,
+        session_token="test-secret-token",
+    )
+    assert client.post(
+        "/api/crypto/backtest",
+        json={"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT"},
+    ).status_code in (401, 403)
+    assert client.post(
+        "/api/crypto/funding-capture",
+        json={"perp_symbol": "BTCUSDT"},
+    ).status_code in (401, 403)
+    assert client.post("/api/crypto/preflight").status_code in (401, 403)
+
+
+# --- M9e adversarial edge-case tests -------------------------------------------------------
+
+
+def test_crypto_backtest_adversarial_traversal_limits_and_fx_symbols_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """Path traversal, FX baselines (even via symlink or absolute path), out-of-bounds risk/
+    leverage/equity, and FX symbols must all fail closed with 422."""
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    baselines_dir = strat_root / "baselines"
+    crypto_dir.mkdir(parents=True)
+    baselines_dir.mkdir(parents=True)
+
+    fx_baseline = baselines_dir / "ema_crossover.yaml"
+    fx_baseline.write_text("name: ema_crossover\npairs: [EURUSD]\n", encoding="utf-8")
+    symlink_escape = crypto_dir / "sneaky_link.yaml"
+    symlink_escape.symlink_to(fx_baseline)
+
+    client = _make_client(tmp_path, strategies_root=strat_root)
+
+    # 1. Path traversal & FX baseline access attempts -> 422 (never read FX baselines)
+    bad_specs = [
+        "../baselines/ema_crossover.yaml",
+        "baselines/ema_crossover.yaml",
+        "strategies/baselines/ema_crossover.yaml",
+        "/etc/passwd",
+        str(fx_baseline.resolve()),
+        "crypto/sneaky_link.yaml",
+        "sneaky_link.yaml",
+        "crypto/crypto_trend_4h.yaml\x00.txt",
+        "",
+        "   ",
+        "crypto",
+    ]
+    for bad_spec in bad_specs:
+        resp = client.post(
+            "/api/crypto/backtest",
+            json={"spec": bad_spec, "symbol": "BTCUSDT"},
+        )
+        assert resp.status_code == 422, f"spec={bad_spec!r} returned {resp.status_code}"
+
+    # 2. Risk, leverage, equity bounds & FX symbols -> 422
+    repo_client = _make_client(tmp_path / "repo")
+    invalid_payloads: list[dict[str, Any]] = [
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "risk_pct": 1.01},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "risk_pct": 5.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "risk_pct": 0.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "risk_pct": -0.5},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "max_leverage": 2.01},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "max_leverage": 10.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "max_leverage": 0.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "max_leverage": -1.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "start_equity": 0.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "BTCUSDT", "start_equity": -1000.0},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "EURUSD"},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": "USDJPY"},
+        {"spec": "crypto/crypto_trend_4h.yaml", "symbol": ""},
+        {"spec": "../baselines/ema_crossover.yaml", "symbol": "BTCUSDT"},
+    ]
+    for payload in invalid_payloads:
+        resp = repo_client.post("/api/crypto/backtest", json=payload)
+        assert resp.status_code == 422, f"payload={payload!r} returned {resp.status_code}"
+
+
+def test_crypto_funding_capture_adversarial_validation_and_missing_data_modes(
+    tmp_path: Path,
+) -> None:
+    """Rejects exit >= entry, non-perp/FX symbols, invalid timeframes, and invalid bounds;
+    fails cleanly when spot bars or funding rates are missing."""
+    data_root = tmp_path / "data"
+    client = _make_client(tmp_path)
+
+    invalid_payloads: list[dict[str, Any]] = [
+        # exit_annualized_pct >= entry_annualized_pct
+        {"perp_symbol": "BTCUSDT", "entry_annualized_pct": 15.0, "exit_annualized_pct": 15.0},
+        {"perp_symbol": "BTCUSDT", "entry_annualized_pct": 15.0, "exit_annualized_pct": 20.0},
+        {"perp_symbol": "BTCUSDT", "entry_annualized_pct": 0.0, "exit_annualized_pct": 0.0},
+        {"perp_symbol": "BTCUSDT", "entry_annualized_pct": -1.0, "exit_annualized_pct": -5.0},
+        # invalid perp_symbol (spot / FX / empty)
+        {"perp_symbol": "BTCUSDT_SPOT", "timeframe": "H4"},
+        {"perp_symbol": "ETHUSDT_SPOT", "timeframe": "H4"},
+        {"perp_symbol": "EURUSD", "timeframe": "H4"},
+        {"perp_symbol": "", "timeframe": "H4"},
+        # invalid timeframe
+        {"perp_symbol": "BTCUSDT", "timeframe": "D1"},
+        {"perp_symbol": "BTCUSDT", "timeframe": "M15"},
+        {"perp_symbol": "BTCUSDT", "timeframe": "M1"},
+        # invalid equity / allocation
+        {"perp_symbol": "BTCUSDT", "start_equity": 0.0},
+        {"perp_symbol": "BTCUSDT", "start_equity": -500.0},
+        {"perp_symbol": "BTCUSDT", "allocation_pct": 0.0},
+        {"perp_symbol": "BTCUSDT", "allocation_pct": 100.1},
+    ]
+    for payload in invalid_payloads:
+        resp = client.post("/api/crypto/funding-capture", json=payload)
+        assert resp.status_code == 422, f"payload={payload!r} returned {resp.status_code}"
+
+    # Perp bars present, spot bars missing -> fails cleanly with dashboard instruction
+    bars = _synthetic_h4_bars(30)
+    ParquetBarStore(data_root).write("BTCUSDT", Timeframe.H4, bars)
+    r_no_spot = client.post(
+        "/api/crypto/funding-capture",
+        json={"perp_symbol": "BTCUSDT", "timeframe": "H4"},
+    )
+    assert r_no_spot.status_code == 200
+    done_no_spot = _wait_job(client, r_no_spot.json()["id"])
+    assert done_no_spot["status"] == "failed"
+    assert "BTCUSDT_SPOT" in (done_no_spot["error"] or "")
+
+    # Both perp + spot bars present, funding missing -> fails cleanly
+    ParquetBarStore(data_root).write("BTCUSDT_SPOT", Timeframe.H4, bars)
+    r_no_funding = client.post(
+        "/api/crypto/funding-capture",
+        json={"perp_symbol": "BTCUSDT", "timeframe": "H4"},
+    )
+    assert r_no_funding.status_code == 200
+    done_no_funding = _wait_job(client, r_no_funding.json()["id"])
+    assert done_no_funding["status"] == "failed"
+    assert "funding rates" in (done_no_funding["error"] or "").lower()
+
+
+def test_crypto_preflight_redacts_echoed_secret_handles_quoted_and_blank_dotenv(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Secret echoed back by Bybit (permission or broker error) is scrubbed with [REDACTED],
+    quoted .env values are stripped cleanly, blank .env values count as unconfigured, and live
+    mode refuses without calling Bybit."""
+    monkeypatch.delenv("BYBIT_TESTNET_API_KEY", raising=False)
+    monkeypatch.delenv("BYBIT_TESTNET_API_SECRET", raising=False)
+
+    # 1. Quoted values in .env parsed cleanly (quotes stripped before constructing BybitCredentials)
+    secret_val = "ECHOED_TOP_SECRET_42_XYZ"
+    quoted_env = tmp_path / "quoted.env"
+    quoted_env.write_text(
+        f"BYBIT_TESTNET_API_KEY=\"quoted_key_abc\"\nBYBIT_TESTNET_API_SECRET='{secret_val}'\n",
+        encoding="utf-8",
+    )
+
+    seen_creds: list[BybitCredentials] = []
+
+    def echo_retmsg_http(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        data: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        return {
+            "retCode": 10003,
+            "retMsg": f"Invalid signature for secret={secret_val}",
+            "result": {},
+        }
+
+    def capture_and_echo_perm(creds: BybitCredentials) -> BybitBroker:
+        seen_creds.append(creds)
+        return BybitBroker(account_mode="testnet", credentials=creds, http_request=echo_retmsg_http)
+
+    client_echo_perm = _make_client(
+        tmp_path / "echo_perm",
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=quoted_env,
+        bybit_preflight_factory=capture_and_echo_perm,
+    )
+    r_perm = client_echo_perm.post("/api/crypto/preflight")
+    assert r_perm.status_code == 200
+    assert len(seen_creds) == 1
+    assert seen_creds[0].api_key == "quoted_key_abc"
+    assert seen_creds[0].api_secret == secret_val
+    b_perm = r_perm.json()
+    assert b_perm["ok"] is False
+    assert b_perm["configured"] is True
+    assert secret_val not in r_perm.text
+    assert "[REDACTED]" in (b_perm["error"] or "")
+    assert any("[REDACTED]" in c["detail"] for c in b_perm["checks"])
+
+    # 2. BybitBrokerError echoing secret back -> also scrubbed with [REDACTED]
+    def echo_broker_err_http(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        data: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        raise BybitBrokerError(f"upstream failed with secret={secret_val}")
+
+    client_echo_broker = _make_client(
+        tmp_path / "echo_broker",
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=quoted_env,
+        bybit_preflight_factory=lambda creds: BybitBroker(
+            account_mode="testnet", credentials=creds, http_request=echo_broker_err_http
+        ),
+    )
+    r_broker = client_echo_broker.post("/api/crypto/preflight")
+    assert r_broker.status_code == 200
+    b_broker = r_broker.json()
+    assert b_broker["ok"] is False
+    assert b_broker["configured"] is True
+    assert secret_val not in r_broker.text
+    assert "[REDACTED]" in (b_broker["error"] or "")
+
+    # 3. Blank / whitespace-only / half-configured .env values -> unconfigured without calling Bybit
+    blank_cases = [
+        "BYBIT_TESTNET_API_KEY=\nBYBIT_TESTNET_API_SECRET=\n",
+        'BYBIT_TESTNET_API_KEY=""\nBYBIT_TESTNET_API_SECRET="   "\n',
+        "BYBIT_TESTNET_API_KEY='only_key'\nBYBIT_TESTNET_API_SECRET=\n",
+        "BYBIT_TESTNET_API_KEY=\nBYBIT_TESTNET_API_SECRET='only_secret'\n",
+    ]
+    for idx, content in enumerate(blank_cases):
+        env_file = tmp_path / f"blank_{idx}.env"
+        env_file.write_text(content, encoding="utf-8")
+
+        def must_not_call(creds: BybitCredentials) -> BybitBroker:
+            raise AssertionError("Bybit must not be called when credentials are blank")
+
+        c = _make_client(
+            tmp_path / f"blank_{idx}",
+            crypto_policy_loader=lambda: _crypto_policy("testnet"),
+            env_path=env_file,
+            bybit_preflight_factory=must_not_call,
+        )
+        r = c.post("/api/crypto/preflight")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is False
+        assert body["configured"] is False
+        assert body["account_mode"] == "testnet"
+
+    # 4. Live account_mode refused without calling Bybit (even with valid quoted .env)
+    live_called = False
+
+    def refuse_live_call(creds: BybitCredentials) -> BybitBroker:
+        nonlocal live_called
+        live_called = True
+        raise AssertionError("Bybit must never be called in live mode")
+
+    client_live = _make_client(
+        tmp_path / "live_refused",
+        crypto_policy_loader=lambda: _crypto_policy("live"),
+        env_path=quoted_env,
+        bybit_preflight_factory=refuse_live_call,
+    )
+    r_live = client_live.post("/api/crypto/preflight")
+    assert r_live.status_code == 200
+    assert live_called is False
+    assert r_live.json()["ok"] is False
+    assert r_live.json()["account_mode"] == "live"
+    assert secret_val not in r_live.text

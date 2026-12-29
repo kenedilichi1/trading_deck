@@ -26,7 +26,11 @@ Adds crypto trading (Bybit V5, testnet-first) alongside the existing Forex desk 
 - **M9c — Dashboard Crypto Views (done, PR #51):**
   - Crypto API routes (`src/desk/entrypoints/api/routes/crypto.py`) for `/api/crypto/status`, `/api/crypto/funding`, `/api/crypto/fetch` (background `crypto_fetch` job), and split kill-switch endpoints (`/api/forex/kill-switch`, `/api/crypto/kill-switch` for `runtime/KILL_CRYPTO`, and `/api/kill-switch/global` for `runtime/KILL`).
   - Dashboard top-level `All | Forex | Crypto` market switcher, per-market mode badges (`Demo` / `Crypto · Paper`), `/crypto` Funding & Strategies page with **Fetch Bybit data**, and split **Kill Forex / Kill Crypto / Kill All** controls on `/safety`.
-- **M9d — `BybitBroker` (Testnet First), Crypto Risk Policy & Strategy B (this milestone):**
+- **M9d — `BybitBroker` (Testnet First), Crypto Risk Policy & Strategy B (done, PR #52):**
   - Separate owner-only crypto risk config (`config/crypto_risk.yaml`), domain policy + UTC-roll `CryptoRiskBook` + `evaluate_crypto_risk` (`src/desk/risk/domain/crypto_policy.py`), and fail-closed loader (`src/desk/risk/infrastructure/crypto_policy_file.py`).
   - Authenticated Bybit V5 `BybitBroker` & `DryRunBybitBroker` (`src/desk/trading/infrastructure/bybit_broker.py`): testnet by default, API-key permission check refusing any withdrawal/transfer permission, mandatory exchange stop-loss on every entry, and cancel-all/close-all emergency kill-switch handler.
   - Strategy B two-leg spot + perp funding-rate capture simulator (`src/desk/research/domain/funding_capture.py`) with realistic spot/perp fees, slippage, 8h funding accrual, margin-buffer liquidation protection, and BTC buy-and-hold comparison.
+- **M9e — Dashboard Crypto Backtesting, Strategy B Runner & Testnet Preflight (this milestone):**
+  - Wire `config/crypto_risk.yaml` into `GET /api/crypto/status` (real mode, risk limits, fail-closed policy errors).
+  - Dashboard background jobs & routes for `POST /api/crypto/backtest` (Strategies A & C vs. BTC buy-and-hold), `POST /api/crypto/funding-capture` (Strategy B vs. BTC buy-and-hold), and read-only `POST /api/crypto/preflight` (Bybit testnet API-key hygiene check, refusing live mode and never leaking secrets).
+  - `/crypto` UI cards: `CryptoRiskPreflightCard` (limits + Testnet Preflight runner) and `CryptoBacktestCard` (Strategies A & C and Strategy B runners with benchmark comparison).

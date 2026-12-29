@@ -10,8 +10,12 @@ from desk.entrypoints.api.jobs.models import (
     BacktestJob,
     BacktestResult,
     BacktestRunView,
+    CryptoBacktestJob,
+    CryptoBacktestJobResult,
     CryptoFetchJob,
     CryptoFetchResult,
+    CryptoFundingCaptureJob,
+    CryptoFundingCaptureJobResult,
     DataFetchJob,
     DataFetchResult,
     DataImportJob,
@@ -50,9 +54,21 @@ from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 from desk.market_data.infrastructure.bybit_public import BybitCategory, BybitPublicMarketData
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from desk.research.domain.crypto_backtest import (
+    CryptoBacktestConfig,
+    CryptoCostModel,
+    run_crypto_backtest,
+)
+from desk.research.domain.crypto_benchmark import (
+    compare_against_benchmark,
+    run_buy_and_hold_benchmark,
+)
+from desk.research.domain.funding_capture import FundingCaptureConfig, run_funding_capture
 from desk.risk.domain.policy import RiskPolicy
 from desk.shared.infrastructure.database import connect, migrate
 from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.spec import build_strategy, validate_spec
+from desk.strategies.infrastructure.spec_file import load_spec_file
 
 FETCH_CHUNK_DAYS = 7  # a fetch is checked for cancelling, and reports progress, every week
 
@@ -113,6 +129,8 @@ class DeskJobRunner:
             case StrategyValidateJob():
                 for raw in request.params.paths:
                     resolve_inside(self._strategies, raw, folders=True)
+            case CryptoBacktestJob():
+                _resolve_crypto_spec(self._strategies, request.params.spec)
 
     def run(self, request: JobRequest, reporter: Reporter) -> JobOutcome:
         match request:
@@ -132,6 +150,10 @@ class DeskJobRunner:
                 return self._intelligence_refresh(reporter)
             case CryptoFetchJob():
                 return self._crypto_fetch(request, reporter)
+            case CryptoBacktestJob():
+                return self._crypto_backtest(request, reporter)
+            case CryptoFundingCaptureJob():
+                return self._crypto_funding_capture(request, reporter)
 
     def _import(self, request: DataImportJob, reporter: Reporter) -> JobOutcome:
         p = request.params
@@ -346,6 +368,186 @@ class DeskJobRunner:
             end=end,
         )
         return JobOutcome(result, None)
+
+    def _crypto_backtest(self, request: CryptoBacktestJob, reporter: Reporter) -> JobOutcome:
+        p = request.params
+        spec_path = _resolve_crypto_spec(self._strategies, p.spec)
+        registry = self._registry_factory()
+        raw = load_spec_file(spec_path)
+        report = validate_spec(raw, registry, CRYPTO_INSTRUMENTS)
+        if not report.ok or report.spec is None:
+            raise ValueError(f"invalid crypto strategy spec {p.spec!r}: {'; '.join(report.errors)}")
+        spec = report.spec
+        strategy = build_strategy(spec, registry, instruments=CRYPTO_INSTRUMENTS)
+        inst = CRYPTO_INSTRUMENTS[p.symbol]
+
+        reporter.log(f"loading stored {p.symbol} {spec.timeframe} bars for {spec.name}")
+        reporter.checkpoint()
+        bars = ParquetBarStore(self._data_root).read(p.symbol, spec.timeframe)
+        if bars.empty:
+            raise ValueError(
+                f"No stored bars for {p.symbol} {spec.timeframe} — "
+                "open Crypto → Fetch Bybit data first."
+            )
+
+        funding_rates = (
+            ParquetFundingStore(self._data_root).read(p.symbol)
+            if inst.market_kind == "crypto_perp"
+            else []
+        )
+        reporter.progress(0.4)
+        reporter.checkpoint()
+
+        costs = (
+            CryptoCostModel.bybit_spot()
+            if inst.market_kind == "crypto_spot"
+            else CryptoCostModel.bybit_perp()
+        )
+        config = CryptoBacktestConfig(
+            start_equity=p.start_equity,
+            risk_pct=p.risk_pct,
+            max_leverage=p.max_leverage,
+            costs=costs,
+        )
+        bt = run_crypto_backtest(
+            strategy,
+            bars,
+            inst,
+            config,
+            funding_rates=funding_rates,
+        )
+        benchmark = run_buy_and_hold_benchmark(
+            bars,
+            inst,
+            start_equity=p.start_equity,
+            fee_rate=costs.taker_fee_rate,
+            slippage_bps=costs.slippage_bps,
+        )
+        comparison = compare_against_benchmark(
+            strategy_return_pct=bt.metrics.return_pct,
+            strategy_sharpe=bt.metrics.sharpe,
+            strategy_max_drawdown_pct=bt.metrics.max_drawdown_pct,
+            benchmark=benchmark,
+        )
+        m = bt.metrics
+        reporter.log(
+            f"{spec.name} on {p.symbol} {spec.timeframe}: {m.trades} trades, "
+            f"return {m.return_pct:.2f}% vs benchmark {benchmark.return_pct:.2f}%"
+        )
+        reporter.progress(1.0)
+        result = CryptoBacktestJobResult(
+            kind="crypto_backtest",
+            strategy=spec.name,
+            symbol=p.symbol,
+            timeframe=str(spec.timeframe),
+            bars_count=len(bars),
+            funding_count=len(funding_rates),
+            trades=m.trades,
+            net_pnl=m.net_pnl,
+            return_pct=m.return_pct,
+            cagr_pct=m.cagr_pct,
+            max_drawdown_pct=m.max_drawdown_pct,
+            sharpe=m.sharpe,
+            calmar=m.calmar,
+            win_rate_pct=m.win_rate_pct,
+            total_fees=m.total_fees,
+            total_funding_pnl=m.total_funding_pnl,
+            benchmark_return_pct=benchmark.return_pct,
+            benchmark_sharpe=benchmark.sharpe,
+            benchmark_max_drawdown_pct=benchmark.max_drawdown_pct,
+            beats_benchmark=comparison.beats_benchmark,
+        )
+        return JobOutcome(result, None)
+
+    def _crypto_funding_capture(
+        self, request: CryptoFundingCaptureJob, reporter: Reporter
+    ) -> JobOutcome:
+        p = request.params
+        spot_symbol = f"{p.perp_symbol}_SPOT"
+        perp_inst = CRYPTO_INSTRUMENTS[p.perp_symbol]
+        spot_inst = CRYPTO_INSTRUMENTS[spot_symbol]
+        tf = Timeframe(p.timeframe)
+
+        reporter.log(f"loading {p.perp_symbol} + {spot_symbol} {p.timeframe} bars and funding")
+        reporter.checkpoint()
+        bar_store = ParquetBarStore(self._data_root)
+        perp_bars = bar_store.read(p.perp_symbol, tf)
+        if perp_bars.empty:
+            raise ValueError(
+                f"No stored bars for {p.perp_symbol} {p.timeframe} — "
+                "open Crypto → Fetch Bybit data first."
+            )
+        spot_bars = bar_store.read(spot_symbol, tf)
+        if spot_bars.empty:
+            raise ValueError(
+                f"No stored bars for {spot_symbol} {p.timeframe} — "
+                "open Crypto → Fetch Bybit data first."
+            )
+        funding_rates = ParquetFundingStore(self._data_root).read(p.perp_symbol)
+        if not funding_rates:
+            raise ValueError(
+                f"No stored funding rates for {p.perp_symbol} — "
+                "open Crypto → Fetch Bybit data first."
+            )
+        reporter.progress(0.4)
+        reporter.checkpoint()
+
+        config = FundingCaptureConfig(
+            start_equity=p.start_equity,
+            allocation_pct=p.allocation_pct,
+            entry_annualized_pct=p.entry_annualized_pct,
+            exit_annualized_pct=p.exit_annualized_pct,
+        )
+        fc = run_funding_capture(
+            spot_bars,
+            perp_bars,
+            funding_rates,
+            spot_instrument=spot_inst,
+            perp_instrument=perp_inst,
+            config=config,
+        )
+        m = fc.metrics
+        reporter.log(
+            f"Strategy B on {p.perp_symbol}/{spot_symbol} {p.timeframe}: {m.trades} trades, "
+            f"funding PnL {m.total_funding_pnl:.2f}, return {m.return_pct:.2f}%"
+        )
+        reporter.progress(1.0)
+        result = CryptoFundingCaptureJobResult(
+            kind="crypto_funding_capture",
+            perp_symbol=p.perp_symbol,
+            spot_symbol=spot_symbol,
+            timeframe=p.timeframe,
+            trades=m.trades,
+            net_pnl=m.net_pnl,
+            return_pct=m.return_pct,
+            cagr_pct=m.cagr_pct,
+            max_drawdown_pct=m.max_drawdown_pct,
+            sharpe=m.sharpe,
+            calmar=m.calmar,
+            total_fees=m.total_fees,
+            total_funding_pnl=m.total_funding_pnl,
+            benchmark_return_pct=fc.benchmark.return_pct,
+            benchmark_sharpe=fc.benchmark.sharpe,
+            benchmark_max_drawdown_pct=fc.benchmark.max_drawdown_pct,
+            beats_benchmark=fc.comparison.beats_benchmark,
+        )
+        return JobOutcome(result, None)
+
+
+def _resolve_crypto_spec(strategies_root: Path, raw: str) -> Path:
+    """Resolve `raw` strictly inside `strategies/crypto/`, accepting either
+    `crypto_trend_4h.yaml`, `crypto/crypto_trend_4h.yaml`, or
+    `strategies/crypto/crypto_trend_4h.yaml`."""
+    crypto_dir = strategies_root / "crypto"
+    stripped = raw.strip()
+    if stripped and "\x00" not in stripped:
+        path = Path(stripped)
+        if not path.is_absolute() and ".." not in path.parts:
+            if len(path.parts) == 1:
+                stripped = f"crypto/{stripped}"
+            elif len(path.parts) >= 2 and path.parts[:2] == ("strategies", "crypto"):
+                stripped = str(Path(*path.parts[1:]))
+    return resolve_inside(crypto_dir, stripped)
 
 
 def _run_view(entry: BacktestEntry) -> BacktestRunView:

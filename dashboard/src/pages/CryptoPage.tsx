@@ -3,6 +3,8 @@ import { useOutletContext } from "react-router-dom";
 import { api } from "@/api/client";
 import { Loaded } from "@/components/States";
 import { PageHeader } from "@/components/ui/Layout";
+import { CryptoBacktestCard } from "@/features/crypto/components/CryptoBacktestCard";
+import { CryptoRiskPreflightCard } from "@/features/crypto/components/CryptoRiskPreflightCard";
 import { CryptoStatusCard } from "@/features/crypto/components/CryptoStatusCard";
 import { CryptoStrategiesCard } from "@/features/crypto/components/CryptoStrategiesCard";
 import { FundingPanel } from "@/features/crypto/components/FundingPanel";
@@ -33,6 +35,8 @@ export function CryptoPage() {
         {(status) => (
           <Stack gap="lg">
             <CryptoStatusCard status={status} />
+            <CryptoRiskPreflightCard status={status} hasSession={hasSession} />
+            <CryptoBacktestCard strategies={status.strategies} hasSession={hasSession} />
             <FundingPanel hasSession={hasSession} onFetched={handleFetched} />
             <CryptoStrategiesCard strategies={status.strategies} />
           </Stack>

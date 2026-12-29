@@ -1,5 +1,6 @@
 """Crypto dashboard HTTP routes:
 `GET /api/crypto/status`, `GET /api/crypto/funding`, `POST /api/crypto/fetch`,
+`POST /api/crypto/backtest`, `POST /api/crypto/funding-capture`, `POST /api/crypto/preflight`,
 and split kill switches (`/api/crypto/kill-switch[/clear]`, `/api/kill-switch/global[/clear]`).
 """
 
@@ -14,16 +15,37 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from desk.entrypoints.api.jobs.manager import JobManager
-from desk.entrypoints.api.jobs.models import CryptoFetchJob, CryptoFetchParams, Job
+from desk.entrypoints.api.jobs.models import (
+    CryptoBacktestJob,
+    CryptoBacktestParams,
+    CryptoFetchJob,
+    CryptoFetchParams,
+    CryptoFundingCaptureJob,
+    CryptoFundingCaptureParams,
+    Job,
+)
 from desk.entrypoints.api.spec_views import display_path
+from desk.entrypoints.runners.env import read_dotenv
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, MarketKind
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.risk.domain.crypto_policy import CryptoRiskPolicy
+from desk.risk.infrastructure.crypto_policy_file import (
+    CryptoRiskPolicyError,
+    load_crypto_risk_policy,
+)
 from desk.risk.infrastructure.kill_switch import flag_engaged, write_flag
 from desk.risk.infrastructure.read_models import KillSwitchState, kill_switch_state
+from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.spec import validate_spec
 from desk.strategies.infrastructure.spec_file import load_spec_file
+from desk.trading.infrastructure.bybit_broker import (
+    BybitBroker,
+    BybitBrokerError,
+    BybitCredentials,
+    BybitPermissionError,
+)
 
 _DEFAULT_REASON: Final = "engaged from the dashboard"
 
@@ -54,14 +76,47 @@ class CryptoStrategyView(BaseModel):
     path: str
 
 
+class CryptoPolicySummary(BaseModel):
+    account_mode: Literal["paper", "testnet", "live"]
+    allowed_pairs: list[str]
+    risk_pct: float
+    max_risk_pct: float
+    default_leverage: float
+    max_leverage: float
+    daily_loss_pct: float
+    weekly_loss_pct: float
+    max_drawdown_pct: float
+    max_open_positions: int
+    max_group_risk_pct: float
+
+
 class CryptoStatusResponse(BaseModel):
     mode: Literal["paper", "testnet", "live"] = "paper"
+    policy: CryptoPolicySummary | None = None
+    policy_error: str | None = None
     kill_switch: KillSwitchState
     forex_kill_switch: KillSwitchState
     global_kill_switch: KillSwitchState
     effective_killed: bool
     instruments: list[CryptoInstrumentView]
     strategies: list[CryptoStrategyView]
+
+
+class CryptoPreflightCheck(BaseModel):
+    name: str
+    ok: bool
+    detail: str
+
+
+class CryptoPreflightResponse(BaseModel):
+    ok: bool
+    configured: bool
+    account_mode: str
+    has_contract_trade: bool = False
+    has_spot_trade: bool = False
+    has_withdrawal_permission: bool = False
+    checks: list[CryptoPreflightCheck]
+    error: str | None = None
 
 
 class CryptoFundingItem(BaseModel):
@@ -238,6 +293,28 @@ def _clear_flag(
     return kill_switch_state(flag)
 
 
+def _policy_summary(policy: CryptoRiskPolicy) -> CryptoPolicySummary:
+    return CryptoPolicySummary(
+        account_mode=policy.account_mode,
+        allowed_pairs=list(policy.allowed_pairs),
+        risk_pct=float(policy.per_trade.risk_pct),
+        max_risk_pct=float(policy.per_trade.max_risk_pct),
+        default_leverage=float(policy.leverage.default_leverage),
+        max_leverage=float(policy.leverage.max_leverage),
+        daily_loss_pct=float(policy.loss_limits.daily_loss_pct),
+        weekly_loss_pct=float(policy.loss_limits.weekly_loss_pct),
+        max_drawdown_pct=float(policy.loss_limits.max_drawdown_pct),
+        max_open_positions=policy.exposure.max_open_positions,
+        max_group_risk_pct=float(policy.exposure.max_group_risk_pct),
+    )
+
+
+def _scrub_secret(text: str, secret: str) -> str:
+    if not secret:
+        return text
+    return text.replace(secret, "[REDACTED]")
+
+
 def crypto_router(
     *,
     data_root: Path,
@@ -250,6 +327,9 @@ def crypto_router(
     clock: Callable[[], datetime],
     jobs: JobManager,
     write: Callable[..., None],
+    crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy,
+    bybit_preflight_factory: Callable[[BybitCredentials], BybitBroker] | None = None,
+    env_path: Path = REPO_ROOT / ".env",
 ) -> APIRouter:
     router = APIRouter()
     funding_store = ParquetFundingStore(data_root)
@@ -259,8 +339,21 @@ def crypto_router(
         ks_crypto = kill_switch_state(crypto_flag)
         ks_forex = kill_switch_state(forex_flag)
         ks_global = kill_switch_state(global_flag())
+        mode: Literal["paper", "testnet", "live"] = "paper"
+        policy_summary: CryptoPolicySummary | None = None
+        policy_error: str | None = None
+        try:
+            loaded = crypto_policy_loader()
+            mode = loaded.account_mode
+            policy_summary = _policy_summary(loaded)
+        except CryptoRiskPolicyError as exc:
+            mode = "paper"
+            policy_summary = None
+            policy_error = str(exc)
         return CryptoStatusResponse(
-            mode="paper",
+            mode=mode,
+            policy=policy_summary,
+            policy_error=policy_error,
             kill_switch=ks_crypto,
             forex_kill_switch=ks_forex,
             global_kill_switch=ks_global,
@@ -311,6 +404,127 @@ def crypto_router(
     def start_crypto_fetch(body: CryptoFetchParams) -> Job:
         """Queue a Bybit public market-data fetch job."""
         return jobs.submit(CryptoFetchJob(kind="crypto_fetch", params=body))
+
+    @router.post("/api/crypto/backtest", dependencies=[Depends(write)])
+    def start_crypto_backtest(body: CryptoBacktestParams) -> Job:
+        """Queue a crypto strategy backtest job (Strategies A & C)."""
+        try:
+            return jobs.submit(CryptoBacktestJob(kind="crypto_backtest", params=body))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @router.post("/api/crypto/funding-capture", dependencies=[Depends(write)])
+    def start_crypto_funding_capture(body: CryptoFundingCaptureParams) -> Job:
+        """Queue a Strategy B spot+perp funding-rate capture backtest job."""
+        try:
+            return jobs.submit(CryptoFundingCaptureJob(kind="crypto_funding_capture", params=body))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @router.post("/api/crypto/preflight", dependencies=[Depends(write)])
+    def run_crypto_preflight() -> CryptoPreflightResponse:
+        """Verify Bybit testnet API key hygiene (trade-only, zero withdrawal permissions)."""
+        checks: list[CryptoPreflightCheck] = []
+        try:
+            loaded = crypto_policy_loader()
+        except CryptoRiskPolicyError as exc:
+            msg = str(exc)
+            checks.append(CryptoPreflightCheck(name="policy", ok=False, detail=msg))
+            return CryptoPreflightResponse(
+                ok=False,
+                configured=False,
+                account_mode="paper",
+                checks=checks,
+                error=msg,
+            )
+
+        if loaded.account_mode == "live":
+            msg = "Testnet preflight refuses live mode"
+            checks.append(CryptoPreflightCheck(name="policy", ok=False, detail=msg))
+            return CryptoPreflightResponse(
+                ok=False,
+                configured=False,
+                account_mode="live",
+                checks=checks,
+                error=msg,
+            )
+
+        checks.append(
+            CryptoPreflightCheck(
+                name="policy", ok=True, detail=f"account_mode={loaded.account_mode}"
+            )
+        )
+
+        env = read_dotenv(env_path)
+        api_key = env.get("BYBIT_TESTNET_API_KEY", "").strip()
+        api_secret = env.get("BYBIT_TESTNET_API_SECRET", "").strip()
+        if not api_key or not api_secret:
+            msg = "Set BYBIT_TESTNET_API_KEY and BYBIT_TESTNET_API_SECRET in .env"
+            checks.append(CryptoPreflightCheck(name="credentials", ok=False, detail=msg))
+            return CryptoPreflightResponse(
+                ok=False,
+                configured=False,
+                account_mode=loaded.account_mode,
+                checks=checks,
+                error=msg,
+            )
+
+        checks.append(
+            CryptoPreflightCheck(
+                name="credentials", ok=True, detail="Bybit testnet API key configured"
+            )
+        )
+        creds = BybitCredentials(api_key=api_key, api_secret=api_secret)
+        broker = (
+            bybit_preflight_factory(creds)
+            if bybit_preflight_factory is not None
+            else BybitBroker(account_mode="testnet", credentials=creds)
+        )
+        try:
+            perms = broker.verify_api_key()
+        except BybitPermissionError as exc:
+            msg = _scrub_secret(str(exc), api_secret)
+            has_withdrawal = "withdrawal" in msg.lower() or "transfer" in msg.lower()
+            checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
+            return CryptoPreflightResponse(
+                ok=False,
+                configured=True,
+                account_mode=loaded.account_mode,
+                has_withdrawal_permission=has_withdrawal,
+                checks=checks,
+                error=msg,
+            )
+        except BybitBrokerError as exc:
+            msg = _scrub_secret(str(exc), api_secret)
+            checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
+            return CryptoPreflightResponse(
+                ok=False,
+                configured=True,
+                account_mode=loaded.account_mode,
+                checks=checks,
+                error=msg,
+            )
+
+        checks.append(
+            CryptoPreflightCheck(
+                name="api_key_permissions",
+                ok=True,
+                detail=(
+                    f"trade-only verified (contract={perms.has_contract_trade}, "
+                    f"spot={perms.has_spot_trade}, withdrawal=False)"
+                ),
+            )
+        )
+        return CryptoPreflightResponse(
+            ok=True,
+            configured=True,
+            account_mode=loaded.account_mode,
+            has_contract_trade=perms.has_contract_trade,
+            has_spot_trade=perms.has_spot_trade,
+            has_withdrawal_permission=False,
+            checks=checks,
+            error=None,
+        )
 
     @router.post("/api/forex/kill-switch")
     def engage_forex_kill_switch(body: _KillSwitchRequest | None = None) -> KillSwitchState:
