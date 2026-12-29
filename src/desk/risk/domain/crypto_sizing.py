@@ -6,7 +6,7 @@ Rounding always errs toward a smaller position: losses and notionals round up
 `qty * notional_per_unit <= max_leverage * equity` hold exactly.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 
@@ -32,7 +32,7 @@ class CryptoSizing(Record):
 
 
 @contextmanager
-def _rounding(mode: str) -> Iterator[None]:
+def _rounding(mode: str) -> Generator[None]:
     with localcontext() as ctx:
         ctx.rounding = mode
         yield

@@ -2,7 +2,7 @@
 into paths: `desk` is runtime/desk.db and `replay:<name>` is runtime/replays/<name>.db."""
 
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,7 +82,7 @@ def open_read_only(db: Path) -> sqlite3.Connection:
 
 
 @contextmanager
-def reading(run: ResolvedRun) -> Iterator[sqlite3.Connection]:
+def reading(run: ResolvedRun) -> Generator[sqlite3.Connection]:
     conn = open_read_only(run.db)
     try:
         yield conn
