@@ -1,0 +1,25 @@
+name: crypto_trend_4h
+version: 1
+source: "Crypto starter Strategy A: 4H BTC/ETH EMA trend following with ATR trailing stop"
+pairs: [BTCUSDT, ETHUSDT]
+timeframe: H4
+direction: both
+entry:
+  block: ma_cross
+  params: {fast: 20, slow: 50, ma_type: ema}
+filters:
+  - block: trend_filter
+    params: {period: 200, ma_type: sma, timeframe: same}
+stop:
+  block: atr_stop
+  params: {period: 14, multiple: 2.5}
+exits:
+  - block: atr_trailing
+    params: {period: 14, multiple: 3.0}
+  - block: opposite_signal
+    params: {}
+tunable:
+  entry.params.fast: [10, 30]
+  entry.params.slow: [40, 100]
+  stop.params.multiple: [1.5, 3.5]
+missing_blocks: []
