@@ -177,9 +177,13 @@ def check_spec(
     )
 
 
-def build_strategy(spec: StrategySpec, registry: Mapping[str, BlockDefinition]) -> Strategy:
+def build_strategy(
+    spec: StrategySpec,
+    registry: Mapping[str, BlockDefinition],
+    instruments: Mapping[str, Instrument] = INSTRUMENTS,
+) -> Strategy:
     """Instantiate the spec's blocks. Raises InvalidSpec if the spec doesn't validate."""
-    errors = _check(spec, registry, INSTRUMENTS).errors
+    errors = _check(spec, registry, instruments).errors
     if errors:
         raise InvalidSpec("; ".join(errors))
 

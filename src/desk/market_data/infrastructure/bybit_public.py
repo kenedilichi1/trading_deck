@@ -5,7 +5,7 @@ Fetches historical klines and 8-hour funding-rate history from Bybit's public
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final, Literal
 
@@ -20,6 +20,8 @@ from desk.market_data.domain.funding import FundingRate
 
 MAINNET_BASE_URL: Final = "https://api.bybit.com"
 TESTNET_BASE_URL: Final = "https://api-testnet.bybit.com"
+_EPOCH_UTC: Final = datetime(1970, 1, 1, tzinfo=UTC)
+_MAX_PAGE_LIMIT: Final = 200
 
 BybitCategory = Literal["linear", "spot"]
 HttpGet = Callable[[str, dict[str, str | int]], dict[str, Any]]
@@ -164,6 +166,29 @@ def _default_http_get(timeout: float) -> HttpGet:
     return _get
 
 
+def _require_utc(dt: datetime, name: str) -> datetime:
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(f"{name} must be a timezone-aware UTC datetime, got naive {dt!r}")
+    return dt.astimezone(UTC)
+
+
+def _validate_time_bounds(
+    start: datetime | None,
+    end: datetime | None,
+) -> tuple[datetime | None, datetime | None]:
+    start_utc = _require_utc(start, "start") if start is not None else None
+    end_utc = _require_utc(end, "end") if end is not None else None
+    if start_utc is not None and end_utc is not None and start_utc >= end_utc:
+        raise ValueError(
+            f"start ({start_utc.isoformat()}) must be earlier than end ({end_utc.isoformat()})"
+        )
+    return start_utc, end_utc
+
+
+def _to_epoch_ms(dt: datetime) -> int:
+    return (dt - _EPOCH_UTC) // timedelta(milliseconds=1)
+
+
 class BybitPublicMarketData:
     """Thin client for Bybit V5 public market-data endpoints (no API keys required)."""
 
@@ -184,10 +209,13 @@ class BybitPublicMarketData:
         *,
         limit: int = 200,
         category: BybitCategory = "linear",
+        start: datetime | None = None,
+        end: datetime | None = None,
     ) -> pd.DataFrame:
         interval = _TIMEFRAME_TO_BYBIT_INTERVAL.get(timeframe)
         if interval is None:
             raise BybitMarketDataError(f"/v5/market/kline: unsupported timeframe {timeframe!r}")
+        start_utc, end_utc = _validate_time_bounds(start, end)
         url = f"{self.base_url}/v5/market/kline"
         params: dict[str, str | int] = {
             "category": category,
@@ -195,6 +223,10 @@ class BybitPublicMarketData:
             "interval": interval,
             "limit": limit,
         }
+        if start_utc is not None:
+            params["start"] = _to_epoch_ms(start_utc)
+        if end_utc is not None:
+            params["end"] = _to_epoch_ms(end_utc)
         payload = self._http_get(url, params)
         return parse_bybit_klines(payload)
 
@@ -203,12 +235,144 @@ class BybitPublicMarketData:
         symbol: str,
         *,
         limit: int = 200,
+        start: datetime | None = None,
+        end: datetime | None = None,
     ) -> tuple[FundingRate, ...]:
+        start_utc, end_utc = _validate_time_bounds(start, end)
         url = f"{self.base_url}/v5/market/funding/history"
         params: dict[str, str | int] = {
             "category": "linear",
             "symbol": symbol,
             "limit": limit,
         }
+        if start_utc is not None:
+            params["start"] = _to_epoch_ms(start_utc)
+        if end_utc is not None:
+            params["end"] = _to_epoch_ms(end_utc)
         payload = self._http_get(url, params)
         return parse_bybit_funding_history(payload, symbol=symbol)
+
+    def fetch_klines_range(
+        self,
+        symbol: str,
+        timeframe: Timeframe,
+        *,
+        start: datetime,
+        end: datetime,
+        category: BybitCategory = "linear",
+        max_pages: int = 100,
+    ) -> pd.DataFrame:
+        """Fetch all klines in `[start, end)` by paginating backward from `end`."""
+        start_utc, end_utc = _validate_time_bounds(start, end)
+        assert start_utc is not None and end_utc is not None
+        if max_pages < 1:
+            raise ValueError(f"max_pages must be >= 1, got {max_pages}")
+
+        pages: list[pd.DataFrame] = []
+        cursor_end = end_utc
+        prev_oldest: datetime | None = None
+        reached_start = False
+
+        for _ in range(max_pages):
+            page = self.fetch_klines(
+                symbol,
+                timeframe,
+                limit=_MAX_PAGE_LIMIT,
+                category=category,
+                start=start_utc,
+                end=cursor_end,
+            )
+            if page.empty:
+                reached_start = True
+                break
+            oldest = page.index[0].to_pydatetime()
+            if prev_oldest is not None and oldest >= prev_oldest:
+                raise BybitMarketDataError(
+                    "/v5/market/kline: pagination made no backward progress "
+                    f"(oldest={oldest.isoformat()}, previous={prev_oldest.isoformat()})"
+                )
+            pages.append(page)
+            prev_oldest = oldest
+            if oldest <= start_utc:
+                reached_start = True
+                break
+            next_end = oldest - timedelta(milliseconds=1)
+            if next_end <= start_utc:
+                reached_start = True
+                break
+            cursor_end = next_end
+
+        if not reached_start:
+            raise BybitMarketDataError(
+                f"/v5/market/kline: exceeded max_pages={max_pages} "
+                f"before reaching {start_utc.isoformat()}"
+            )
+
+        if not pages:
+            return empty_bars()
+
+        combined = pd.concat(pages)
+        combined = combined[~combined.index.duplicated(keep="first")].sort_index()
+        start_ts = pd.Timestamp(start_utc)
+        end_ts = pd.Timestamp(end_utc)
+        combined = combined[(combined.index >= start_ts) & (combined.index < end_ts)]
+        if combined.empty:
+            return empty_bars()
+        return validate_bars(combined)
+
+    def fetch_funding_range(
+        self,
+        symbol: str,
+        *,
+        start: datetime,
+        end: datetime,
+        max_pages: int = 100,
+    ) -> tuple[FundingRate, ...]:
+        """Fetch all funding rates in `[start, end)` by paginating backward from `end`."""
+        start_utc, end_utc = _validate_time_bounds(start, end)
+        assert start_utc is not None and end_utc is not None
+        if max_pages < 1:
+            raise ValueError(f"max_pages must be >= 1, got {max_pages}")
+
+        by_time: dict[datetime, FundingRate] = {}
+        cursor_end = end_utc
+        prev_oldest: datetime | None = None
+        reached_start = False
+
+        for _ in range(max_pages):
+            page = self.fetch_funding_history(
+                symbol,
+                limit=_MAX_PAGE_LIMIT,
+                start=start_utc,
+                end=cursor_end,
+            )
+            if not page:
+                reached_start = True
+                break
+            oldest = page[0].funding_time
+            if prev_oldest is not None and oldest >= prev_oldest:
+                raise BybitMarketDataError(
+                    "/v5/market/funding/history: pagination made no backward progress "
+                    f"(oldest={oldest.isoformat()}, previous={prev_oldest.isoformat()})"
+                )
+            for item in page:
+                by_time.setdefault(item.funding_time, item)
+            prev_oldest = oldest
+            if oldest <= start_utc:
+                reached_start = True
+                break
+            next_end = oldest - timedelta(milliseconds=1)
+            if next_end <= start_utc:
+                reached_start = True
+                break
+            cursor_end = next_end
+
+        if not reached_start:
+            raise BybitMarketDataError(
+                f"/v5/market/funding/history: exceeded max_pages={max_pages} "
+                f"before reaching {start_utc.isoformat()}"
+            )
+
+        filtered = [r for r in by_time.values() if start_utc <= r.funding_time < end_utc]
+        filtered.sort(key=lambda r: r.funding_time)
+        return tuple(filtered)

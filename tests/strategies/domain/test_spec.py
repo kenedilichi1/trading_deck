@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from desk.market_data.domain.bar import Timeframe
+from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 from desk.strategies.domain.blocks.registry import BLOCKS
 from desk.strategies.domain.spec import (
     InvalidSpec,
@@ -343,6 +344,23 @@ def test_build_strategy_refuses_an_invalid_spec() -> None:
     spec = StrategySpec.model_validate(raw)
     with pytest.raises(InvalidSpec, match="entry: unknown block 'nope'"):
         build_strategy(spec, FAKE_REGISTRY)
+
+
+def test_build_strategy_default_instruments_rejects_crypto_pair() -> None:
+    raw = valid_raw()
+    raw["pairs"] = ["BTCUSDT"]
+    spec = StrategySpec.model_validate(raw)
+    with pytest.raises(InvalidSpec, match="unknown pair 'BTCUSDT'"):
+        build_strategy(spec, BLOCKS)
+
+
+def test_build_strategy_accepts_explicit_crypto_instruments() -> None:
+    raw = valid_raw()
+    raw["pairs"] = ["BTCUSDT"]
+    spec = StrategySpec.model_validate(raw)
+    strategy = build_strategy(spec, BLOCKS, instruments=CRYPTO_INSTRUMENTS)
+    assert strategy.spec is spec
+    assert strategy.spec.pairs == ("BTCUSDT",)
 
 
 def test_check_spec_validates_a_parsed_spec() -> None:

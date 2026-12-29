@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, cast
 
@@ -329,3 +329,270 @@ def test_default_http_get_wraps_transport_status_and_non_json_errors(
     monkeypatch.setattr(httpx, "get", return_json_array)
     with pytest.raises(BybitMarketDataError, match="not a JSON object"):
         client.fetch_klines("BTCUSDT", Timeframe.H4)
+
+
+# --- start / end parameters & range pagination ----------------------------------------------
+
+
+def _ms(dt: datetime) -> str:
+    return str(int(dt.timestamp() * 1000))
+
+
+def _kline_row(dt: datetime, price: float = 95000.0) -> list[str]:
+    return [
+        _ms(dt),
+        f"{price}",
+        f"{price + 100.0}",
+        f"{price - 100.0}",
+        f"{price + 50.0}",
+        "100.0",
+        "9500000.0",
+    ]
+
+
+def test_fetch_klines_and_funding_pass_start_end_epoch_ms_and_validate() -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+
+    def fake_get(url: str, params: dict[str, str | int]) -> dict[str, Any]:
+        calls.append((url, params))
+        if url.endswith("/v5/market/kline"):
+            return _kline_payload([])
+        return _funding_payload([])
+
+    client = BybitPublicMarketData(http_get=fake_get)
+    start = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    end = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
+
+    client.fetch_klines("BTCUSDT", Timeframe.H4, start=start, end=end)
+    assert calls[-1][1]["start"] == int(start.timestamp() * 1000)
+    assert calls[-1][1]["end"] == int(end.timestamp() * 1000)
+
+    client.fetch_funding_history("BTCUSDT", start=start, end=end)
+    assert calls[-1][1]["start"] == int(start.timestamp() * 1000)
+    assert calls[-1][1]["end"] == int(end.timestamp() * 1000)
+
+    # Naive datetimes rejected
+    naive = datetime(2026, 1, 1, 0, 0)  # noqa: DTZ001
+    with pytest.raises(ValueError, match="timezone-aware"):
+        client.fetch_klines("BTCUSDT", Timeframe.H4, start=naive)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        client.fetch_funding_history("BTCUSDT", end=naive)
+
+    # start >= end rejected
+    with pytest.raises(ValueError, match="start"):
+        client.fetch_klines("BTCUSDT", Timeframe.H4, start=end, end=start)
+    with pytest.raises(ValueError, match="start"):
+        client.fetch_funding_history("BTCUSDT", start=start, end=start)
+
+
+def test_fetch_klines_range_paginates_backward_deduplicates_and_filters_half_open() -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 1, 4, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    t3 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    t4 = datetime(2026, 1, 1, 16, 0, tzinfo=UTC)  # == end, must be excluded
+
+    # Simulate 2 pages returned newest-first, with overlap on t2 and a bar at exact end (t4)
+    pages = [
+        _kline_payload([_kline_row(t4, 95400), _kline_row(t3, 95300), _kline_row(t2, 95200)]),
+        _kline_payload([_kline_row(t2, 95200), _kline_row(t1, 95100), _kline_row(t0, 95000)]),
+    ]
+    seen_ends: list[int] = []
+
+    def fake_get(_url: str, params: dict[str, str | int]) -> dict[str, Any]:
+        seen_ends.append(int(params["end"]))
+        return pages.pop(0)
+
+    client = BybitPublicMarketData(http_get=fake_get)
+    df = client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t4)
+
+    assert len(seen_ends) == 2
+    assert seen_ends[1] < seen_ends[0]
+    assert list(df.index) == [
+        pd.Timestamp(t0),
+        pd.Timestamp(t1),
+        pd.Timestamp(t2),
+        pd.Timestamp(t3),
+    ]
+    validate_bars(df)
+
+
+def test_fetch_klines_range_stops_on_empty_page() -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    t3 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    pages = [
+        _kline_payload([_kline_row(t2, 95200)]),
+        _kline_payload([]),
+    ]
+    client = BybitPublicMarketData(http_get=lambda _u, _p: pages.pop(0))
+    df = client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t3)
+    assert list(df.index) == [pd.Timestamp(t2)]
+
+
+def test_fetch_klines_range_guards_no_progress_and_max_pages() -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 1, 4, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    t3 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    # Server ignores `end` and keeps returning t2 -> fail-closed no-progress guard
+    stuck_client = BybitPublicMarketData(
+        http_get=lambda _u, _p: _kline_payload([_kline_row(t2, 95200)])
+    )
+    with pytest.raises(BybitMarketDataError, match="progress"):
+        stuck_client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t3)
+
+    # Exceeds max_pages before reaching start
+    pages = [
+        _kline_payload([_kline_row(t2, 95200)]),
+        _kline_payload([_kline_row(t1, 95100)]),
+    ]
+    limited_client = BybitPublicMarketData(http_get=lambda _u, _p: pages.pop(0))
+    with pytest.raises(BybitMarketDataError, match="max_pages"):
+        limited_client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t3, max_pages=2)
+
+
+def test_fetch_funding_range_paginates_deduplicates_filters_and_guards() -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 1, 16, 0, tzinfo=UTC)
+    t3 = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)  # == end, must be excluded
+
+    pages = [
+        _funding_payload(
+            [
+                {"symbol": "BTCUSDT", "fundingRate": "0.0003", "fundingRateTimestamp": _ms(t3)},
+                {"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": _ms(t2)},
+            ]
+        ),
+        _funding_payload(
+            [
+                {"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": _ms(t2)},
+                {"symbol": "BTCUSDT", "fundingRate": "0.0001", "fundingRateTimestamp": _ms(t1)},
+                {"symbol": "BTCUSDT", "fundingRate": "-0.00005", "fundingRateTimestamp": _ms(t0)},
+            ]
+        ),
+    ]
+    client = BybitPublicMarketData(http_get=lambda _u, _p: pages.pop(0))
+    rates = client.fetch_funding_range("BTCUSDT", start=t0, end=t3)
+
+    assert [r.funding_time for r in rates] == [t0, t1, t2]
+    assert [r.rate for r in rates] == [Decimal("-0.00005"), Decimal("0.0001"), Decimal("0.0002")]
+
+    # No progress guard
+    stuck_client = BybitPublicMarketData(
+        http_get=lambda _u, _p: _funding_payload(
+            [{"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": _ms(t2)}]
+        )
+    )
+    with pytest.raises(BybitMarketDataError, match="progress"):
+        stuck_client.fetch_funding_range("BTCUSDT", start=t0, end=t3)
+
+    # max_pages guard
+    pages_max = [
+        _funding_payload(
+            [{"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": _ms(t2)}]
+        ),
+        _funding_payload(
+            [{"symbol": "BTCUSDT", "fundingRate": "0.0001", "fundingRateTimestamp": _ms(t1)}]
+        ),
+    ]
+    limited_client = BybitPublicMarketData(http_get=lambda _u, _p: pages_max.pop(0))
+    with pytest.raises(BybitMarketDataError, match="max_pages"):
+        limited_client.fetch_funding_range("BTCUSDT", start=t0, end=t3, max_pages=2)
+
+
+# --- QA adversarial pagination edge cases ---------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_max_pages", [0, -1])
+def test_range_fetchers_reject_non_positive_max_pages(bad_max_pages: int) -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
+    client = BybitPublicMarketData(http_get=lambda _u, _p: _kline_payload([]))
+
+    with pytest.raises(ValueError, match="max_pages"):
+        client.fetch_klines_range(
+            "BTCUSDT", Timeframe.H4, start=t0, end=t1, max_pages=bad_max_pages
+        )
+    with pytest.raises(ValueError, match="max_pages"):
+        client.fetch_funding_range("BTCUSDT", start=t0, end=t1, max_pages=bad_max_pages)
+
+
+def test_range_fetchers_reject_naive_and_inverted_bounds() -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
+    naive = datetime(2026, 1, 1, 0, 0)  # noqa: DTZ001
+    client = BybitPublicMarketData(http_get=lambda _u, _p: _kline_payload([]))
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=naive, end=t1)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        client.fetch_funding_range("BTCUSDT", start=t0, end=naive)
+    with pytest.raises(ValueError, match="start"):
+        client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t0)
+    with pytest.raises(ValueError, match="start"):
+        client.fetch_funding_range("BTCUSDT", start=t1, end=t0)
+
+
+def test_range_fetchers_guard_against_forward_moving_cursor() -> None:
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 1, 4, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    t3 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    # Second page returns a NEWER timestamp than first page's oldest -> must fail closed.
+    kline_pages = [
+        _kline_payload([_kline_row(t1, 95100)]),
+        _kline_payload([_kline_row(t2, 95200)]),
+    ]
+    kline_client = BybitPublicMarketData(http_get=lambda _u, _p: kline_pages.pop(0))
+    with pytest.raises(BybitMarketDataError, match="progress"):
+        kline_client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t3)
+
+    funding_pages = [
+        _funding_payload(
+            [{"symbol": "BTCUSDT", "fundingRate": "0.0001", "fundingRateTimestamp": _ms(t1)}]
+        ),
+        _funding_payload(
+            [{"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": _ms(t2)}]
+        ),
+    ]
+    funding_client = BybitPublicMarketData(http_get=lambda _u, _p: funding_pages.pop(0))
+    with pytest.raises(BybitMarketDataError, match="progress"):
+        funding_client.fetch_funding_range("BTCUSDT", start=t0, end=t3)
+
+
+def test_fetch_klines_range_all_rows_outside_window_returns_empty() -> None:
+    t0 = datetime(2026, 1, 1, 4, 0, tzinfo=UTC)
+    t1 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    before_start = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    at_end = t1
+
+    client = BybitPublicMarketData(
+        http_get=lambda _u, _p: _kline_payload(
+            [_kline_row(at_end, 95200), _kline_row(before_start, 95000)]
+        )
+    )
+    df = client.fetch_klines_range("BTCUSDT", Timeframe.H4, start=t0, end=t1)
+    assert df.empty
+    assert tuple(df.columns) == BAR_COLUMNS
+
+
+def test_non_utc_aware_datetimes_converted_to_utc_epoch_ms() -> None:
+    calls: list[dict[str, str | int]] = []
+
+    def fake_get(_url: str, params: dict[str, str | int]) -> dict[str, Any]:
+        calls.append(params)
+        return _kline_payload([])
+
+    client = BybitPublicMarketData(http_get=fake_get)
+    tz_plus2 = timezone(timedelta(hours=2))
+    start_local = datetime(2026, 1, 1, 2, 0, tzinfo=tz_plus2)  # == 2026-01-01T00:00:00Z
+    end_local = datetime(2026, 1, 1, 6, 0, tzinfo=tz_plus2)  # == 2026-01-01T04:00:00Z
+
+    client.fetch_klines("BTCUSDT", Timeframe.H4, start=start_local, end=end_local)
+    assert calls[-1]["start"] == int(_T0_MS)
+    assert calls[-1]["end"] == int(_T1_MS)
