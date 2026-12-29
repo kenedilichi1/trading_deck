@@ -30,7 +30,11 @@ Adds crypto trading (Bybit V5, testnet-first) alongside the existing Forex desk 
   - Separate owner-only crypto risk config (`config/crypto_risk.yaml`), domain policy + UTC-roll `CryptoRiskBook` + `evaluate_crypto_risk` (`src/desk/risk/domain/crypto_policy.py`), and fail-closed loader (`src/desk/risk/infrastructure/crypto_policy_file.py`).
   - Authenticated Bybit V5 `BybitBroker` & `DryRunBybitBroker` (`src/desk/trading/infrastructure/bybit_broker.py`): testnet by default, API-key permission check refusing any withdrawal/transfer permission, mandatory exchange stop-loss on every entry, and cancel-all/close-all emergency kill-switch handler.
   - Strategy B two-leg spot + perp funding-rate capture simulator (`src/desk/research/domain/funding_capture.py`) with realistic spot/perp fees, slippage, 8h funding accrual, margin-buffer liquidation protection, and BTC buy-and-hold comparison.
-- **M9e — Dashboard Crypto Backtesting, Strategy B Runner & Testnet Preflight (this milestone):**
+- **M9e — Dashboard Crypto Backtesting, Strategy B Runner & Testnet Preflight (done, PR #53):**
   - Wire `config/crypto_risk.yaml` into `GET /api/crypto/status` (real mode, risk limits, fail-closed policy errors).
   - Dashboard background jobs & routes for `POST /api/crypto/backtest` (Strategies A & C vs. BTC buy-and-hold), `POST /api/crypto/funding-capture` (Strategy B vs. BTC buy-and-hold), and read-only `POST /api/crypto/preflight` (Bybit testnet API-key hygiene check, refusing live mode and never leaking secrets).
   - `/crypto` UI cards: `CryptoRiskPreflightCard` (limits + Testnet Preflight runner) and `CryptoBacktestCard` (Strategies A & C and Strategy B runners with benchmark comparison).
+- **M9f — Crypto Testnet Executor, Post-Fill Stop Verification & Runner (this milestone):**
+  - `CryptoBrokerPort` (`src/desk/trading/application/crypto_ports.py`) decoupling application layer from broker adapters.
+  - `CryptoExecutor` (`src/desk/operations/application/crypto_executor.py`) enforcing `evaluate_crypto_risk` last, mandatory post-fill stop-loss verification via `open_positions()` (emergency cancel-all/close-all + engage `KILL_CRYPTO` if stop is missing, wrong-side, or too wide), and full decision journaling.
+  - `CryptoLiveRunner` (`src/desk/operations/application/crypto_runner.py`) enforcing testnet/dry-run by default (refuses `live` without explicit `allow_live=True`), UTC book roll, heartbeat, and emergency flatten on kill switch, plus durable `JsonlCryptoDecisionJournal`.
