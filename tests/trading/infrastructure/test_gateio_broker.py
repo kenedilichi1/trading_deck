@@ -232,8 +232,9 @@ def test_verify_api_key_succeeds_and_signs_get_accounts() -> None:
 
 
 def test_verify_api_key_fails_closed_when_permissions_missing_or_unsafe() -> None:
-    # Missing "permissions" field MUST fail closed!
-    b_missing_perms = GateBroker(
+    # Live mode MUST fail closed if "permissions" field is missing!
+    b_live_missing_perms = GateBroker(
+        account_mode="live",
         credentials=_creds(),
         http_request=lambda m, u, h, d: {
             "user": 123456,
@@ -243,7 +244,22 @@ def test_verify_api_key_fails_closed_when_permissions_missing_or_unsafe() -> Non
         kill_switch_check=lambda: False,
     )
     with pytest.raises(GatePermissionError, match="permission scopes missing"):
-        b_missing_perms.verify_api_key()
+        b_live_missing_perms.verify_api_key()
+
+    # Testnet mode accepts real Gate.io /futures/usdt/accounts balance payload (no real withdrawals)
+    b_testnet_unscoped = GateBroker(
+        account_mode="testnet",
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {
+            "user": 123456,
+            "currency": "USDT",
+            "total": "10000.0",
+        },
+        kill_switch_check=lambda: False,
+    )
+    testnet_perms = b_testnet_unscoped.verify_api_key()
+    assert testnet_perms.has_contract_trade is True
+    assert testnet_perms.has_withdrawal_or_transfer is False
 
     # HTTP/auth error -> GatePermissionError
     def raise_err(m: str, u: str, h: dict[str, str], d: dict[str, Any] | None) -> Any:

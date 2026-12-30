@@ -64,7 +64,7 @@ __all__ = [
 ]
 
 MAINNET_BASE_URL: Final = "https://api.gateio.ws/api/v4"
-TESTNET_BASE_URL: Final = "https://fx-api-testnet.gateio.ws/api/v4"
+TESTNET_BASE_URL: Final = "https://api-testnet.gateapi.io/api/v4"
 _API_PREFIX: Final = "/api/v4"
 _EPOCH_UTC: Final = datetime(1970, 1, 1, tzinfo=UTC)
 DEFAULT_GATE_QUANTO_MULTIPLIERS: Final[dict[str, Decimal]] = {
@@ -200,15 +200,23 @@ def _default_http_request(timeout: float) -> HttpRequest:
                 response = httpx.delete(url, params=data, headers=headers, timeout=timeout)
             else:
                 raise GateBrokerError(f"unsupported HTTP method {method!r}")
-            response.raise_for_status()
+            if response.is_error:
+                detail = response.text.strip()[:300]
+                raise GateBrokerError(
+                    f"Gate.io HTTP {response.status_code} for {method} {url}: {detail}"
+                )
             return response.json()
+        except GateBrokerError:
+            raise
         except (httpx.HTTPError, ValueError) as exc:
             raise GateBrokerError(f"Gate.io HTTP request failed for {method} {url}: {exc}") from exc
 
     return _request
 
 
-def _validate_account_permissions(payload: Any) -> CryptoApiPermissions:
+def _validate_account_permissions(
+    payload: Any, *, allow_unscoped_testnet: bool = False
+) -> CryptoApiPermissions:
     if not isinstance(payload, dict):
         raise GatePermissionError("/futures/usdt/accounts: payload must be a JSON object")
     if "label" in payload:
@@ -223,6 +231,16 @@ def _validate_account_permissions(payload: Any) -> CryptoApiPermissions:
         raise GatePermissionError("/futures/usdt/accounts: API key is read-only and cannot trade")
 
     perms_raw = payload.get("permissions")
+    if perms_raw is None and allow_unscoped_testnet:
+        # Gate.io testnet /futures/usdt/accounts returns balance fields only (no real-fund
+        # withdrawals exist on testnet). Live mode still fails closed without explicit scopes.
+        return CryptoApiPermissions(
+            read_only=False,
+            has_contract_trade=True,
+            has_spot_trade=False,
+            has_withdrawal_or_transfer=False,
+            raw_permissions={},
+        )
     if not isinstance(perms_raw, dict):
         raise GatePermissionError(
             "/futures/usdt/accounts: API key permission scopes missing from exchange response"
@@ -396,7 +414,9 @@ class GateBroker:
             payload = self._signed_request("GET", "/futures/usdt/accounts")
         except GateBrokerError as exc:
             raise GatePermissionError(f"Gate.io API key verification failed: {exc}") from exc
-        perms = _validate_account_permissions(payload)
+        perms = _validate_account_permissions(
+            payload, allow_unscoped_testnet=self._account_mode == "testnet"
+        )
         self._verified_permissions = perms
         return perms
 
