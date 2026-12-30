@@ -34,7 +34,10 @@ Adds crypto trading (Gate.io API v4, testnet-first) alongside the existing Forex
   - Wire `config/crypto_risk.yaml` into `GET /api/crypto/status` (real mode, risk limits, fail-closed policy errors).
   - Dashboard background jobs & routes for `POST /api/crypto/backtest` (Strategies A & C vs. BTC buy-and-hold), `POST /api/crypto/funding-capture` (Strategy B vs. BTC buy-and-hold), and read-only `POST /api/crypto/preflight` (Gate.io testnet API-key hygiene check, refusing live mode and never leaking secrets).
   - `/crypto` UI cards: `CryptoRiskPreflightCard` (limits + Testnet Preflight runner) and `CryptoBacktestCard` (Strategies A & C and Strategy B runners with benchmark comparison).
-- **M9f — Crypto Testnet Executor, Post-Fill Stop Verification & Runner (this milestone):**
+- **M9f — Crypto Testnet Executor, Post-Fill Stop Verification & Runner (done, PR #54 + PR #58 Gate.io swap):**
   - `CryptoBrokerPort` (`src/desk/trading/application/crypto_ports.py`) decoupling application layer from broker adapters.
   - `CryptoExecutor` (`src/desk/operations/application/crypto_executor.py`) enforcing `evaluate_crypto_risk` last, mandatory post-fill stop-loss verification via `open_positions()` (emergency cancel-all/close-all + engage `KILL_CRYPTO` if stop is missing, wrong-side, or too wide), and full decision journaling.
   - `CryptoLiveRunner` (`src/desk/operations/application/crypto_runner.py`) enforcing testnet/dry-run by default (refuses `live` without explicit `allow_live=True`), UTC book roll, heartbeat, and emergency flatten on kill switch, plus durable `JsonlCryptoDecisionJournal`.
+- **M9g — Crypto Candlestick Charts & Decision Journal on `/crypto` (this milestone):**
+  - Read-only `GET /api/crypto/bars` (stored Gate.io candles reusing `BarView` for `CandleChart`) and `GET /api/crypto/journal` (newest-first `JsonlCryptoDecisionJournal` entries with outcome & symbol filtering).
+  - `/crypto` UI cards: `CryptoBarsChartCard` (symbol/timeframe switcher + `CandleChart`) and `CryptoJournalCard` (outcome/symbol filters, sizing, stop-loss, bull/bear cases, reasons, and `KILL` badge).

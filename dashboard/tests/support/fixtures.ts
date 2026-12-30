@@ -1,8 +1,10 @@
 import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
 import type {
   CryptoBacktestJobResult,
+  CryptoBarsResponse,
   CryptoFundingCaptureJobResult,
   CryptoFundingResponse,
+  CryptoJournalResponse,
   CryptoPolicySummary,
   CryptoPreflightResponse,
   CryptoStatusResponse,
@@ -434,4 +436,113 @@ export const cryptoFundingCaptureResult: CryptoFundingCaptureJobResult = {
   benchmark_sharpe: 0.85,
   benchmark_max_drawdown_pct: 11.2,
   beats_benchmark: true,
+};
+
+export const cryptoBarsBtc: CryptoBarsResponse = {
+  symbol: "BTCUSDT",
+  timeframe: "H4",
+  digits: 2,
+  count: 3,
+  bars: [
+    {
+      time: "2024-01-04T16:00:00Z",
+      open: "63500.00",
+      high: "64100.00",
+      low: "63200.00",
+      close: "63950.00",
+      volume: 1200,
+    },
+    {
+      time: "2024-01-04T20:00:00Z",
+      open: "63950.00",
+      high: "64400.00",
+      low: "63800.00",
+      close: "64250.00",
+      volume: 1450,
+    },
+    {
+      time: "2024-01-05T00:00:00Z",
+      open: "64250.00",
+      high: "64800.00",
+      low: "64000.00",
+      close: "64600.00",
+      volume: 1620,
+    },
+  ],
+};
+
+export const cryptoBarsEth: CryptoBarsResponse = {
+  symbol: "ETHUSDT",
+  timeframe: "H1",
+  digits: 2,
+  count: 2,
+  bars: [
+    {
+      time: "2024-01-04T23:00:00Z",
+      open: "3180.00",
+      high: "3215.00",
+      low: "3170.00",
+      close: "3205.00",
+      volume: 850,
+    },
+    {
+      time: "2024-01-05T00:00:00Z",
+      open: "3205.00",
+      high: "3240.00",
+      low: "3195.00",
+      close: "3230.00",
+      volume: 920,
+    },
+  ],
+};
+
+export const cryptoJournal: CryptoJournalResponse = {
+  count: 3,
+  items: [
+    {
+      time: "2024-01-05T00:00:00Z",
+      strategy: "crypto_trend_4h",
+      symbol: "BTCUSDT",
+      side: "buy",
+      client_order_id: "ord-btc-1",
+      outcome: "filled",
+      qty: "0.025",
+      entry_price: "64000.00",
+      stop_loss: "62500.00",
+      bull_case: "Price above 200 EMA with rising volume",
+      bear_case: "Funding slightly elevated",
+      reasons: ["within crypto risk limits"],
+      kill_switch_triggered: false,
+    },
+    {
+      time: "2024-01-04T20:00:00Z",
+      strategy: "crypto_range_1h",
+      symbol: "ETHUSDT",
+      side: "sell",
+      client_order_id: "ord-eth-2",
+      outcome: "rejected",
+      qty: "0.5",
+      entry_price: "3200.00",
+      stop_loss: "3300.00",
+      bull_case: "Momentum holding near resistance",
+      bear_case: "RSI overbought at upper band",
+      reasons: ["daily loss limit reached"],
+      kill_switch_triggered: false,
+    },
+    {
+      time: "2024-01-04T16:00:00Z",
+      strategy: "crypto_trend_4h",
+      symbol: "BTCUSDT",
+      side: "buy",
+      client_order_id: "ord-btc-3",
+      outcome: "emergency_closed",
+      qty: "0.01",
+      entry_price: "63500.00",
+      stop_loss: "62000.00",
+      bull_case: "Breakout above 4h range",
+      bear_case: "Exchange stop placement timed out",
+      reasons: ["stop-loss verification failed — position closed"],
+      kill_switch_triggered: true,
+    },
+  ],
 };

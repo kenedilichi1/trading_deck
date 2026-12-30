@@ -56,3 +56,45 @@ def test_record_creates_parent_dirs_and_reads_newest_first(tmp_path: Path) -> No
     assert recent_two == (e3, e2)
 
     assert reloaded.read_recent(limit=0) == ()
+
+
+def test_read_all_on_missing_or_empty_file_returns_empty(tmp_path: Path) -> None:
+    missing = JsonlCryptoDecisionJournal(tmp_path / "missing" / "crypto_journal.jsonl")
+    assert missing.read_all() == ()
+
+    empty_path = tmp_path / "empty.jsonl"
+    empty_path.write_text("\n   \n", encoding="utf-8")
+    empty = JsonlCryptoDecisionJournal(empty_path)
+    assert empty.read_all() == ()
+
+
+def test_read_all_returns_every_entry_newest_first(tmp_path: Path) -> None:
+    path = tmp_path / "crypto_journal.jsonl"
+    journal = JsonlCryptoDecisionJournal(path)
+
+    entries = [_entry(i, outcome="filled") for i in range(60)]
+    for entry in entries:
+        journal.record(entry)
+
+    reloaded = JsonlCryptoDecisionJournal(path)
+    all_entries = reloaded.read_all()
+    assert len(all_entries) == 60
+    assert all_entries == tuple(reversed(entries))
+
+
+def test_read_all_and_read_recent_skip_corrupt_or_truncated_lines(tmp_path: Path) -> None:
+    path = tmp_path / "crypto_journal.jsonl"
+    journal = JsonlCryptoDecisionJournal(path)
+    e1 = _entry(1, outcome="filled")
+    e2 = _entry(2, outcome="emergency_closed")
+    journal.record(e1)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"truncated": true\n')
+        fh.write('{"valid_json_wrong_schema": 123}\n')
+    journal.record(e2)
+    with path.open("ab") as fh:
+        fh.write(b"\xff\xfe\xfd\n")
+
+    reloaded = JsonlCryptoDecisionJournal(path)
+    assert reloaded.read_all() == (e2, e1)
+    assert reloaded.read_recent(limit=2) == (e2, e1)

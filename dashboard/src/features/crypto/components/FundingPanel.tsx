@@ -12,16 +12,42 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconCheck, IconDownload } from "@tabler/icons-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { Empty, Loaded } from "@/components/States";
 import { Stat } from "@/components/ui/Layout";
 import { useApi } from "@/hooks/useApi";
+import type { Job } from "@/types/api";
 import type { CryptoFetchTimeframe, CryptoFundingResponse } from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
 const PERP_SYMBOLS = ["BTCUSDT", "ETHUSDT"] as const;
-const FETCH_TIMEFRAMES: readonly CryptoFetchTimeframe[] = ["H1", "H4", "D1"];
+const FETCH_TIMEFRAMES: readonly CryptoFetchTimeframe[] = ["M15", "H1", "H4", "D1"];
+const POLL_INTERVAL_MS = 500;
+const MAX_POLL_ATTEMPTS = 60;
+
+function isTerminal(status: Job["status"]): boolean {
+  return status === "done" || status === "failed" || status === "cancelled";
+}
+
+async function pollFetchUntilTerminal(
+  initial: Job,
+  isMounted: () => boolean,
+): Promise<Job> {
+  if (isTerminal(initial.status)) return initial;
+  let latest = initial;
+  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    if (!isMounted()) return latest;
+    const jobs = await api.jobs(20);
+    const match = jobs.find((j) => j.id === initial.id);
+    if (match) {
+      latest = match;
+      if (isTerminal(match.status)) return match;
+    }
+  }
+  return latest;
+}
 
 function formatRate(value: number | null, decimals: number): string {
   if (value === null || !Number.isFinite(value)) return "—";
@@ -40,6 +66,14 @@ export function FundingPanel({
   const [timeframe, setTimeframe] = useState<CryptoFetchTimeframe>("H4");
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const fundingApi = useApi<CryptoFundingResponse>(
     () => api.cryptoFunding(symbol, 50),
@@ -50,7 +84,7 @@ export function FundingPanel({
     setFetching(true);
     setError(null);
     try {
-      const job = await api.fetchCryptoData({
+      const submitted = await api.fetchCryptoData({
         symbol,
         timeframe,
         days: 30,
@@ -60,14 +94,28 @@ export function FundingPanel({
         color: "teal",
         icon: <IconCheck size={16} />,
         title: "Gate.io data fetch queued",
-        message: `Fetching ${symbol} ${timeframe} perp + spot bars and funding history (job ${job.id}).`,
+        message: `Fetching ${symbol} ${timeframe} perp + spot bars and funding history (job ${submitted.id}).`,
       });
-      fundingApi.reload();
-      onFetched();
+      const finalJob = await pollFetchUntilTerminal(
+        submitted,
+        () => mountedRef.current,
+      );
+      if (!mountedRef.current) return;
+      if (finalJob.status === "failed" || finalJob.status === "cancelled") {
+        setError(finalJob.error ?? `Gate.io data fetch ${finalJob.status}.`);
+      } else if (!isTerminal(finalJob.status)) {
+        setError(
+          `Gate.io data fetch is still ${finalJob.status} (job ${finalJob.id}). Check Activity for progress.`,
+        );
+      } else {
+        fundingApi.reload();
+        onFetched();
+      }
     } catch (e) {
+      if (!mountedRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setFetching(false);
+      if (mountedRef.current) setFetching(false);
     }
   };
 
@@ -94,9 +142,7 @@ export function FundingPanel({
               size="xs"
               aria-label="Fetch timeframe"
               value={timeframe}
-              onChange={(v) => {
-                if (v === "H1" || v === "H4" || v === "D1") setTimeframe(v);
-              }}
+              onChange={setTimeframe}
               data={FETCH_TIMEFRAMES.map((tf) => ({ label: tf, value: tf }))}
             />
             <Button

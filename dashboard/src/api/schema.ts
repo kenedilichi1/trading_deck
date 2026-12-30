@@ -92,6 +92,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/bars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Bars */
+        get: operations["get_crypto_bars_api_crypto_bars_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/fetch": {
         parameters: {
             query?: never;
@@ -143,6 +160,23 @@ export interface paths {
          * @description Queue a Strategy B spot+perp funding-rate capture backtest job.
          */
         post: operations["start_crypto_funding_capture_api_crypto_funding_capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Journal */
+        get: operations["get_crypto_journal_api_crypto_journal_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1218,6 +1252,19 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** CryptoBarsResponse */
+        CryptoBarsResponse: {
+            /** Bars */
+            bars: components["schemas"]["BarView"][];
+            /** Count */
+            count: number;
+            /** Digits */
+            digits: number;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
+        };
         /** CryptoFetchJob */
         CryptoFetchJob: {
             /**
@@ -1414,6 +1461,48 @@ export interface components {
             quote: string;
             /** Symbol */
             symbol: string;
+        };
+        /** CryptoJournalItem */
+        CryptoJournalItem: {
+            /** Bear Case */
+            bear_case: string;
+            /** Bull Case */
+            bull_case: string;
+            /** Client Order Id */
+            client_order_id: string;
+            /** Entry Price */
+            entry_price: string;
+            /** Kill Switch Triggered */
+            kill_switch_triggered: boolean;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "filled" | "dry_run" | "rejected" | "emergency_closed";
+            /** Qty */
+            qty: string;
+            /** Reasons */
+            reasons: string[];
+            /** Side */
+            side: string;
+            /** Stop Loss */
+            stop_loss: string;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+        };
+        /** CryptoJournalResponse */
+        CryptoJournalResponse: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["CryptoJournalItem"][];
         };
         /** CryptoPolicySummary */
         CryptoPolicySummary: {
@@ -3245,6 +3334,39 @@ export interface operations {
             };
         };
     };
+    get_crypto_bars_api_crypto_bars_get: {
+        parameters: {
+            query?: {
+                symbol?: string;
+                timeframe?: "M15" | "H1" | "H4" | "D1";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoBarsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     start_crypto_fetch_api_crypto_fetch_post: {
         parameters: {
             query?: never;
@@ -3338,6 +3460,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_journal_api_crypto_journal_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                outcome?: ("filled" | "dry_run" | "rejected" | "emergency_closed") | null;
+                symbol?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoJournalResponse"];
                 };
             };
             /** @description Validation Error */
