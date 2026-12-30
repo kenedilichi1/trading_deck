@@ -11,10 +11,13 @@ import {
 } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
 import { useState } from "react";
-import { api } from "@/api/client";
 import { CandleChart } from "@/components/CandleChart";
 import { Empty, Loaded } from "@/components/States";
-import { useApi } from "@/hooks/useApi";
+import {
+  useCryptoLiveChart,
+  type CryptoStreamState,
+} from "@/features/crypto/hooks/useCryptoLiveChart";
+import type { ApiState } from "@/types/apiState";
 import type {
   CryptoBarsResponse,
   CryptoBarsSource,
@@ -35,12 +38,26 @@ const CHART_TIMEFRAMES: readonly CryptoFetchTimeframe[] = [
   "D1",
 ];
 
+const STREAM_BADGE: Record<
+  CryptoStreamState,
+  { color: string; label: string }
+> = {
+  live: { color: "teal", label: "Streaming from Gate.io" },
+  connecting: { color: "gray", label: "Connecting…" },
+  error: { color: "red", label: "Stream retrying" },
+};
+
 function isTimeframe(value: string): value is CryptoFetchTimeframe {
   return value === "M15" || value === "H1" || value === "H4" || value === "D1";
 }
 
 function isBarsSource(value: string): value is CryptoBarsSource {
   return value === "live" || value === "stored";
+}
+
+function formatPrice(value: string, digits: number): string {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(digits) : value;
 }
 
 export function CryptoBarsChartCard({
@@ -52,13 +69,20 @@ export function CryptoBarsChartCard({
   const [timeframe, setTimeframe] = useState<CryptoFetchTimeframe>("H4");
   const [mode, setMode] = useState<CryptoBarsSource>("live");
 
-  const barsApi = useApi<CryptoBarsResponse>(
-    () => api.cryptoBars(symbol, timeframe, 500, mode),
-    mode === "live"
-      ? `crypto-bars:${symbol}:${timeframe}:live`
-      : `crypto-bars:${symbol}:${timeframe}:stored:${refreshKey}`,
-    mode === "live" ? 5_000 : undefined,
-  );
+  const chart = useCryptoLiveChart({
+    symbol,
+    timeframe,
+    mode,
+    refreshKey,
+  });
+
+  const chartState: ApiState<CryptoBarsResponse> = chart.loading
+    ? { status: "loading" }
+    : chart.error !== null
+      ? { status: "error", message: chart.error }
+      : chart.data !== null
+        ? { status: "ready", data: chart.data }
+        : { status: "loading" };
 
   return (
     <Card data-testid="crypto-bars-chart-card">
@@ -68,7 +92,7 @@ export function CryptoBarsChartCard({
             <Title order={4}>Candlestick chart</Title>
             <Text size="sm" c="dimmed">
               {mode === "live"
-                ? "Live Gate.io candles (auto-refreshing every 5s) for perpetual and spot pairs."
+                ? "Live Gate.io candles and real-time SSE tick stream for perpetual and spot pairs."
                 : "Stored local Gate.io OHLCV bars used for backtesting."}
             </Text>
           </Stack>
@@ -106,16 +130,31 @@ export function CryptoBarsChartCard({
               size="xs"
               leftSection={<IconRefresh size={14} />}
               aria-label="Refresh chart"
-              onClick={barsApi.reload}
+              onClick={chart.reload}
             >
               Refresh
             </Button>
           </Group>
         </Group>
 
-        <Loaded state={barsApi.state}>
+        <Loaded state={chartState}>
           {(data) => {
-            const lastBar = data.bars.at(-1);
+            const bars = chart.bars;
+            const lastBar = bars.at(-1);
+            const livePrice = chart.quote?.last ?? lastBar?.close ?? null;
+            const priceColor =
+              chart.quote?.dir === "up"
+                ? "teal"
+                : chart.quote?.dir === "down"
+                  ? "red"
+                  : undefined;
+            const showStreamBadge = mode === "live" && data.source === "live";
+            const streamBadge = STREAM_BADGE[chart.streamState];
+            const showStreamError =
+              mode === "live" &&
+              chart.streamError !== null &&
+              chart.streamError !== data.warning;
+
             return (
               <Stack gap="sm">
                 {data.warning ? (
@@ -123,8 +162,13 @@ export function CryptoBarsChartCard({
                     {data.warning}
                   </Alert>
                 ) : null}
+                {showStreamError ? (
+                  <Alert color="yellow" variant="light" role="status">
+                    {chart.streamError}
+                  </Alert>
+                ) : null}
 
-                {data.bars.length === 0 ? (
+                {bars.length === 0 ? (
                   <Empty>
                     {mode === "live"
                       ? `No live bars returned for ${data.symbol} ${data.timeframe}. Try clicking Refresh.`
@@ -132,22 +176,60 @@ export function CryptoBarsChartCard({
                   </Empty>
                 ) : (
                   <Stack gap="sm">
-                    <Group justify="flex-end" gap="xs">
-                      <Badge
-                        size="sm"
-                        variant="light"
-                        color={data.source === "live" ? "teal" : "gray"}
-                      >
-                        {data.source === "live" ? "LIVE · Gate.io" : "STORED"}
-                      </Badge>
-                      <Badge size="sm" variant="light" color="gray">
-                        {data.count} bars
-                        {lastBar ? ` · ${utcLabel(lastBar.time)}` : ""}
-                      </Badge>
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      {showStreamBadge && livePrice !== null ? (
+                        <Group
+                          gap="xs"
+                          align="baseline"
+                          wrap="wrap"
+                          data-testid="crypto-live-quote"
+                        >
+                          <Text
+                            fz="lg"
+                            fw={700}
+                            c={priceColor}
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                            aria-label="Live price"
+                          >
+                            {formatPrice(livePrice, data.digits)}
+                          </Text>
+                          {chart.quote?.bid && chart.quote.ask ? (
+                            <Text
+                              size="xs"
+                              c="dimmed"
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
+                              Bid {formatPrice(chart.quote.bid, data.digits)} ·
+                              Ask {formatPrice(chart.quote.ask, data.digits)}
+                            </Text>
+                          ) : null}
+                        </Group>
+                      ) : (
+                        <span />
+                      )}
+                      <Group justify="flex-end" gap="xs" wrap="wrap">
+                        {showStreamBadge ? (
+                          <Badge
+                            size="sm"
+                            variant="light"
+                            color={streamBadge.color}
+                          >
+                            {streamBadge.label}
+                          </Badge>
+                        ) : (
+                          <Badge size="sm" variant="light" color="gray">
+                            STORED
+                          </Badge>
+                        )}
+                        <Badge size="sm" variant="light" color="gray">
+                          {bars.length} bars
+                          {lastBar ? ` · ${utcLabel(lastBar.time)}` : ""}
+                        </Badge>
+                      </Group>
                     </Group>
                     <CandleChart
                       key={`${data.symbol}-${data.timeframe}-${mode}-${data.source}`}
-                      bars={data.bars}
+                      bars={bars}
                       precision={data.digits}
                       height={360}
                       title={`${data.symbol} · ${data.timeframe}`}

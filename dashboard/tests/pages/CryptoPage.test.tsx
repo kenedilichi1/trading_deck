@@ -531,10 +531,10 @@ describe("CryptoPage", () => {
     expect(await within(chartCard).findByText("BTCUSDT · H4")).toBeInTheDocument();
     expect(
       within(chartCard).getByText(
-        /Live Gate\.io candles \(auto-refreshing every 5s\) for perpetual and spot pairs\./i,
+        /Live Gate\.io candles and real-time SSE tick stream for perpetual and spot pairs\./i,
       ),
     ).toBeInTheDocument();
-    expect(within(chartCard).getByText("LIVE · Gate.io")).toBeInTheDocument();
+    expect(within(chartCard).getByText("Connecting…")).toBeInTheDocument();
     expect(within(chartCard).getByText(/3 bars/)).toBeInTheDocument();
     expect(within(chartCard).getByText(/5 Jan 00:00 UTC/)).toBeInTheDocument();
     expect(
@@ -599,7 +599,7 @@ describe("CryptoPage", () => {
     });
 
     expect(await within(chartCard).findByText("BTCUSDT · M15")).toBeInTheDocument();
-    expect(within(chartCard).getByText("LIVE · Gate.io")).toBeInTheDocument();
+    expect(within(chartCard).getByText("Connecting…")).toBeInTheDocument();
     expect(
       within(chartCard).getByRole("img", { name: "BTCUSDT M15 candlestick chart" }),
     ).toBeInTheDocument();
@@ -683,7 +683,7 @@ describe("CryptoPage", () => {
     renderAt(<App />, "/crypto");
 
     const chartCard = await screen.findByTestId("crypto-bars-chart-card");
-    await within(chartCard).findByText("LIVE · Gate.io");
+    await within(chartCard).findByText("Connecting…");
 
     await user.click(within(chartCard).getByText("Stored"));
 

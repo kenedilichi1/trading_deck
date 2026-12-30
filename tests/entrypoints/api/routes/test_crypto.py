@@ -3,6 +3,7 @@
 import json
 import math
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -17,6 +18,7 @@ from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.funding import FundingRate
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
 from desk.market_data.infrastructure.gateio_public import (
+    CryptoTick,
     GateCategory,
     GateMarketDataError,
     GatePublicMarketData,
@@ -102,6 +104,7 @@ def _make_client(
     *,
     strategies_root: Path | None = None,
     gateio_factory: Any = None,
+    crypto_stream_factory: Any = None,
     crypto_policy_loader: Any = None,
     gateio_preflight_factory: Any = None,
     env_path: Path | None = None,
@@ -119,6 +122,8 @@ def _make_client(
         "session_token": session_token,
         "gateio_factory": gateio_factory,
     }
+    if crypto_stream_factory is not None:
+        kwargs["crypto_stream_factory"] = crypto_stream_factory
     if strategies_root is not None:
         kwargs["strategies_root"] = strategies_root
     if crypto_policy_loader is not None:
@@ -1909,3 +1914,253 @@ def test_crypto_journal_validation_rejects_bad_outcome_symbol_and_limit(tmp_path
     for ok_limit in (1, 500):
         resp = client.get("/api/crypto/journal", params={"limit": ok_limit})
         assert resp.status_code == 200
+
+
+# --- GET /api/crypto/stream (SSE) ----------------------------------------------------------
+
+
+def _parse_sse(raw: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in raw.strip().split("\n\n"):
+        if not block.strip():
+            continue
+        event_name = ""
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+        events.append((event_name, json.loads("\n".join(data_lines))))
+    return events
+
+
+def test_crypto_stream_perp_emits_connected_status_and_formatted_ticks(tmp_path: Path) -> None:
+    calls: list[tuple[str, GateCategory]] = []
+
+    async def fake_stream(
+        symbol: str,
+        category: GateCategory,
+        is_disconnected: Callable[[], Awaitable[bool]],
+    ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+        del is_disconnected
+        calls.append((symbol, category))
+        yield CryptoTick(
+            time=NOW,
+            last=Decimal("95123.456"),
+            bid=Decimal("95123.4"),
+            ask=Decimal("95123.5"),
+        )
+        yield CryptoTick(
+            time=NOW + timedelta(seconds=1),
+            last=Decimal("95124"),
+            bid=None,
+            ask=None,
+        )
+
+    client = _make_client(tmp_path, crypto_stream_factory=fake_stream)
+    resp = client.get("/api/crypto/stream", params={"symbol": "BTCUSDT"})
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.headers["cache-control"] == "no-cache"
+    assert resp.headers["x-accel-buffering"] == "no"
+    assert calls == [("BTCUSDT", "linear")]
+
+    events = _parse_sse(resp.text)
+    assert events == [
+        ("status", {"state": "connected", "symbol": "BTCUSDT"}),
+        (
+            "tick",
+            {
+                "time": "2026-03-20T12:00:00Z",
+                "last": "95123.46",
+                "bid": "95123.40",
+                "ask": "95123.50",
+            },
+        ),
+        (
+            "tick",
+            {
+                "time": "2026-03-20T12:00:01Z",
+                "last": "95124.00",
+                "bid": None,
+                "ask": None,
+            },
+        ),
+    ]
+
+
+def test_crypto_stream_spot_uses_spot_category_and_digits(tmp_path: Path) -> None:
+    calls: list[tuple[str, GateCategory]] = []
+
+    async def fake_stream(
+        symbol: str,
+        category: GateCategory,
+        is_disconnected: Callable[[], Awaitable[bool]],
+    ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+        del is_disconnected
+        calls.append((symbol, category))
+        yield CryptoTick(
+            time=NOW,
+            last=Decimal("2500.123"),
+            bid=Decimal("2500.1"),
+            ask=Decimal("2500.15"),
+        )
+
+    client = _make_client(tmp_path, crypto_stream_factory=fake_stream)
+    resp = client.get("/api/crypto/stream", params={"symbol": "  ethusdt_spot  "})
+    assert resp.status_code == 200
+    assert calls == [("ETHUSDT_SPOT", "spot")]
+
+    events = _parse_sse(resp.text)
+    assert events == [
+        ("status", {"state": "connected", "symbol": "ETHUSDT_SPOT"}),
+        (
+            "tick",
+            {
+                "time": "2026-03-20T12:00:00Z",
+                "last": "2500.12",
+                "bid": "2500.10",
+                "ask": "2500.15",
+            },
+        ),
+    ]
+
+
+def test_crypto_stream_unknown_symbol_emits_error_status_without_calling_factory(
+    tmp_path: Path,
+) -> None:
+    called = False
+
+    async def fail_stream(
+        symbol: str,
+        category: GateCategory,
+        is_disconnected: Callable[[], Awaitable[bool]],
+    ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+        nonlocal called
+        del symbol, category, is_disconnected
+        called = True
+        if False:
+            yield GateMarketDataError("unreachable")
+
+    client = _make_client(tmp_path, crypto_stream_factory=fail_stream)
+    resp = client.get("/api/crypto/stream", params={"symbol": "EURUSD"})
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert called is False
+
+    events = _parse_sse(resp.text)
+    assert len(events) == 1
+    assert events[0][0] == "status"
+    assert "error" in events[0][1]
+    assert "EURUSD" in events[0][1]["error"]
+
+
+def test_crypto_stream_transient_error_emits_retrying_then_reconnects_on_next_tick(
+    tmp_path: Path,
+) -> None:
+    async def fake_stream(
+        symbol: str,
+        category: GateCategory,
+        is_disconnected: Callable[[], Awaitable[bool]],
+    ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+        del symbol, category, is_disconnected
+        yield CryptoTick(
+            time=NOW,
+            last=Decimal("95000.00"),
+            bid=Decimal("94999.90"),
+            ask=Decimal("95000.10"),
+        )
+        yield GateMarketDataError("Gate.io 503 Service Unavailable")
+        yield GateMarketDataError("Gate.io timeout")
+        yield CryptoTick(
+            time=NOW + timedelta(seconds=3),
+            last=Decimal("95005.50"),
+            bid=Decimal("95005.40"),
+            ask=Decimal("95005.60"),
+        )
+
+    client = _make_client(tmp_path, crypto_stream_factory=fake_stream)
+    resp = client.get("/api/crypto/stream", params={"symbol": "BTCUSDT"})
+    assert resp.status_code == 200
+
+    events = _parse_sse(resp.text)
+    assert events == [
+        ("status", {"state": "connected", "symbol": "BTCUSDT"}),
+        (
+            "tick",
+            {
+                "time": "2026-03-20T12:00:00Z",
+                "last": "95000.00",
+                "bid": "94999.90",
+                "ask": "95000.10",
+            },
+        ),
+        ("status", {"state": "retrying", "error": "Gate.io 503 Service Unavailable"}),
+        ("status", {"state": "retrying", "error": "Gate.io timeout"}),
+        ("status", {"state": "connected", "symbol": "BTCUSDT"}),
+        (
+            "tick",
+            {
+                "time": "2026-03-20T12:00:03Z",
+                "last": "95005.50",
+                "bid": "95005.40",
+                "ask": "95005.60",
+            },
+        ),
+    ]
+
+
+def test_crypto_stream_closes_underlying_generator_on_disconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.requests import Request as StarletteRequest
+
+    closed = False
+    checks = 0
+
+    async def fake_is_disconnected(self: StarletteRequest) -> bool:
+        nonlocal checks
+        del self
+        checks += 1
+        # Disconnect right after the first yielded item reaches the route loop
+        return checks >= 2
+
+    monkeypatch.setattr(StarletteRequest, "is_disconnected", fake_is_disconnected)
+
+    async def infinite_stream(
+        symbol: str,
+        category: GateCategory,
+        is_disconnected: Callable[[], Awaitable[bool]],
+    ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+        nonlocal closed
+        del symbol, category, is_disconnected
+        try:
+            yield CryptoTick(
+                time=NOW,
+                last=Decimal("95000.00"),
+                bid=Decimal("94999.90"),
+                ask=Decimal("95000.10"),
+            )
+            yield CryptoTick(
+                time=NOW + timedelta(seconds=1),
+                last=Decimal("95001.00"),
+                bid=Decimal("95000.90"),
+                ask=Decimal("95001.10"),
+            )
+            yield CryptoTick(
+                time=NOW + timedelta(seconds=2),
+                last=Decimal("95002.00"),
+                bid=Decimal("95001.90"),
+                ask=Decimal("95002.10"),
+            )
+        finally:
+            closed = True
+
+    client = _make_client(tmp_path, crypto_stream_factory=infinite_stream)
+    resp = client.get("/api/crypto/stream", params={"symbol": "BTCUSDT"})
+    assert resp.status_code == 200
+    events = _parse_sse(resp.text)
+    assert events[0] == ("status", {"state": "connected", "symbol": "BTCUSDT"})
+    assert len(events) == 2
+    assert closed is True

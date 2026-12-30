@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from desk.entrypoints.api.jobs.manager import JobManager, JobRunner
 from desk.entrypoints.api.jobs.runner import DeskJobRunner, IntelligenceFeedsFactory
 from desk.entrypoints.api.routes.charts import charts_router
-from desk.entrypoints.api.routes.crypto import crypto_router
+from desk.entrypoints.api.routes.crypto import CryptoTickStreamFactory, crypto_router
 from desk.entrypoints.api.routes.day_review import day_review_router
 from desk.entrypoints.api.routes.intelligence import intelligence_router
 from desk.entrypoints.api.routes.jobs import jobs_router
@@ -178,6 +178,7 @@ class AppConfig:
     job_runner: JobRunner | None = None
     intelligence_feeds_factory: IntelligenceFeedsFactory | None = None
     gateio_factory: Callable[[], GatePublicMarketData] | None = None
+    crypto_stream_factory: CryptoTickStreamFactory | None = None
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy
     gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None
     crypto_journal_path: Path | None = None
@@ -517,6 +518,7 @@ def _install_job_routers(
             write=write,
             crypto_policy_loader=cfg.crypto_policy_loader,
             gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
+            crypto_stream_factory=cfg.crypto_stream_factory,
             gateio_preflight_factory=cfg.gateio_preflight_factory,
             env_path=cfg.env_path,
         )

@@ -7123,6 +7123,44 @@
         "summary": "Get Crypto Status"
       }
     },
+    "/api/crypto/stream": {
+      "get": {
+        "operationId": "stream_crypto_ticks_api_crypto_stream_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "default": "BTCUSDT",
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Crypto Ticks"
+      }
+    },
     "/api/ctrader/account": {
       "get": {
         "operationId": "get_ctrader_account_api_ctrader_account_get",

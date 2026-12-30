@@ -1,20 +1,23 @@
 """Crypto dashboard HTTP routes:
 `GET /api/crypto/status`, `GET /api/crypto/funding`, `GET /api/crypto/bars`,
-`GET /api/crypto/journal`, `POST /api/crypto/fetch`, `POST /api/crypto/backtest`,
-`POST /api/crypto/funding-capture`, `POST /api/crypto/preflight`,
-and split kill switches (`/api/crypto/kill-switch[/clear]`, `/api/kill-switch/global[/clear]`).
+`GET /api/crypto/stream`, `GET /api/crypto/journal`, `POST /api/crypto/fetch`,
+`POST /api/crypto/backtest`, `POST /api/crypto/funding-capture`,
+`POST /api/crypto/preflight`, and split kill switches
+(`/api/crypto/kill-switch[/clear]`, `/api/kill-switch/global[/clear]`).
 """
 
+import asyncio
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from desk.entrypoints.api.jobs.manager import JobManager
@@ -33,9 +36,11 @@ from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, MarketKind
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
 from desk.market_data.infrastructure.gateio_public import (
+    CryptoTick,
     GateCategory,
     GateMarketDataError,
     GatePublicMarketData,
+    stream_gate_ticks,
 )
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.market_data.infrastructure.read_models import BarView
@@ -47,6 +52,7 @@ from desk.risk.infrastructure.crypto_policy_file import (
 )
 from desk.risk.infrastructure.kill_switch import flag_engaged, write_flag
 from desk.risk.infrastructure.read_models import KillSwitchState, kill_switch_state
+from desk.shared.domain.time import iso_utc
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition
@@ -60,6 +66,23 @@ from desk.trading.infrastructure.gateio_broker import (
 )
 
 _DEFAULT_REASON: Final = "engaged from the dashboard"
+
+CryptoTickStreamFactory = Callable[
+    [str, GateCategory, Callable[[], Awaitable[bool]]],
+    AsyncIterator[CryptoTick | GateMarketDataError],
+]
+
+
+def _default_crypto_stream(
+    symbol: str,
+    category: GateCategory,
+    is_disconnected: Callable[[], Awaitable[bool]],
+) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+    return stream_gate_ticks(
+        symbol,
+        category=category,
+        is_disconnected=is_disconnected,
+    )
 
 
 class CryptoInstrumentView(BaseModel):
@@ -373,6 +396,7 @@ def crypto_router(
     write: Callable[..., None],
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy,
     gateio_factory: Callable[[], GatePublicMarketData] = GatePublicMarketData,
+    crypto_stream_factory: CryptoTickStreamFactory | None = None,
     gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None,
     env_path: Path = REPO_ROOT / ".env",
 ) -> APIRouter:
@@ -380,6 +404,7 @@ def crypto_router(
     funding_store = ParquetFundingStore(data_root)
     bar_store = ParquetBarStore(data_root)
     decision_journal = JsonlCryptoDecisionJournal(crypto_journal_path)
+    stream_fn: CryptoTickStreamFactory = crypto_stream_factory or _default_crypto_stream
 
     @router.get("/api/crypto/status")
     def get_crypto_status() -> CryptoStatusResponse:
@@ -517,6 +542,73 @@ def crypto_router(
             warning=warning,
             count=len(bars),
             bars=bars,
+        )
+
+    @router.get("/api/crypto/stream")
+    async def stream_crypto_ticks(
+        request: Request,
+        symbol: Annotated[str, Query()] = "BTCUSDT",
+    ) -> StreamingResponse:
+        sym = symbol.strip().upper()
+        inst = CRYPTO_INSTRUMENTS.get(sym)
+
+        async def event_gen() -> AsyncIterator[str]:
+            if inst is None:
+                payload = json.dumps({"error": f"Unknown crypto symbol {sym}"})
+                yield f"event: status\ndata: {payload}\n\n"
+                return
+
+            category: GateCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
+            precision = inst.digits
+            connected_payload = json.dumps({"state": "connected", "symbol": sym})
+            yield f"event: status\ndata: {connected_payload}\n\n"
+
+            retrying = False
+            stream = stream_fn(sym, category, request.is_disconnected)
+            try:
+                async for item in stream:
+                    if await request.is_disconnected():
+                        break
+                    if isinstance(item, GateMarketDataError):
+                        retrying = True
+                        retry_payload = json.dumps({"state": "retrying", "error": str(item)})
+                        yield f"event: status\ndata: {retry_payload}\n\n"
+                    else:
+                        if retrying:
+                            yield f"event: status\ndata: {connected_payload}\n\n"
+                            retrying = False
+                        tick_payload = json.dumps(
+                            {
+                                "time": iso_utc(item.time),
+                                "last": f"{item.last:.{precision}f}",
+                                "bid": (
+                                    f"{item.bid:.{precision}f}" if item.bid is not None else None
+                                ),
+                                "ask": (
+                                    f"{item.ask:.{precision}f}" if item.ask is not None else None
+                                ),
+                            }
+                        )
+                        yield f"event: tick\ndata: {tick_payload}\n\n"
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                err_payload = json.dumps({"state": "error", "error": str(exc)})
+                yield f"event: status\ndata: {err_payload}\n\n"
+                return
+            finally:
+                aclose = getattr(stream, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+
+        return StreamingResponse(
+            event_gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @router.get("/api/crypto/journal")
