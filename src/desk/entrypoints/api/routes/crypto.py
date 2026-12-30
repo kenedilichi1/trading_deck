@@ -42,8 +42,8 @@ from desk.market_data.infrastructure.gateio_public import (
     GateCategory,
     GateMarketDataError,
     GatePublicMarketData,
-    stream_gate_ticks,
 )
+from desk.market_data.infrastructure.gateio_ws import stream_gate_ws_ticks
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.market_data.infrastructure.read_models import BarView
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
@@ -81,7 +81,7 @@ def _default_crypto_stream(
     category: GateCategory,
     is_disconnected: Callable[[], Awaitable[bool]],
 ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
-    return stream_gate_ticks(
+    return stream_gate_ws_ticks(
         symbol,
         category=category,
         is_disconnected=is_disconnected,

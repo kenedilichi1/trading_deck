@@ -2166,6 +2166,51 @@ def test_crypto_stream_closes_underlying_generator_on_disconnect(
     assert closed is True
 
 
+def test_crypto_stream_defaults_to_gateio_websocket_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import desk.entrypoints.api.routes.crypto as crypto_routes
+
+    calls: list[tuple[str, GateCategory]] = []
+
+    async def fake_ws_stream(
+        symbol: str,
+        *,
+        category: GateCategory = "linear",
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncIterator[CryptoTick | GateMarketDataError]:
+        del is_disconnected
+        calls.append((symbol, category))
+        yield CryptoTick(
+            time=NOW,
+            last=Decimal("48886.3"),
+            bid=Decimal("48886.3"),
+            ask=Decimal("48886.4"),
+        )
+
+    monkeypatch.setattr(crypto_routes, "stream_gate_ws_ticks", fake_ws_stream)
+
+    client = _make_client(tmp_path)
+    resp_perp = client.get("/api/crypto/stream", params={"symbol": "BTCUSDT"})
+    assert resp_perp.status_code == 200
+    resp_spot = client.get("/api/crypto/stream", params={"symbol": "ETHUSDT_SPOT"})
+    assert resp_spot.status_code == 200
+
+    assert calls == [("BTCUSDT", "linear"), ("ETHUSDT_SPOT", "spot")]
+    assert _parse_sse(resp_perp.text) == [
+        ("status", {"state": "connected", "symbol": "BTCUSDT"}),
+        (
+            "tick",
+            {
+                "time": "2026-03-20T12:00:00Z",
+                "last": "48886.30",
+                "bid": "48886.30",
+                "ask": "48886.40",
+            },
+        ),
+    ]
+
+
 # --- M9h: GET /api/crypto/account & POST /api/crypto/run-step ------------------------------
 
 
