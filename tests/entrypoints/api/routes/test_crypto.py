@@ -163,13 +163,20 @@ def test_crypto_status_empty_store_and_discovers_repo_strategies(tmp_path: Path)
     assert body["effective_killed"] is False
 
     by_sym = {inst["symbol"]: inst for inst in body["instruments"]}
-    assert set(by_sym) == {"BTCUSDT", "ETHUSDT", "BTCUSDT_SPOT", "ETHUSDT_SPOT"}
+    assert set(by_sym) == {
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "BTCUSDT_SPOT",
+        "ETHUSDT_SPOT",
+        "SOLUSDT_SPOT",
+    }
     btc = by_sym["BTCUSDT"]
     assert btc["base"] == "BTC"
     assert btc["quote"] == "USDT"
     assert btc["market_kind"] == "crypto_perp"
-    assert btc["min_qty"] == "0.001"
-    assert btc["qty_step"] == "0.001"
+    assert btc["min_qty"] == "0.0001"
+    assert btc["qty_step"] == "0.0001"
     assert btc["funding_interval_hours"] == 8
     assert btc["latest_funding_rate_pct"] is None
     assert btc["latest_annualized_pct"] is None
@@ -888,6 +895,18 @@ def test_crypto_status_surfaces_policy_and_fails_closed_on_policy_error(tmp_path
         "max_drawdown_pct": 15.0,
         "max_open_positions": 2,
         "max_group_risk_pct": 1.5,
+        "micro_mode_enabled": False,
+        "micro_equity_threshold_usdt": 100.0,
+        "micro_capital_cap_usdt": None,
+        "micro_base_risk_pct": 1.5,
+        "micro_max_risk_pct": 3.0,
+        "micro_daily_loss_pct": 6.0,
+        "micro_weekly_loss_pct": 12.0,
+        "micro_max_drawdown_pct": 30.0,
+        "micro_max_group_risk_pct": 4.0,
+        "micro_anti_martingale_dd_pct": 10.0,
+        "micro_min_fee_multiple": 8.0,
+        "micro_min_reward_risk": 1.5,
     }
 
     def broken_loader() -> CryptoRiskPolicy:
@@ -3595,7 +3614,7 @@ def test_crypto_manual_close_position_safety_audit_and_scrubbing(tmp_path: Path)
         crypto_policy_loader=lambda: _crypto_policy("testnet"),
         env_path=env_file,
     )
-    for bad_sym in ("EURUSD", "SOLUSDT", "BTCUSDT_SPOT"):
+    for bad_sym in ("EURUSD", "DOGEUSDT", "BTCUSDT_SPOT"):
         assert c_val.post(f"/api/crypto/positions/{bad_sym}/close").status_code == 422
 
     # 3. Closes testnet position, cancels open orders + trigger orders, writes audit log
@@ -4210,3 +4229,615 @@ def test_crypto_run_step_triggers_time_stop_from_journaled_entry_time(tmp_path: 
     assert done["result"]["position_action"] == "closed"
     assert any("time_stop" in reason for reason in done["result"]["reasons"])
     assert closed_called is True
+
+
+# --- Phase 1: Spot Rules, Spot Paper Broker, Deposits/TWR, SOLUSDT & Capital Cap ----------
+
+
+def test_crypto_status_exposes_micro_mode_policy_summary(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/api/crypto/status")
+    assert resp.status_code == 200
+    pol = resp.json()["policy"]
+    assert pol["micro_mode_enabled"] is True
+    assert pol["micro_equity_threshold_usdt"] == 100.0
+    assert pol["micro_capital_cap_usdt"] == 20.0
+    assert pol["micro_base_risk_pct"] == 1.5
+    assert pol["micro_max_risk_pct"] == 3.0
+    assert pol["micro_daily_loss_pct"] == 6.0
+    assert pol["micro_weekly_loss_pct"] == 12.0
+    assert pol["micro_max_drawdown_pct"] == 30.0
+
+
+def test_crypto_spot_rules_live_and_offline_fallback(tmp_path: Path) -> None:
+    def live_get(url: str, params: dict[str, str | int]) -> Any:
+        del params
+        pair = url.rsplit("/", 1)[-1]
+        table = {
+            "BTC_USDT": {
+                "id": "BTC_USDT",
+                "fee": "0.2",
+                "min_base_amount": "0.000001",
+                "min_quote_amount": "3",
+                "amount_precision": 6,
+                "precision": 1,
+                "trade_status": "tradable",
+            },
+            "ETH_USDT": {
+                "id": "ETH_USDT",
+                "fee": "0.2",
+                "min_base_amount": "0.001",
+                "min_quote_amount": "3",
+                "amount_precision": 4,
+                "precision": 2,
+                "trade_status": "tradable",
+            },
+            "SOL_USDT": {
+                "id": "SOL_USDT",
+                "fee": "0.2",
+                "min_base_amount": "0.001",
+                "min_quote_amount": "3",
+                "amount_precision": 3,
+                "precision": 2,
+                "trade_status": "tradable",
+            },
+        }
+        return table[pair]
+
+    c_live = _make_client(
+        tmp_path / "live",
+        gateio_factory=lambda: GatePublicMarketData(http_get=live_get),
+    )
+    r_live = c_live.get("/api/crypto/spot-rules")
+    assert r_live.status_code == 200
+    body = r_live.json()
+    assert body["source"] == "live"
+    assert body["warning"] is None
+    by_sym = {r["symbol"]: r for r in body["rules"]}
+    assert set(by_sym) == {"BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT"}
+    assert by_sym["BTCUSDT_SPOT"]["fee_rate"] == "0.002"
+    assert by_sym["SOLUSDT_SPOT"]["min_quote_amount"] == "3"
+    assert by_sym["SOLUSDT_SPOT"]["tradable"] is True
+
+    # Offline fallback: must return HTTP 200 with conservative defaults and a warning
+    def offline_get(url: str, params: dict[str, str | int]) -> Any:
+        del url, params
+        raise GateMarketDataError("network down")
+
+    c_off = _make_client(
+        tmp_path / "off",
+        gateio_factory=lambda: GatePublicMarketData(http_get=offline_get),
+    )
+    r_off = c_off.get("/api/crypto/spot-rules")
+    assert r_off.status_code == 200
+    off_body = r_off.json()
+    assert off_body["source"] == "fallback"
+    assert off_body["warning"]
+    assert len(off_body["rules"]) == 3
+    for rule in off_body["rules"]:
+        assert rule["fee_rate"] == "0.002"
+        assert rule["min_quote_amount"] == "3"
+        assert rule["tradable"] is True
+
+
+def test_crypto_paper_get_live_mark_offline_fallback_and_reset(tmp_path: Path) -> None:
+    from desk.trading.infrastructure.spot_paper_broker import SpotPaperBroker
+
+    def ticker_get(url: str, params: dict[str, str | int]) -> Any:
+        if url.endswith("/spot/tickers") and params.get("currency_pair") == "SOL_USDT":
+            return [{"currency_pair": "SOL_USDT", "last": "110.00"}]
+        raise GateMarketDataError("unexpected")
+
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: GatePublicMarketData(http_get=ticker_get),
+    )
+
+    # Fresh paper account defaults to $20 with active micro-mode limits
+    r0 = client.get("/api/crypto/paper")
+    assert r0.status_code == 200
+    b0 = r0.json()
+    assert b0["start_equity_usdt"] == "20.00"
+    assert b0["cash_usdt"] == "20.00"
+    assert b0["equity_usdt"] == "20.00"
+    assert b0["positions"] == []
+    assert b0["closed_trades"] == []
+    assert b0["win_rate_pct"] is None
+    assert b0["avg_r"] is None
+    assert b0["effective_limits"]["is_micro_active"] is True
+    assert b0["effective_limits"]["risk_pct"] == "1.5"
+
+    # Open a spot position on disk; GET /api/crypto/paper marks it at live ticker $110
+    broker = SpotPaperBroker(
+        tmp_path / "runtime" / "spot_paper_state.json",
+        kill_switch_check=lambda: False,
+    )
+    broker.open_long(
+        symbol="SOLUSDT_SPOT",
+        strategy="spot_trend_4h",
+        qty=Decimal("0.1"),
+        price=Decimal("100"),
+        stop_loss=Decimal("95"),
+        take_profit=Decimal("120"),
+        fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        now=NOW,
+    )
+
+    r1 = client.get("/api/crypto/paper")
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert len(b1["positions"]) == 1
+    assert Decimal(b1["unrealised_pnl_usdt"]) == Decimal("1.0")
+    assert Decimal(b1["equity_usdt"]) == Decimal("21.0")
+
+    # Reset endpoint validates bounds and resets state
+    assert (
+        client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "2"}).status_code == 422
+    )
+    r_reset = client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "35"})
+    assert r_reset.status_code == 200
+    b_reset = r_reset.json()
+    assert b_reset["start_equity_usdt"] == "35"
+    assert b_reset["cash_usdt"] == "35"
+    assert b_reset["positions"] == []
+
+
+def test_crypto_deposits_record_and_twr_summary(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+
+    # Empty deposits initially
+    r0 = client.get("/api/crypto/deposits")
+    assert r0.status_code == 200
+    assert r0.json()["count"] == 0
+    assert r0.json()["summary"]["twr_pct"] == "0.00"
+
+    # Record a $10 deposit paid in 16,500 NGN -> auto-computes 1650.00 NGN/USDT and equity_before=20
+    r_post = client.post(
+        "/api/crypto/deposits",
+        json={
+            "kind": "deposit",
+            "amount_usdt": "10",
+            "ngn_amount": "16500",
+            "note": "Binance P2P",
+        },
+    )
+    assert r_post.status_code == 200
+    created = r_post.json()
+    assert created["entry"]["equity_before_usdt"] == "20.00"
+    assert created["entry"]["effective_ngn_rate"] == "1650.00"
+
+    # Querying TWR with current_equity_usdt=30 (no trading PnL, only the $10 top-up) -> 0.00% TWR!
+    r_get = client.get("/api/crypto/deposits", params={"current_equity_usdt": "30"})
+    assert r_get.status_code == 200
+    body = r_get.json()
+    assert body["count"] == 1
+    assert body["summary"]["total_deposited_usdt"] == "10"
+    assert body["summary"]["trading_pnl_usdt"] == "0.00"
+    assert body["summary"]["twr_pct"] == "0.00"
+    assert body["summary"]["avg_ngn_rate"] == "1650.00"
+
+
+def test_crypto_solusdt_bars_and_funding_supported(tmp_path: Path) -> None:
+    store = ParquetBarStore(tmp_path / "data")
+    bars = _bars_frame(5, step_hours=4, base_price=150.0, volume=100.0)
+    store.write("SOLUSDT", Timeframe.H4, bars)
+    store.write("SOLUSDT_SPOT", Timeframe.H1, bars)
+    ParquetFundingStore(tmp_path / "data").write(
+        "SOLUSDT",
+        [
+            FundingRate(
+                symbol="SOLUSDT", funding_time=NOW - timedelta(hours=8), rate=Decimal("0.0001")
+            )
+        ],
+    )
+
+    client = _make_client(tmp_path)
+    r_bars = client.get("/api/crypto/bars", params={"symbol": "SOLUSDT", "timeframe": "H4"})
+    assert r_bars.status_code == 200
+    assert r_bars.json()["count"] == 5
+
+    r_spot = client.get("/api/crypto/bars", params={"symbol": "SOLUSDT_SPOT", "timeframe": "H1"})
+    assert r_spot.status_code == 200
+    assert r_spot.json()["count"] == 5
+
+    r_fund = client.get("/api/crypto/funding", params={"symbol": "SOLUSDT"})
+    assert r_fund.status_code == 200
+    assert r_fund.json()["count"] == 1
+
+
+def test_crypto_run_step_caps_equity_with_micro_mode_capital_cap_usdt(tmp_path: Path) -> None:
+    from desk.risk.domain.crypto_policy import CryptoMicroMode
+
+    strat_root = _write_breakout_strategy(tmp_path)
+    env_file = _write_testnet_env(tmp_path)
+    bars = _bars_frame(30, step_hours=4, base_price=70_000.0, volume=20.0)
+    shift = (NOW - timedelta(hours=4)) - bars.index[-1].to_pydatetime()
+    bars.index = bars.index + shift
+
+    capped_policy = _crypto_policy("testnet").model_copy(
+        update={
+            "micro_mode": CryptoMicroMode(
+                enabled=True,
+                equity_threshold_usdt=Decimal("100"),
+                capital_cap_usdt=Decimal("20"),
+            )
+        }
+    )
+
+    def cap_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": "1000",
+                "available": "1000",
+                "in_dual_mode": False,
+            }
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return []
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        raise AssertionError(f"unexpected {method} {url}")
+
+    client = _make_client(
+        tmp_path / "cap_run",
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: capped_policy,
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=cap_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+    ParquetBarStore(tmp_path / "cap_run" / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    r = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r.status_code == 200
+    done = _wait_job(client, r.json()["id"])
+    assert done["status"] == "done", done
+    assert done["result"]["equity_usdt"] == "20"
+
+
+def test_crypto_run_step_capital_cap_tracks_real_drawdown_and_engages_kill_switch(
+    tmp_path: Path,
+) -> None:
+    """Multi-cycle capital_cap_usdt=$20 on $1000 -> $994 exchange balance:
+    Cycle 1 sees virtual equity=$20 (offset=$980); Cycle 2 ($994) sees virtual equity=$14
+    (30% drawdown vs $20 peak), rejects the breakout trade, and engages KILL_CRYPTO."""
+    from desk.risk.domain.crypto_policy import CryptoMicroMode
+
+    strat_root = _write_breakout_strategy(tmp_path)
+    env_file = _write_testnet_env(tmp_path)
+    bars_cycle1 = _breakout_bars(
+        last_bar_open=NOW - timedelta(hours=4), count=25, trigger_breakout_on_last=False
+    )
+    bars_cycle2 = _breakout_bars(last_bar_open=NOW, count=25, trigger_breakout_on_last=True)
+
+    capped_policy = _crypto_policy("testnet").model_copy(
+        update={
+            "micro_mode": CryptoMicroMode(
+                enabled=True,
+                equity_threshold_usdt=Decimal("100"),
+                capital_cap_usdt=Decimal("20"),
+            )
+        }
+    )
+
+    exchange_balance = ["1000"]
+    current_time = [NOW]
+
+    def multi_cycle_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": exchange_balance[0],
+                "available": exchange_balance[0],
+                "in_dual_mode": False,
+            }
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return []
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        raise AssertionError(f"unexpected {method} {url}")
+
+    run_root = tmp_path / "cap_multi"
+    client = _make_client(
+        run_root,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: capped_policy,
+        env_path=env_file,
+        clock=lambda: current_time[0],
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=multi_cycle_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: current_time[0],
+        ),
+    )
+    store = ParquetBarStore(run_root / "data")
+    store.write("BTCUSDT", Timeframe.H4, bars_cycle1)
+
+    # Cycle 1: exchange balance = $1000 -> virtual equity anchored at $20
+    r1 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r1.status_code == 200
+    d1 = _wait_job(client, r1.json()["id"])
+    assert d1["status"] == "done", d1
+    assert d1["result"]["equity_usdt"] == "20"
+    assert not (run_root / "runtime" / "KILL_CRYPTO").exists()
+
+    # Cycle 2: 4h later, exchange balance dropped $6 to $994 -> virtual equity is $14 (30% DD!)
+    exchange_balance[0] = "994"
+    current_time[0] = NOW + timedelta(hours=4)
+    store.write("BTCUSDT", Timeframe.H4, bars_cycle2)
+
+    r2 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = _wait_job(client, r2.json()["id"])
+    assert d2["status"] == "done", d2
+    res2 = d2["result"]
+    assert res2["equity_usdt"] == "14"
+    assert res2["outcome"] == "rejected"
+    assert res2["kill_switch_triggered"] is True
+    assert (run_root / "runtime" / "KILL_CRYPTO").exists()
+
+
+def test_crypto_deposits_syncs_paper_broker_cash_and_reset_clears_history(
+    tmp_path: Path,
+) -> None:
+    """POST /api/crypto/deposits updates SpotPaperBroker cash immediately so BOTH POST and GET
+    see equity=30, trading_pnl=0.00, twr_pct=0.00; reset clears deposit history."""
+    client = _make_client(tmp_path)
+
+    # Deposit $10 on fresh $20 paper account
+    r_post = client.post(
+        "/api/crypto/deposits",
+        json={
+            "kind": "deposit",
+            "amount_usdt": "10",
+            "ngn_amount": "16500",
+            "note": "top-up",
+        },
+    )
+    assert r_post.status_code == 200
+    post_body = r_post.json()
+    assert post_body["entry"]["equity_before_usdt"] == "20.00"
+    assert Decimal(post_body["summary"]["current_equity_usdt"]) == Decimal("30")
+    assert Decimal(post_body["summary"]["trading_pnl_usdt"]) == Decimal("0")
+    assert post_body["summary"]["twr_pct"] == "0.00"
+
+    # Immediate GET /api/crypto/deposits (no override param!) MUST agree: equity=30, pnl=0, twr=0
+    r_get = client.get("/api/crypto/deposits")
+    assert r_get.status_code == 200
+    get_body = r_get.json()
+    assert get_body["count"] == 1
+    assert Decimal(get_body["summary"]["current_equity_usdt"]) == Decimal("30")
+    assert Decimal(get_body["summary"]["trading_pnl_usdt"]) == Decimal("0")
+    assert get_body["summary"]["twr_pct"] == "0.00"
+
+    # GET /api/crypto/paper also shows $30 cash & equity
+    r_paper = client.get("/api/crypto/paper")
+    assert r_paper.status_code == 200
+    assert Decimal(r_paper.json()["equity_usdt"]) == Decimal("30")
+    assert Decimal(r_paper.json()["cash_usdt"]) == Decimal("30")
+
+    # Withdrawal exceeding available cash returns 422
+    r_over = client.post(
+        "/api/crypto/deposits",
+        json={"kind": "withdrawal", "amount_usdt": "35", "note": "too much"},
+    )
+    assert r_over.status_code == 422
+
+    # Paper reset clears deposit ledger cleanly
+    r_reset = client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "25"})
+    assert r_reset.status_code == 200
+    r_after_reset = client.get("/api/crypto/deposits")
+    assert r_after_reset.status_code == 200
+    assert r_after_reset.json()["count"] == 0
+    assert r_after_reset.json()["items"] == []
+    assert r_after_reset.json()["summary"]["twr_pct"] == "0.00"
+
+
+def test_crypto_run_step_virtual_capital_exhaustion_engages_kill_switch_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """When exchange_equity <= stored exchange_offset_usdt (virtual equity <= 0),
+    runner immediately engages KILL_CRYPTO and fails closed."""
+    from desk.risk.domain.crypto_policy import CryptoMicroMode
+
+    strat_root = _write_breakout_strategy(tmp_path)
+    env_file = _write_testnet_env(tmp_path)
+    bars = _breakout_bars(
+        last_bar_open=NOW - timedelta(hours=4), count=25, trigger_breakout_on_last=False
+    )
+    capped_policy = _crypto_policy("testnet").model_copy(
+        update={
+            "micro_mode": CryptoMicroMode(
+                enabled=True,
+                equity_threshold_usdt=Decimal("100"),
+                capital_cap_usdt=Decimal("20"),
+            )
+        }
+    )
+
+    exchange_balance = ["1000"]
+
+    def exhaust_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": exchange_balance[0],
+                "available": exchange_balance[0],
+                "in_dual_mode": False,
+            }
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return []
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        raise AssertionError(f"unexpected {method} {url}")
+
+    run_root = tmp_path / "cap_exhaust"
+    client = _make_client(
+        run_root,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: capped_policy,
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=exhaust_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+    ParquetBarStore(run_root / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    # Cycle 1 anchors offset = 980
+    r1 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert _wait_job(client, r1.json()["id"])["status"] == "done"
+
+    # Cycle 2: exchange drops to $980 (virtual equity = $0) -> KILL_CRYPTO engaged & fails closed
+    exchange_balance[0] = "980"
+    r2 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    d2 = _wait_job(client, r2.json()["id"])
+    assert d2["status"] == "failed"
+    assert "exhausted" in (d2["error"] or "").lower()
+    assert (run_root / "runtime" / "KILL_CRYPTO").exists()
+
+
+def test_crypto_paper_effective_limits_uses_persisted_peak_equity(tmp_path: Path) -> None:
+    """GET /api/crypto/paper uses persisted peak_equity_usdt (not max(start, eq)), so a $20->$30
+    gain followed by a drop to $26 triggers anti-martingale halving (13.3% DD >= 10%)."""
+    from desk.trading.infrastructure.spot_paper_broker import SpotPaperBroker
+
+    client = _make_client(tmp_path)
+    broker = SpotPaperBroker(
+        tmp_path / "runtime" / "spot_paper_state.json",
+        kill_switch_check=lambda: False,
+    )
+    broker.open_long(
+        symbol="SOLUSDT_SPOT",
+        strategy="spot_trend_4h",
+        qty=Decimal("0.1"),
+        price=Decimal("100"),
+        stop_loss=Decimal("80"),
+        take_profit=None,
+        fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        now=NOW,
+    )
+    # Mark high at $200 -> equity=$30, peak=$30
+    broker.mark_to_market(
+        {"SOLUSDT_SPOT": Decimal("200")},
+        now=NOW + timedelta(hours=1),
+        fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+    # Close at $160 -> equity=$26, peak stays $30 -> 13.33% drawdown from peak (>= 10%!)
+    broker.close_position(
+        "SOLUSDT_SPOT",
+        exit_price=Decimal("160"),
+        now=NOW + timedelta(hours=2),
+        fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+
+    resp = client.get("/api/crypto/paper")
+    assert resp.status_code == 200
+    limits = resp.json()["effective_limits"]
+    assert limits["is_micro_active"] is True
+    assert limits["anti_martingale_halved"] is True
+    assert limits["risk_pct"] == "0.75"
+
+
+def test_post_crypto_deposit_rejects_tiny_ngn_rate_without_mutating_paper_broker(
+    tmp_path: Path,
+) -> None:
+    """POST /api/crypto/deposits validates effective_ngn_rate BEFORE mutating SpotPaperBroker."""
+    client = _make_client(tmp_path)
+
+    before = client.get("/api/crypto/paper")
+    assert before.status_code == 200
+    assert Decimal(before.json()["equity_usdt"]) == Decimal("20")
+
+    resp = client.post(
+        "/api/crypto/deposits",
+        json={"kind": "deposit", "amount_usdt": "100", "ngn_amount": "0.1", "note": "bad rate"},
+    )
+    assert resp.status_code == 422
+
+    # Paper broker equity and cash must be completely untouched
+    after = client.get("/api/crypto/paper")
+    assert after.status_code == 200
+    assert Decimal(after.json()["equity_usdt"]) == Decimal("20")
+    assert Decimal(after.json()["cash_usdt"]) == Decimal("20")
+
+    # Deposits ledger must also remain empty
+    deposits = client.get("/api/crypto/deposits")
+    assert deposits.status_code == 200
+    assert deposits.json()["count"] == 0
+
+
+def test_get_crypto_deposits_rejects_non_finite_current_equity_query(
+    tmp_path: Path,
+) -> None:
+    """GET /api/crypto/deposits?current_equity_usdt=Infinity returns 422 instead of 500."""
+    client = _make_client(tmp_path)
+
+    resp = client.get("/api/crypto/deposits", params={"current_equity_usdt": "Infinity"})
+    assert resp.status_code == 422

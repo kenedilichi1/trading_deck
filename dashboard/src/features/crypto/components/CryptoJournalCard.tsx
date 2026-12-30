@@ -16,7 +16,14 @@ import type { CryptoJournalOutcome, CryptoJournalResponse } from "@/types/crypto
 import { utcLabel } from "@/utils/utcLabel";
 
 type OutcomeFilter = "all" | CryptoJournalOutcome;
-type SymbolFilter = "all" | "BTCUSDT" | "ETHUSDT";
+type SymbolFilter =
+  | "all"
+  | "BTCUSDT"
+  | "ETHUSDT"
+  | "SOLUSDT"
+  | "BTCUSDT_SPOT"
+  | "ETHUSDT_SPOT"
+  | "SOLUSDT_SPOT";
 
 const OUTCOME_OPTIONS: readonly { label: string; value: OutcomeFilter }[] = [
   { label: "All", value: "all" },
@@ -30,6 +37,10 @@ const SYMBOL_OPTIONS: readonly { label: string; value: SymbolFilter }[] = [
   { label: "All", value: "all" },
   { label: "BTCUSDT", value: "BTCUSDT" },
   { label: "ETHUSDT", value: "ETHUSDT" },
+  { label: "SOLUSDT", value: "SOLUSDT" },
+  { label: "BTCUSDT_SPOT", value: "BTCUSDT_SPOT" },
+  { label: "ETHUSDT_SPOT", value: "ETHUSDT_SPOT" },
+  { label: "SOLUSDT_SPOT", value: "SOLUSDT_SPOT" },
 ];
 
 function isOutcomeFilter(value: string): value is OutcomeFilter {
@@ -43,7 +54,15 @@ function isOutcomeFilter(value: string): value is OutcomeFilter {
 }
 
 function isSymbolFilter(value: string): value is SymbolFilter {
-  return value === "all" || value === "BTCUSDT" || value === "ETHUSDT";
+  return (
+    value === "all" ||
+    value === "BTCUSDT" ||
+    value === "ETHUSDT" ||
+    value === "SOLUSDT" ||
+    value === "BTCUSDT_SPOT" ||
+    value === "ETHUSDT_SPOT" ||
+    value === "SOLUSDT_SPOT"
+  );
 }
 
 function outcomeColor(outcome: CryptoJournalOutcome): string {

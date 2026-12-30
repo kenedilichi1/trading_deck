@@ -6,6 +6,9 @@ import type {
   CryptoBarsResponse,
   CryptoBarsSource,
   CryptoClosePositionResponse,
+  CryptoDepositCreateRequest,
+  CryptoDepositCreateResponse,
+  CryptoDepositsResponse,
   CryptoFetchParams,
   CryptoFetchTimeframe,
   CryptoFlattenResponse,
@@ -13,8 +16,11 @@ import type {
   CryptoFundingResponse,
   CryptoJournalOutcome,
   CryptoJournalResponse,
+  CryptoPaperResetRequest,
+  CryptoPaperResponse,
   CryptoPreflightResponse,
   CryptoRunStepParams,
+  CryptoSpotRulesResponse,
   CryptoStatusResponse,
   CryptoValidateParams,
 } from "@/types/crypto";
@@ -215,6 +221,13 @@ export const api = {
   flattenCryptoPositions: () =>
     write<CryptoFlattenResponse>("/api/crypto/positions/flatten", {}),
   runCryptoPreflight: () => write<CryptoPreflightResponse>("/api/crypto/preflight", {}),
+  cryptoSpotRules: () => request<CryptoSpotRulesResponse>("/api/crypto/spot-rules"),
+  cryptoPaper: () => request<CryptoPaperResponse>("/api/crypto/paper"),
+  resetCryptoPaper: (body: CryptoPaperResetRequest) =>
+    write<CryptoPaperResponse>("/api/crypto/paper/reset", body),
+  cryptoDeposits: () => request<CryptoDepositsResponse>("/api/crypto/deposits"),
+  recordCryptoDeposit: (body: CryptoDepositCreateRequest) =>
+    write<CryptoDepositCreateResponse>("/api/crypto/deposits", body),
   engageForexKillSwitch: (reason = "") =>
     request<KillSwitchState>("/api/forex/kill-switch", {
       method: "POST",

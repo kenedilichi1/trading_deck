@@ -7,6 +7,7 @@ Fail-closed by design: corrupt, truncated, or schema-invalid files raise
 import json
 import os
 import tempfile
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -29,6 +30,15 @@ class CryptoRiskBookStoreError(RuntimeError):
     """Raised when persisted crypto risk-book state is corrupt or unreadable."""
 
 
+@dataclass(frozen=True)
+class LoadedRiskBook:
+    """Loaded UTC crypto risk book plus persisted exchange-equity anchor offset."""
+
+    book: CryptoRiskBook
+    exchange_offset_usdt: Decimal
+    virtual_equity_exhausted: bool
+
+
 def _parse_positive_decimal(raw: Any, field_name: str, path: Path) -> Decimal:
     if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
         raise CryptoRiskBookStoreError(
@@ -44,6 +54,24 @@ def _parse_positive_decimal(raw: Any, field_name: str, path: Path) -> Decimal:
         raise CryptoRiskBookStoreError(
             f"Corrupt crypto risk book {path}: {field_name} must be finite and positive, "
             f"got {raw!r}"
+        )
+    return value
+
+
+def _parse_non_negative_decimal(raw: Any, field_name: str, path: Path) -> Decimal:
+    if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+        raise CryptoRiskBookStoreError(
+            f"Corrupt crypto risk book {path}: {field_name} must be a numeric string/number"
+        )
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, ValueError) as exc:
+        raise CryptoRiskBookStoreError(
+            f"Corrupt crypto risk book {path}: invalid decimal for {field_name}: {raw!r}"
+        ) from exc
+    if not value.is_finite() or value < 0:
+        raise CryptoRiskBookStoreError(
+            f"Corrupt crypto risk book {path}: {field_name} must be finite and >= 0, got {raw!r}"
         )
     return value
 
@@ -78,9 +106,36 @@ class JsonCryptoRiskBookStore:
         now: datetime,
         open_positions: tuple[CryptoOpenPosition, ...] = (),
     ) -> CryptoRiskBook:
-        if not equity.amount.is_finite() or equity.amount <= 0:
+        loaded = self.load_and_roll_capped(
+            exchange_equity=equity,
+            now=now,
+            open_positions=open_positions,
+            capital_cap_usdt=None,
+        )
+        if loaded.virtual_equity_exhausted:
             raise CryptoRiskBookStoreError(
-                f"Account equity must be finite and positive, got {equity.amount}"
+                f"Crypto virtual equity exhausted in {self._path}: "
+                f"equity {equity.amount} <= stored offset {loaded.exchange_offset_usdt}"
+            )
+        return loaded.book
+
+    def load_and_roll_capped(
+        self,
+        *,
+        exchange_equity: Money,
+        now: datetime,
+        open_positions: tuple[CryptoOpenPosition, ...] = (),
+        capital_cap_usdt: Decimal | None = None,
+    ) -> LoadedRiskBook:
+        if not exchange_equity.amount.is_finite() or exchange_equity.amount <= 0:
+            raise CryptoRiskBookStoreError(
+                f"Account equity must be finite and positive, got {exchange_equity.amount}"
+            )
+        if capital_cap_usdt is not None and (
+            not capital_cap_usdt.is_finite() or capital_cap_usdt <= 0
+        ):
+            raise CryptoRiskBookStoreError(
+                f"capital_cap_usdt must be finite and positive, got {capital_cap_usdt}"
             )
         if now.tzinfo is None or now.utcoffset() is None:
             raise CryptoRiskBookStoreError("now must be timezone-aware UTC")
@@ -88,8 +143,20 @@ class JsonCryptoRiskBookStore:
         try:
             raw_text = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            return CryptoRiskBook.initial(equity, now).model_copy(
-                update={"open_positions": open_positions}
+            if capital_cap_usdt is not None and exchange_equity.amount > capital_cap_usdt:
+                offset = exchange_equity.amount - capital_cap_usdt
+                virtual_amount = capital_cap_usdt
+            else:
+                offset = Decimal(0)
+                virtual_amount = exchange_equity.amount
+            book = CryptoRiskBook.initial(
+                Money(amount=virtual_amount, currency=exchange_equity.currency),
+                now,
+            ).model_copy(update={"open_positions": open_positions})
+            return LoadedRiskBook(
+                book=book,
+                exchange_offset_usdt=offset,
+                virtual_equity_exhausted=False,
             )
         except OSError as exc:
             raise CryptoRiskBookStoreError(
@@ -115,10 +182,10 @@ class JsonCryptoRiskBookStore:
             )
 
         currency = payload["currency"]
-        if not isinstance(currency, str) or currency != equity.currency:
+        if not isinstance(currency, str) or currency != exchange_equity.currency:
             raise CryptoRiskBookStoreError(
                 f"Crypto risk book currency mismatch in {self._path}: "
-                f"stored {currency!r} != current {equity.currency!r}"
+                f"stored {currency!r} != current {exchange_equity.currency!r}"
             )
 
         day_start = _parse_positive_decimal(
@@ -131,9 +198,18 @@ class JsonCryptoRiskBookStore:
         utc_day = _parse_iso_date(payload["utc_day"], "utc_day", self._path)
         utc_week_start = _parse_iso_date(payload["utc_week_start"], "utc_week_start", self._path)
 
+        raw_offset = payload.get("exchange_offset_usdt", "0")
+        exchange_offset = _parse_non_negative_decimal(
+            raw_offset, "exchange_offset_usdt", self._path
+        )
+
+        virtual_amount = exchange_equity.amount - exchange_offset
+        exhausted = virtual_amount <= Decimal(0)
+        virtual_money = Money(amount=virtual_amount, currency=exchange_equity.currency)
+
         try:
             stored = CryptoRiskBook(
-                equity=equity,
+                equity=virtual_money,
                 day_start_equity=day_start,
                 week_start_equity=week_start,
                 peak_equity=peak_equity,
@@ -141,19 +217,33 @@ class JsonCryptoRiskBookStore:
                 utc_week_start=utc_week_start,
                 open_positions=(),
             )
-            rolled = stored.roll_utc(now, equity.amount)
+            rolled = stored if exhausted else stored.roll_utc(now, virtual_amount)
         except ValueError as exc:
             raise CryptoRiskBookStoreError(
                 f"Invalid crypto risk book state in {self._path}: {exc}"
             ) from exc
 
-        return rolled.model_copy(update={"open_positions": open_positions})
+        return LoadedRiskBook(
+            book=rolled.model_copy(update={"open_positions": open_positions}),
+            exchange_offset_usdt=exchange_offset,
+            virtual_equity_exhausted=exhausted,
+        )
 
-    def save(self, book: CryptoRiskBook) -> None:
+    def save(
+        self,
+        book: CryptoRiskBook,
+        *,
+        exchange_offset_usdt: Decimal = Decimal(0),
+    ) -> None:
+        if not exchange_offset_usdt.is_finite() or exchange_offset_usdt < 0:
+            raise CryptoRiskBookStoreError(
+                f"exchange_offset_usdt must be finite and >= 0, got {exchange_offset_usdt}"
+            )
         self._path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "currency": book.equity.currency,
             "day_start_equity": str(book.day_start_equity),
+            "exchange_offset_usdt": str(exchange_offset_usdt),
             "week_start_equity": str(book.week_start_equity),
             "peak_equity": str(book.peak_equity),
             "utc_day": book.utc_day.isoformat(),

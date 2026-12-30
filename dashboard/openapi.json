@@ -1133,6 +1133,208 @@
         "title": "CryptoClosePositionResponse",
         "type": "object"
       },
+      "CryptoDepositCreateRequest": {
+        "properties": {
+          "amount_usdt": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount Usdt"
+          },
+          "kind": {
+            "default": "deposit",
+            "enum": [
+              "deposit",
+              "withdrawal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ngn_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ngn Amount"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usdt"
+        ],
+        "title": "CryptoDepositCreateRequest",
+        "type": "object"
+      },
+      "CryptoDepositCreateResponse": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/CryptoDepositItemView"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CryptoReturnSummaryView"
+          }
+        },
+        "required": [
+          "entry",
+          "summary"
+        ],
+        "title": "CryptoDepositCreateResponse",
+        "type": "object"
+      },
+      "CryptoDepositItemView": {
+        "properties": {
+          "amount_usdt": {
+            "title": "Amount Usdt",
+            "type": "string"
+          },
+          "effective_ngn_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Ngn Rate"
+          },
+          "equity_before_usdt": {
+            "title": "Equity Before Usdt",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "deposit",
+              "withdrawal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ngn_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ngn Amount"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "kind",
+          "amount_usdt",
+          "ngn_amount",
+          "effective_ngn_rate",
+          "equity_before_usdt",
+          "note"
+        ],
+        "title": "CryptoDepositItemView",
+        "type": "object"
+      },
+      "CryptoDepositsResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoDepositItemView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CryptoReturnSummaryView"
+          }
+        },
+        "required": [
+          "count",
+          "items",
+          "summary"
+        ],
+        "title": "CryptoDepositsResponse",
+        "type": "object"
+      },
+      "CryptoEffectiveLimitsView": {
+        "properties": {
+          "anti_martingale_halved": {
+            "title": "Anti Martingale Halved",
+            "type": "boolean"
+          },
+          "daily_loss_pct": {
+            "title": "Daily Loss Pct",
+            "type": "string"
+          },
+          "is_micro_active": {
+            "title": "Is Micro Active",
+            "type": "boolean"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "string"
+          },
+          "max_group_risk_pct": {
+            "title": "Max Group Risk Pct",
+            "type": "string"
+          },
+          "max_risk_pct": {
+            "title": "Max Risk Pct",
+            "type": "string"
+          },
+          "risk_pct": {
+            "title": "Risk Pct",
+            "type": "string"
+          },
+          "weekly_loss_pct": {
+            "title": "Weekly Loss Pct",
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_micro_active",
+          "anti_martingale_halved",
+          "risk_pct",
+          "max_risk_pct",
+          "daily_loss_pct",
+          "weekly_loss_pct",
+          "max_drawdown_pct",
+          "max_group_risk_pct"
+        ],
+        "title": "CryptoEffectiveLimitsView",
+        "type": "object"
+      },
       "CryptoFetchJob": {
         "properties": {
           "kind": {
@@ -1410,7 +1612,8 @@
             "default": "BTCUSDT",
             "enum": [
               "BTCUSDT",
-              "ETHUSDT"
+              "ETHUSDT",
+              "SOLUSDT"
             ],
             "title": "Perp Symbol",
             "type": "string"
@@ -1840,6 +2043,318 @@
         "title": "CryptoOpenPositionView",
         "type": "object"
       },
+      "CryptoPaperClosedTradeView": {
+        "properties": {
+          "closed_at": {
+            "format": "date-time",
+            "title": "Closed At",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "exit_price": {
+            "title": "Exit Price",
+            "type": "string"
+          },
+          "exit_reason": {
+            "title": "Exit Reason",
+            "type": "string"
+          },
+          "fees_usdt": {
+            "title": "Fees Usdt",
+            "type": "string"
+          },
+          "gross_pnl_usdt": {
+            "title": "Gross Pnl Usdt",
+            "type": "string"
+          },
+          "holding_seconds": {
+            "title": "Holding Seconds",
+            "type": "integer"
+          },
+          "is_explore": {
+            "title": "Is Explore",
+            "type": "boolean"
+          },
+          "mae_r": {
+            "title": "Mae R",
+            "type": "string"
+          },
+          "mfe_r": {
+            "title": "Mfe R",
+            "type": "string"
+          },
+          "net_pnl_usdt": {
+            "title": "Net Pnl Usdt",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "position_id": {
+            "title": "Position Id",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "string"
+          },
+          "r_multiple": {
+            "title": "R Multiple",
+            "type": "string"
+          },
+          "stop_loss": {
+            "title": "Stop Loss",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit"
+          }
+        },
+        "required": [
+          "position_id",
+          "symbol",
+          "strategy",
+          "opened_at",
+          "closed_at",
+          "qty",
+          "entry_price",
+          "exit_price",
+          "stop_loss",
+          "take_profit",
+          "gross_pnl_usdt",
+          "fees_usdt",
+          "net_pnl_usdt",
+          "r_multiple",
+          "mfe_r",
+          "mae_r",
+          "holding_seconds",
+          "exit_reason",
+          "is_explore"
+        ],
+        "title": "CryptoPaperClosedTradeView",
+        "type": "object"
+      },
+      "CryptoPaperPositionView": {
+        "properties": {
+          "entry_fee_usdt": {
+            "title": "Entry Fee Usdt",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "is_explore": {
+            "title": "Is Explore",
+            "type": "boolean"
+          },
+          "mae_price": {
+            "title": "Mae Price",
+            "type": "string"
+          },
+          "mfe_price": {
+            "title": "Mfe Price",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "position_id": {
+            "title": "Position Id",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "string"
+          },
+          "stop_loss": {
+            "title": "Stop Loss",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit"
+          }
+        },
+        "required": [
+          "position_id",
+          "symbol",
+          "strategy",
+          "opened_at",
+          "qty",
+          "entry_price",
+          "stop_loss",
+          "take_profit",
+          "entry_fee_usdt",
+          "mfe_price",
+          "mae_price",
+          "is_explore"
+        ],
+        "title": "CryptoPaperPositionView",
+        "type": "object"
+      },
+      "CryptoPaperResetRequest": {
+        "properties": {
+          "start_equity_usdt": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "20",
+            "title": "Start Equity Usdt"
+          }
+        },
+        "title": "CryptoPaperResetRequest",
+        "type": "object"
+      },
+      "CryptoPaperResponse": {
+        "properties": {
+          "avg_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg R"
+          },
+          "cash_usdt": {
+            "title": "Cash Usdt",
+            "type": "string"
+          },
+          "closed_trades": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoPaperClosedTradeView"
+            },
+            "title": "Closed Trades",
+            "type": "array"
+          },
+          "effective_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CryptoEffectiveLimitsView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "equity_usdt": {
+            "title": "Equity Usdt",
+            "type": "string"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoPaperPositionView"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "realised_pnl_usdt": {
+            "title": "Realised Pnl Usdt",
+            "type": "string"
+          },
+          "start_equity_usdt": {
+            "title": "Start Equity Usdt",
+            "type": "string"
+          },
+          "total_fees_usdt": {
+            "title": "Total Fees Usdt",
+            "type": "string"
+          },
+          "trade_count": {
+            "title": "Trade Count",
+            "type": "integer"
+          },
+          "unrealised_pnl_usdt": {
+            "title": "Unrealised Pnl Usdt",
+            "type": "string"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct"
+          }
+        },
+        "required": [
+          "start_equity_usdt",
+          "cash_usdt",
+          "equity_usdt",
+          "realised_pnl_usdt",
+          "unrealised_pnl_usdt",
+          "total_fees_usdt",
+          "positions",
+          "closed_trades",
+          "trade_count",
+          "win_rate_pct",
+          "avg_r"
+        ],
+        "title": "CryptoPaperResponse",
+        "type": "object"
+      },
       "CryptoPolicySummary": {
         "properties": {
           "account_mode": {
@@ -1884,6 +2399,72 @@
           },
           "max_risk_pct": {
             "title": "Max Risk Pct",
+            "type": "number"
+          },
+          "micro_anti_martingale_dd_pct": {
+            "default": 10.0,
+            "title": "Micro Anti Martingale Dd Pct",
+            "type": "number"
+          },
+          "micro_base_risk_pct": {
+            "default": 1.5,
+            "title": "Micro Base Risk Pct",
+            "type": "number"
+          },
+          "micro_capital_cap_usdt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Micro Capital Cap Usdt"
+          },
+          "micro_daily_loss_pct": {
+            "default": 6.0,
+            "title": "Micro Daily Loss Pct",
+            "type": "number"
+          },
+          "micro_equity_threshold_usdt": {
+            "default": 100.0,
+            "title": "Micro Equity Threshold Usdt",
+            "type": "number"
+          },
+          "micro_max_drawdown_pct": {
+            "default": 30.0,
+            "title": "Micro Max Drawdown Pct",
+            "type": "number"
+          },
+          "micro_max_group_risk_pct": {
+            "default": 4.0,
+            "title": "Micro Max Group Risk Pct",
+            "type": "number"
+          },
+          "micro_max_risk_pct": {
+            "default": 3.0,
+            "title": "Micro Max Risk Pct",
+            "type": "number"
+          },
+          "micro_min_fee_multiple": {
+            "default": 8.0,
+            "title": "Micro Min Fee Multiple",
+            "type": "number"
+          },
+          "micro_min_reward_risk": {
+            "default": 1.5,
+            "title": "Micro Min Reward Risk",
+            "type": "number"
+          },
+          "micro_mode_enabled": {
+            "default": false,
+            "title": "Micro Mode Enabled",
+            "type": "boolean"
+          },
+          "micro_weekly_loss_pct": {
+            "default": 12.0,
+            "title": "Micro Weekly Loss Pct",
             "type": "number"
           },
           "risk_pct": {
@@ -1991,6 +2572,61 @@
         "title": "CryptoPreflightResponse",
         "type": "object"
       },
+      "CryptoReturnSummaryView": {
+        "properties": {
+          "avg_ngn_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ngn Rate"
+          },
+          "current_equity_usdt": {
+            "title": "Current Equity Usdt",
+            "type": "string"
+          },
+          "initial_equity_usdt": {
+            "title": "Initial Equity Usdt",
+            "type": "string"
+          },
+          "net_deposits_usdt": {
+            "title": "Net Deposits Usdt",
+            "type": "string"
+          },
+          "total_deposited_usdt": {
+            "title": "Total Deposited Usdt",
+            "type": "string"
+          },
+          "total_withdrawn_usdt": {
+            "title": "Total Withdrawn Usdt",
+            "type": "string"
+          },
+          "trading_pnl_usdt": {
+            "title": "Trading Pnl Usdt",
+            "type": "string"
+          },
+          "twr_pct": {
+            "title": "Twr Pct",
+            "type": "string"
+          }
+        },
+        "required": [
+          "initial_equity_usdt",
+          "current_equity_usdt",
+          "total_deposited_usdt",
+          "total_withdrawn_usdt",
+          "net_deposits_usdt",
+          "trading_pnl_usdt",
+          "twr_pct",
+          "avg_ngn_rate"
+        ],
+        "title": "CryptoReturnSummaryView",
+        "type": "object"
+      },
       "CryptoRunStepJob": {
         "properties": {
           "kind": {
@@ -2038,7 +2674,8 @@
             "default": "BTCUSDT",
             "enum": [
               "BTCUSDT",
-              "ETHUSDT"
+              "ETHUSDT",
+              "SOLUSDT"
             ],
             "title": "Symbol",
             "type": "string"
@@ -2240,6 +2877,90 @@
           "signal_found"
         ],
         "title": "CryptoRunStepResult",
+        "type": "object"
+      },
+      "CryptoSpotPairRuleView": {
+        "properties": {
+          "amount_precision": {
+            "title": "Amount Precision",
+            "type": "integer"
+          },
+          "fee_rate": {
+            "title": "Fee Rate",
+            "type": "string"
+          },
+          "gate_pair": {
+            "title": "Gate Pair",
+            "type": "string"
+          },
+          "min_base_amount": {
+            "title": "Min Base Amount",
+            "type": "string"
+          },
+          "min_quote_amount": {
+            "title": "Min Quote Amount",
+            "type": "string"
+          },
+          "price_precision": {
+            "title": "Price Precision",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "tradable": {
+            "title": "Tradable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "symbol",
+          "gate_pair",
+          "fee_rate",
+          "min_base_amount",
+          "min_quote_amount",
+          "amount_precision",
+          "price_precision",
+          "tradable"
+        ],
+        "title": "CryptoSpotPairRuleView",
+        "type": "object"
+      },
+      "CryptoSpotRulesResponse": {
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoSpotPairRuleView"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "live",
+              "fallback"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "source",
+          "rules"
+        ],
+        "title": "CryptoSpotRulesResponse",
         "type": "object"
       },
       "CryptoStatusResponse": {
@@ -2600,7 +3321,8 @@
             "default": "BTCUSDT",
             "enum": [
               "BTCUSDT",
-              "ETHUSDT"
+              "ETHUSDT",
+              "SOLUSDT"
             ],
             "title": "Symbol",
             "type": "string"
@@ -7605,6 +8327,128 @@
         "summary": "Get Crypto Bars"
       }
     },
+    "/api/crypto/deposits": {
+      "get": {
+        "description": "Return crypto deposits/withdrawals (newest first) and Time-Weighted Return summary.",
+        "operationId": "get_crypto_deposits_api_crypto_deposits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "current_equity_usdt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Current Equity Usdt"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoDepositsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crypto Deposits"
+      },
+      "post": {
+        "description": "Record a crypto deposit or withdrawal and return the updated TWR summary.",
+        "operationId": "record_crypto_deposit_api_crypto_deposits_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CryptoDepositCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoDepositCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Crypto Deposit"
+      }
+    },
     "/api/crypto/fetch": {
       "post": {
         "description": "Queue a Gate.io public market-data fetch job.",
@@ -8002,6 +8846,105 @@
         "summary": "Clear Crypto Kill Switch"
       }
     },
+    "/api/crypto/paper": {
+      "get": {
+        "description": "Return Spot paper broker balance, positions (best-effort live mark), trades & limits.",
+        "operationId": "get_crypto_paper_api_crypto_paper_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoPaperResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Crypto Paper"
+      }
+    },
+    "/api/crypto/paper/reset": {
+      "post": {
+        "description": "Reset the Spot paper broker to a fresh starting USDT balance.",
+        "operationId": "reset_crypto_paper_api_crypto_paper_reset_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CryptoPaperResetRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoPaperResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Crypto Paper"
+      }
+    },
     "/api/crypto/positions/flatten": {
       "post": {
         "description": "Cancel all open Gate.io testnet orders/stops and close all open futures positions.",
@@ -8271,6 +9214,25 @@
           }
         },
         "summary": "Start Crypto Run Step"
+      }
+    },
+    "/api/crypto/spot-rules": {
+      "get": {
+        "description": "Fetch live Gate.io spot fee and minimum order rules with safe offline fallback.",
+        "operationId": "get_crypto_spot_rules_api_crypto_spot_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoSpotRulesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Crypto Spot Rules"
       }
     },
     "/api/crypto/status": {

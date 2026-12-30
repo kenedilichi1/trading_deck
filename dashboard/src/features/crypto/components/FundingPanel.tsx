@@ -21,7 +21,7 @@ import type { Job } from "@/types/api";
 import type { CryptoFetchTimeframe, CryptoFundingResponse } from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
-const PERP_SYMBOLS = ["BTCUSDT", "ETHUSDT"] as const;
+const PERP_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"] as const;
 const FETCH_TIMEFRAMES: readonly CryptoFetchTimeframe[] = ["M15", "H1", "H4", "D1"];
 const POLL_INTERVAL_MS = 500;
 const MAX_POLL_ATTEMPTS = 60;

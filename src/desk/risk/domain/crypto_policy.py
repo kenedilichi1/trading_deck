@@ -8,7 +8,7 @@ Completely isolated from Forex (`policy.py` / `book.py` / `manager.py`):
 """
 
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_FLOOR, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from pathlib import Path
 from typing import Literal, Self
 
@@ -20,6 +20,7 @@ from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
 
+_BPS_DIVISOR = Decimal(10_000)
 _PCT_DIVISOR = Decimal(100)
 
 
@@ -86,6 +87,54 @@ class CryptoKillSwitch(Record):
         return self
 
 
+class CryptoMicroMode(Record):
+    enabled: bool = False
+    equity_threshold_usdt: Decimal = Field(default=Decimal("100"), gt=0, allow_inf_nan=False)
+    capital_cap_usdt: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
+    base_risk_pct: Decimal = Field(
+        default=Decimal("1.5"), gt=0, le=Decimal("3.0"), allow_inf_nan=False
+    )
+    max_risk_pct: Decimal = Field(
+        default=Decimal("3.0"), gt=0, le=Decimal("3.0"), allow_inf_nan=False
+    )
+    daily_loss_pct: Decimal = Field(
+        default=Decimal("6.0"), gt=0, le=Decimal("6.0"), allow_inf_nan=False
+    )
+    weekly_loss_pct: Decimal = Field(
+        default=Decimal("12.0"), gt=0, le=Decimal("12.0"), allow_inf_nan=False
+    )
+    max_drawdown_pct: Decimal = Field(
+        default=Decimal("30.0"), gt=0, le=Decimal("30.0"), allow_inf_nan=False
+    )
+    max_group_risk_pct: Decimal = Field(
+        default=Decimal("4.0"), gt=0, le=Decimal("4.0"), allow_inf_nan=False
+    )
+    anti_martingale_dd_pct: Decimal = Field(
+        default=Decimal("10.0"), gt=0, lt=Decimal("30.0"), allow_inf_nan=False
+    )
+    min_fee_multiple: Decimal = Field(default=Decimal("8"), ge=Decimal("1"), allow_inf_nan=False)
+    min_reward_risk: Decimal = Field(default=Decimal("1.5"), ge=Decimal("1"), allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> Self:
+        if self.base_risk_pct > self.max_risk_pct:
+            raise ValueError("micro_mode.base_risk_pct exceeds micro_mode.max_risk_pct")
+        if not self.daily_loss_pct <= self.weekly_loss_pct <= self.max_drawdown_pct:
+            raise ValueError("micro_mode loss limits must satisfy daily <= weekly <= max_drawdown")
+        return self
+
+
+class EffectiveCryptoLimits(Record):
+    is_micro_active: bool
+    anti_martingale_halved: bool
+    risk_pct: Decimal
+    max_risk_pct: Decimal
+    daily_loss_pct: Decimal
+    weekly_loss_pct: Decimal
+    max_drawdown_pct: Decimal
+    max_group_risk_pct: Decimal
+
+
 class CryptoRiskPolicy(Record):
     account_mode: Literal["paper", "testnet", "live"] = "testnet"
     allowed_pairs: tuple[str, ...] = Field(min_length=1)
@@ -94,6 +143,7 @@ class CryptoRiskPolicy(Record):
     loss_limits: CryptoLossLimits
     exposure: CryptoExposure
     kill_switch: CryptoKillSwitch
+    micro_mode: CryptoMicroMode = Field(default_factory=CryptoMicroMode)
 
     @model_validator(mode="after")
     def _pairs_are_known_crypto(self) -> Self:
@@ -194,6 +244,102 @@ def _reject(reason: str, *, triggers_kill_switch: bool = False) -> CryptoRiskVer
     )
 
 
+def effective_crypto_limits(
+    policy: CryptoRiskPolicy,
+    book: CryptoRiskBook,
+) -> EffectiveCryptoLimits:
+    """Resolve active crypto limits (Micro Mode <= threshold with anti-martingale, else normal)."""
+    mm = policy.micro_mode
+    high_water = max(
+        book.equity.amount,
+        book.peak_equity,
+        book.day_start_equity,
+        book.week_start_equity,
+    )
+    if mm.enabled and high_water <= mm.equity_threshold_usdt:
+        halved = False
+        if book.peak_equity > Decimal(0):
+            dd_pct = (book.peak_equity - book.equity.amount) / book.peak_equity * _PCT_DIVISOR
+            halved = dd_pct >= mm.anti_martingale_dd_pct
+        risk_pct = mm.base_risk_pct / Decimal(2) if halved else mm.base_risk_pct
+        return EffectiveCryptoLimits(
+            is_micro_active=True,
+            anti_martingale_halved=halved,
+            risk_pct=risk_pct,
+            max_risk_pct=mm.max_risk_pct,
+            daily_loss_pct=mm.daily_loss_pct,
+            weekly_loss_pct=mm.weekly_loss_pct,
+            max_drawdown_pct=mm.max_drawdown_pct,
+            max_group_risk_pct=mm.max_group_risk_pct,
+        )
+
+    return EffectiveCryptoLimits(
+        is_micro_active=False,
+        anti_martingale_halved=False,
+        risk_pct=policy.per_trade.risk_pct,
+        max_risk_pct=policy.per_trade.max_risk_pct,
+        daily_loss_pct=policy.loss_limits.daily_loss_pct,
+        weekly_loss_pct=policy.loss_limits.weekly_loss_pct,
+        max_drawdown_pct=policy.loss_limits.max_drawdown_pct,
+        max_group_risk_pct=policy.exposure.max_group_risk_pct,
+    )
+
+
+def passes_fee_and_rr_gate(
+    *,
+    side: Side,
+    entry: Decimal,
+    stop: Decimal,
+    target: Decimal,
+    round_trip_fee_rate: Decimal,
+    min_fee_multiple: Decimal = Decimal("8"),
+    min_reward_risk: Decimal = Decimal("1.5"),
+) -> tuple[bool, tuple[str, ...]]:
+    """Verify expected target move >= min_fee_multiple * round_trip_fee_rate and R:R >= minimum."""
+    for name, val in (("entry", entry), ("stop", stop), ("target", target)):
+        if not val.is_finite() or val <= Decimal(0):
+            raise ValueError(f"{name} must be finite and > 0, got {val}")
+    if not round_trip_fee_rate.is_finite() or round_trip_fee_rate < Decimal(0):
+        raise ValueError(f"round_trip_fee_rate must be finite and >= 0, got {round_trip_fee_rate}")
+    if not min_fee_multiple.is_finite() or min_fee_multiple <= Decimal(0):
+        raise ValueError(f"min_fee_multiple must be finite and > 0, got {min_fee_multiple}")
+    if not min_reward_risk.is_finite() or min_reward_risk <= Decimal(0):
+        raise ValueError(f"min_reward_risk must be finite and > 0, got {min_reward_risk}")
+
+    risk = side.sign * (entry - stop)
+    if risk <= Decimal(0):
+        return False, ("invalid_stop_side",)
+    reward = side.sign * (target - entry)
+    if reward <= Decimal(0):
+        return False, ("invalid_target_side",)
+
+    reasons: list[str] = []
+    expected_move_rate = reward / entry
+    min_move_rate = min_fee_multiple * round_trip_fee_rate
+    if expected_move_rate < min_move_rate:
+        reasons.append(
+            f"fee_gate_failed: expected move {expected_move_rate * _PCT_DIVISOR:.2f}% "
+            f"< {min_fee_multiple}x round-trip fee ({min_move_rate * _PCT_DIVISOR:.2f}%)"
+        )
+
+    rr = reward / risk
+    if rr < min_reward_risk:
+        reasons.append(f"reward_risk_below_minimum: {rr:.2f} < {min_reward_risk}")
+
+    return len(reasons) == 0, tuple(reasons)
+
+
+def _floor_to_step(quantity: Decimal, qty_step: Decimal) -> Decimal:
+    if quantity <= Decimal(0) or qty_step <= Decimal(0):
+        return Decimal(0)
+    with localcontext() as ctx:
+        ctx.rounding = ROUND_FLOOR
+        steps = (quantity / qty_step).to_integral_value()
+    if steps <= Decimal(0):
+        return Decimal(0)
+    return steps * qty_step
+
+
 def evaluate_crypto_risk(
     policy: CryptoRiskPolicy,
     book: CryptoRiskBook,
@@ -208,8 +354,17 @@ def evaluate_crypto_risk(
     slippage_bps: Decimal,
     entry_fee_rate: Decimal,
     exit_fee_rate: Decimal,
+    cash_cap_usdt: Decimal | None = None,
+    min_quote_amount: Decimal | None = None,
 ) -> CryptoRiskVerdict:
     """Evaluate a proposed crypto trade against the policy and current book (fail-closed)."""
+    if cash_cap_usdt is not None and (not cash_cap_usdt.is_finite() or cash_cap_usdt < Decimal(0)):
+        raise ValueError(f"cash_cap_usdt must be finite and >= 0, got {cash_cap_usdt}")
+    if min_quote_amount is not None and (
+        not min_quote_amount.is_finite() or min_quote_amount < Decimal(0)
+    ):
+        raise ValueError(f"min_quote_amount must be finite and >= 0, got {min_quote_amount}")
+
     # 1. Kill switches
     kill_reasons: list[str] = []
     if global_killed:
@@ -235,22 +390,24 @@ def evaluate_crypto_risk(
     if multiplier == Decimal(0):
         return _reject("multiplier is 0")
 
+    limits = effective_crypto_limits(policy, book)
+
     # 4. Loss limits (drawdown -> weekly -> daily)
     eq = book.equity.amount
-    if _loss_limit_hit(eq, book.peak_equity, policy.loss_limits.max_drawdown_pct):
+    if _loss_limit_hit(eq, book.peak_equity, limits.max_drawdown_pct):
         return _reject(
-            f"max_drawdown limit ({policy.loss_limits.max_drawdown_pct}%) hit:"
+            f"max_drawdown limit ({limits.max_drawdown_pct}%) hit:"
             f" equity {eq} vs peak {book.peak_equity}",
             triggers_kill_switch=True,
         )
-    if _loss_limit_hit(eq, book.week_start_equity, policy.loss_limits.weekly_loss_pct):
+    if _loss_limit_hit(eq, book.week_start_equity, limits.weekly_loss_pct):
         return _reject(
-            f"weekly_loss limit ({policy.loss_limits.weekly_loss_pct}%) hit:"
+            f"weekly_loss limit ({limits.weekly_loss_pct}%) hit:"
             f" equity {eq} vs week start {book.week_start_equity}",
         )
-    if _loss_limit_hit(eq, book.day_start_equity, policy.loss_limits.daily_loss_pct):
+    if _loss_limit_hit(eq, book.day_start_equity, limits.daily_loss_pct):
         return _reject(
-            f"daily_loss limit ({policy.loss_limits.daily_loss_pct}%) hit:"
+            f"daily_loss limit ({limits.daily_loss_pct}%) hit:"
             f" equity {eq} vs day start {book.day_start_equity}",
         )
 
@@ -265,7 +422,7 @@ def evaluate_crypto_risk(
     group_remaining: Decimal | None = None
     with localcontext() as ctx:
         ctx.rounding = ROUND_FLOOR
-        group_cap = eq * policy.exposure.max_group_risk_pct / _PCT_DIVISOR
+        group_cap = eq * limits.max_group_risk_pct / _PCT_DIVISOR
         for members in policy.exposure.correlated_groups.values():
             if symbol in members:
                 used = sum(
@@ -277,30 +434,33 @@ def evaluate_crypto_risk(
 
         if group_remaining is not None:
             if group_remaining <= Decimal(0):
-                return _reject(
-                    f"correlated group risk cap ({policy.exposure.max_group_risk_pct}%) reached"
-                )
-            base_budget = eq * policy.per_trade.risk_pct / _PCT_DIVISOR
+                return _reject(f"correlated group risk cap ({limits.max_group_risk_pct}%) reached")
+            base_budget = eq * limits.risk_pct / _PCT_DIVISOR
             full_budget = base_budget * multiplier
             if base_budget > Decimal(0) and group_remaining < full_budget:
                 capped_mult = group_remaining / base_budget
                 effective_multiplier = min(multiplier, capped_mult)
                 if effective_multiplier <= Decimal(0):
                     return _reject(
-                        f"correlated group risk cap ({policy.exposure.max_group_risk_pct}%) reached"
+                        f"correlated group risk cap ({limits.max_group_risk_pct}%) reached"
                     )
 
     # 7. Size position
     instrument = get_crypto_instrument(symbol)
+    effective_max_leverage = (
+        min(policy.leverage.max_leverage, Decimal(1))
+        if instrument.market_kind == "crypto_spot"
+        else policy.leverage.max_leverage
+    )
     sizing = size_crypto_position(
         instrument,
         side=side,
         entry=entry,
         stop=stop,
         equity=book.equity,
-        risk_pct=policy.per_trade.risk_pct,
+        risk_pct=limits.risk_pct,
         multiplier=effective_multiplier,
-        max_leverage=policy.leverage.max_leverage,
+        max_leverage=effective_max_leverage,
         slippage_bps=slippage_bps,
         entry_fee_rate=entry_fee_rate,
         exit_fee_rate=exit_fee_rate,
@@ -315,9 +475,34 @@ def evaluate_crypto_risk(
             triggers_kill_switch=False,
         )
 
+    qty = sizing.qty
+    if cash_cap_usdt is not None:
+        if cash_cap_usdt == Decimal(0):
+            return _reject("cash_cap_usdt exhausted")
+        assert instrument.qty_step is not None and instrument.min_qty is not None
+        with localcontext() as ctx:
+            ctx.rounding = ROUND_CEILING
+            unit_cost = (
+                entry * (Decimal(1) + slippage_bps / _BPS_DIVISOR) * (Decimal(1) + entry_fee_rate)
+            )
+        with localcontext() as ctx:
+            ctx.rounding = ROUND_FLOOR
+            raw_cash_qty = cash_cap_usdt / unit_cost
+        cash_qty = _floor_to_step(raw_cash_qty, instrument.qty_step)
+        if cash_qty < qty:
+            qty = cash_qty
+        if qty < instrument.min_qty:
+            return _reject(
+                f"size {qty} after cash_cap_usdt {cash_cap_usdt} is below min_qty"
+                f" {instrument.min_qty}"
+            )
+
+    if min_quote_amount is not None and qty * entry < min_quote_amount:
+        return _reject("below_min_quote_amount")
+
     return CryptoRiskVerdict(
         approved=True,
-        qty=sizing.qty,
+        qty=qty,
         reasons=(),
         capped_by_leverage=sizing.capped_by_leverage,
         triggers_kill_switch=False,

@@ -1369,4 +1369,34 @@ describe("CryptoPage", () => {
       ).toBeGreaterThan(accountCallsBefore);
     });
   });
+
+  it("includes SOLUSDT and SOLUSDT_SPOT across crypto selectors, shows micro mode badge, and renders micro paper card", async () => {
+    mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const riskCard = await screen.findByTestId("crypto-risk-preflight-card");
+    expect(
+      within(riskCard).getByText(/Micro mode ≤ \$100 · \$20 float cap/i),
+    ).toBeInTheDocument();
+
+    const microCard = await screen.findByTestId("crypto-micro-paper-card");
+    expect(await within(microCard).findByText("MICRO MODE")).toBeInTheDocument();
+
+    const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+    expect(within(chartCard).getByRole("radio", { name: "SOLUSDT" })).toBeInTheDocument();
+    expect(within(chartCard).getByRole("radio", { name: "SOLUSDT_SPOT" })).toBeInTheDocument();
+
+    const fundingPanel = await screen.findByTestId("crypto-funding-panel");
+    expect(within(fundingPanel).getByRole("radio", { name: "SOLUSDT" })).toBeInTheDocument();
+
+    const btCard = await screen.findByTestId("crypto-backtest-card");
+    expect(within(btCard).getByRole("radio", { name: "SOLUSDT" })).toBeInTheDocument();
+
+    const stepCard = await screen.findByTestId("crypto-run-step-card");
+    expect(within(stepCard).getByRole("radio", { name: "SOLUSDT" })).toBeInTheDocument();
+
+    const journalCard = await screen.findByTestId("crypto-journal-card");
+    expect(within(journalCard).getByRole("radio", { name: "SOLUSDT" })).toBeInTheDocument();
+    expect(within(journalCard).getByRole("radio", { name: "SOLUSDT_SPOT" })).toBeInTheDocument();
+  });
 });

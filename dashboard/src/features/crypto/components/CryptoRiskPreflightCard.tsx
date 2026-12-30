@@ -29,6 +29,10 @@ function formatLeverage(value: number): string {
   return Number.isInteger(value) ? `${value}×` : `${value.toFixed(1)}×`;
 }
 
+function formatUsdCap(value: number): string {
+  return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+}
+
 export function CryptoRiskPreflightCard({
   status,
   hasSession,
@@ -64,6 +68,15 @@ export function CryptoRiskPreflightCard({
           <Group gap="sm" wrap="wrap">
             <Title order={4}>Crypto risk policy &amp; testnet preflight</Title>
             {policy && <CryptoModeBadge mode={policy.account_mode} />}
+            {policy && policy.micro_mode_enabled && (
+              <Badge size="sm" variant="light" color="teal">
+                {`Micro mode ≤ ${formatUsdCap(policy.micro_equity_threshold_usdt)}${
+                  policy.micro_capital_cap_usdt != null
+                    ? ` · ${formatUsdCap(policy.micro_capital_cap_usdt)} float cap`
+                    : ""
+                }`}
+              </Badge>
+            )}
           </Group>
           <Button
             size="sm"
@@ -113,7 +126,7 @@ export function CryptoRiskPreflightCard({
                 value={String(policy.max_open_positions)}
               />
               <Stat
-                label="BTC+ETH group cap"
+                label="BTC+ETH+SOL group cap"
                 value={formatPct(policy.max_group_risk_pct)}
               />
             </SimpleGrid>

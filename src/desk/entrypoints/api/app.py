@@ -520,6 +520,7 @@ def _install_job_routers(
             global_flag=global_flag,
             audit_path=audit_path,
             crypto_journal_path=crypto_journal_path,
+            runtime_dir=cfg.runtime_dir,
             clock=cfg.clock,
             jobs=jobs,
             write=write,

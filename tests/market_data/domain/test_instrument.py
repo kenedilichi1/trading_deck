@@ -25,14 +25,21 @@ def test_fx_instruments_remain_fx_only() -> None:
 
 
 def test_crypto_instruments_registry() -> None:
-    assert set(CRYPTO_INSTRUMENTS) == {"BTCUSDT", "ETHUSDT", "BTCUSDT_SPOT", "ETHUSDT_SPOT"}
+    assert set(CRYPTO_INSTRUMENTS) == {
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "BTCUSDT_SPOT",
+        "ETHUSDT_SPOT",
+        "SOLUSDT_SPOT",
+    }
 
     btc_perp = get_crypto_instrument("BTCUSDT")
     assert btc_perp.market_kind == "crypto_perp"
     assert btc_perp.base == "BTC"
     assert btc_perp.quote == "USDT"
-    assert btc_perp.min_qty == Decimal("0.001")
-    assert btc_perp.qty_step == Decimal("0.001")
+    assert btc_perp.min_qty == Decimal("0.0001")
+    assert btc_perp.qty_step == Decimal("0.0001")
     assert btc_perp.funding_interval_hours == 8
 
     eth_perp = get_crypto_instrument("ETHUSDT")
@@ -41,13 +48,37 @@ def test_crypto_instruments_registry() -> None:
     assert eth_perp.qty_step == Decimal("0.01")
     assert eth_perp.funding_interval_hours == 8
 
+    sol_perp = get_crypto_instrument("SOLUSDT")
+    assert sol_perp.market_kind == "crypto_perp"
+    assert sol_perp.base == "SOL"
+    assert sol_perp.quote == "USDT"
+    assert sol_perp.digits == 2
+    assert sol_perp.pip_size == Decimal("0.01")
+    assert sol_perp.min_qty == Decimal("1")
+    assert sol_perp.qty_step == Decimal("1")
+    assert sol_perp.funding_interval_hours == 8
+
     btc_spot = get_crypto_instrument("BTCUSDT_SPOT")
     assert btc_spot.market_kind == "crypto_spot"
+    assert btc_spot.min_qty == Decimal("0.000001")
+    assert btc_spot.qty_step == Decimal("0.000001")
     assert btc_spot.funding_interval_hours is None
 
     eth_spot = get_crypto_instrument("ETHUSDT_SPOT")
     assert eth_spot.market_kind == "crypto_spot"
+    assert eth_spot.min_qty == Decimal("0.001")
+    assert eth_spot.qty_step == Decimal("0.0001")
     assert eth_spot.funding_interval_hours is None
+
+    sol_spot = get_crypto_instrument("SOLUSDT_SPOT")
+    assert sol_spot.market_kind == "crypto_spot"
+    assert sol_spot.base == "SOL"
+    assert sol_spot.quote == "USDT"
+    assert sol_spot.digits == 2
+    assert sol_spot.pip_size == Decimal("0.01")
+    assert sol_spot.min_qty == Decimal("0.001")
+    assert sol_spot.qty_step == Decimal("0.001")
+    assert sol_spot.funding_interval_hours is None
 
     with pytest.raises(KeyError):
         get_crypto_instrument("EURUSD")
@@ -55,12 +86,13 @@ def test_crypto_instruments_registry() -> None:
 
 def test_is_valid_qty_handles_fractional_crypto_quantities() -> None:
     btc = get_crypto_instrument("BTCUSDT")
+    assert btc.is_valid_qty(Decimal("0.0001"))
     assert btc.is_valid_qty(Decimal("0.001"))
     assert btc.is_valid_qty(Decimal("0.015"))
-    assert btc.is_valid_qty(Decimal("1.234"))
-    assert not btc.is_valid_qty(Decimal("0.0005"))
-    assert not btc.is_valid_qty(Decimal("0.0009999999"))
-    assert not btc.is_valid_qty(Decimal("0.0015"))
+    assert btc.is_valid_qty(Decimal("1.2345"))
+    assert not btc.is_valid_qty(Decimal("0.00005"))
+    assert not btc.is_valid_qty(Decimal("0.0000999999"))
+    assert not btc.is_valid_qty(Decimal("0.00015"))
     assert not btc.is_valid_qty(Decimal("0"))
     assert not btc.is_valid_qty(Decimal("-0.001"))
     assert not btc.is_valid_qty(Decimal("NaN"))

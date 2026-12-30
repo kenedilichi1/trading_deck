@@ -33,12 +33,12 @@ type CycleSymbol = CryptoRunStepParams["symbol"];
 type ExecutionMode = CryptoRunStepParams["execution_mode"];
 type BarsSource = CryptoRunStepParams["bars_source"];
 
-const CYCLE_SYMBOLS: readonly CycleSymbol[] = ["BTCUSDT", "ETHUSDT"];
+const CYCLE_SYMBOLS: readonly CycleSymbol[] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const DEFAULT_POLL_INTERVAL_MS = 500;
 const DEFAULT_MAX_POLL_ATTEMPTS = 60;
 
 function isCycleSymbol(value: string): value is CycleSymbol {
-  return value === "BTCUSDT" || value === "ETHUSDT";
+  return value === "BTCUSDT" || value === "ETHUSDT" || value === "SOLUSDT";
 }
 
 function isExecutionMode(value: string): value is ExecutionMode {
