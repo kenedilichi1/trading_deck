@@ -4,25 +4,75 @@
  */
 
 export interface paths {
-    "/api/settings/risk": {
+    "/api/bars": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Settings */
-        get: operations["get_settings_api_settings_risk_get"];
+        /** Get Bars */
+        get: operations["get_bars_api_bars_get"];
         put?: never;
-        /** Save */
-        post: operations["save_api_settings_risk_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/settings/risk/preview": {
+    "/api/charts/bars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chart Bars */
+        get: operations["get_chart_bars_api_charts_bars_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/charts/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Live Chart */
+        get: operations["get_live_chart_api_charts_live_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/charts/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream Live Ticks */
+        get: operations["stream_live_ticks_api_charts_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/backtest": {
         parameters: {
             query?: never;
             header?: never;
@@ -31,23 +81,373 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview */
-        post: operations["preview_api_settings_risk_preview_post"];
+        /**
+         * Start Crypto Backtest
+         * @description Queue a crypto strategy backtest job (Strategies A & C).
+         */
+        post: operations["start_crypto_backtest_api_crypto_backtest_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/settings/risk/audit": {
+    "/api/crypto/fetch": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Audit */
-        get: operations["audit_api_settings_risk_audit_get"];
+        get?: never;
+        put?: never;
+        /**
+         * Start Crypto Fetch
+         * @description Queue a Gate.io public market-data fetch job.
+         */
+        post: operations["start_crypto_fetch_api_crypto_fetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/funding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Funding */
+        get: operations["get_crypto_funding_api_crypto_funding_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/funding-capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Crypto Funding Capture
+         * @description Queue a Strategy B spot+perp funding-rate capture backtest job.
+         */
+        post: operations["start_crypto_funding_capture_api_crypto_funding_capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/kill-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Engage Crypto Kill Switch
+         * @description Engage the crypto kill switch (runtime/KILL_CRYPTO). One-click, idempotent.
+         */
+        post: operations["engage_crypto_kill_switch_api_crypto_kill_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/kill-switch/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Crypto Kill Switch
+         * @description Clear the crypto kill switch (requires CLEAR + reason). Does not touch global KILL.
+         */
+        post: operations["clear_crypto_kill_switch_api_crypto_kill_switch_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Crypto Preflight
+         * @description Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions).
+         */
+        post: operations["run_crypto_preflight_api_crypto_preflight_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Status */
+        get: operations["get_crypto_status_api_crypto_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ctrader/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ctrader Account */
+        get: operations["get_ctrader_account_api_ctrader_account_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/import-stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage Import File
+         * @description Stage a raw CSV or ZIP file for a subsequent data_import job.
+         */
+        post: operations["stage_import_file_api_data_import_stage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Data Status */
+        get: operations["get_data_status_api_data_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/day-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Day Review */
+        get: operations["get_day_review_api_day_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Decisions */
+        get: operations["get_decisions_api_decisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Decision */
+        get: operations["get_decision_api_decisions__decision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/equity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Equity */
+        get: operations["get_equity_api_equity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/forex/kill-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Engage Forex Kill Switch
+         * @description Engage the Forex kill switch (runtime/KILL_FOREX). One-click, idempotent.
+         */
+        post: operations["engage_forex_kill_switch_api_forex_kill_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/forex/kill-switch/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Forex Kill Switch
+         * @description Clear the Forex kill switch (requires CLEAR + reason). Does not touch global KILL.
+         */
+        post: operations["clear_forex_kill_switch_api_forex_kill_switch_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Calendar */
+        get: operations["get_calendar_api_intelligence_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/calendar/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Calendar */
+        post: operations["import_calendar_api_intelligence_calendar_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get News */
+        get: operations["get_news_api_intelligence_news_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/intelligence/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Summary */
+        get: operations["get_summary_api_intelligence_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -74,6 +474,26 @@ export interface paths {
          * @description Queue a job; they run one at a time, in order.
          */
         post: operations["start_job_api_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/intelligence-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Intelligence Refresh
+         * @description Queue a background job to refresh official news, rate, and COT feeds.
+         */
+        post: operations["start_intelligence_refresh_api_jobs_intelligence_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -117,75 +537,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/intelligence/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Summary */
-        get: operations["get_summary_api_intelligence_summary_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/intelligence/news": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get News */
-        get: operations["get_news_api_intelligence_news_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/intelligence/calendar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Calendar */
-        get: operations["get_calendar_api_intelligence_calendar_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/intelligence/calendar/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Import Calendar */
-        post: operations["import_calendar_api_intelligence_calendar_import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/jobs/intelligence-refresh": {
+    "/api/kill-switch": {
         parameters: {
             query?: never;
             header?: never;
@@ -195,25 +547,86 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start Intelligence Refresh
-         * @description Queue a background job to refresh official news, rate, and COT feeds.
+         * Engage Kill Switch
+         * @description Engage the switch of this run's environment. Already engaged: nothing changes.
          */
-        post: operations["start_intelligence_refresh_api_jobs_intelligence_refresh_post"];
+        post: operations["engage_kill_switch_api_kill_switch_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/strategies": {
+    "/api/kill-switch/clear": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Strategies */
-        get: operations["get_strategies_api_strategies_get"];
+        get?: never;
+        put?: never;
+        /**
+         * Clear Switch
+         * @description Clear the switch of this run's environment (the owner's typed CLEAR and a reason).
+         *     Not engaged: nothing changes.
+         */
+        post: operations["clear_switch_api_kill_switch_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kill-switch/global": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Engage Global Kill Switch
+         * @description Engage the global kill switch (runtime/KILL). One-click, works without desk.db.
+         */
+        post: operations["engage_global_kill_switch_api_kill_switch_global_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kill-switch/global/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Global Kill Switch
+         * @description Clear the global kill switch (requires CLEAR + reason).
+         */
+        post: operations["clear_global_kill_switch_api_kill_switch_global_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Overview */
+        get: operations["get_overview_api_overview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -274,21 +687,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/session": {
+    "/api/research-split": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Session Status */
-        get: operations["session_status_api_session_get"];
+        /** Get Research Split */
+        get: operations["get_research_split_api_research_split_get"];
         put?: never;
-        /**
-         * Open Session
-         * @description Trade the startup token for the session cookie and the CSRF value.
-         */
-        post: operations["open_session_api_session_post"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/stress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Research Stress */
+        get: operations["get_research_stress_api_research_stress_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -312,15 +738,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/overview": {
+    "/api/session": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Overview */
-        get: operations["get_overview_api_overview_get"];
+        /** Session Status */
+        get: operations["session_status_api_session_get"];
+        put?: never;
+        /**
+         * Open Session
+         * @description Trade the startup token for the session cookie and the CSRF value.
+         */
+        post: operations["open_session_api_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_settings_risk_get"];
+        put?: never;
+        /** Save */
+        post: operations["save_api_settings_risk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/risk/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit */
+        get: operations["audit_api_settings_risk_audit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -329,109 +794,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/equity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Equity */
-        get: operations["get_equity_api_equity_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Decisions */
-        get: operations["get_decisions_api_decisions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/decisions/{decision_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Decision */
-        get: operations["get_decision_api_decisions__decision_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/trades": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Trades */
-        get: operations["get_trades_api_trades_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/bars": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Bars */
-        get: operations["get_bars_api_bars_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Data Status */
-        get: operations["get_data_status_api_data_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data/import-stage": {
+    "/api/settings/risk/preview": {
         parameters: {
             query?: never;
             header?: never;
@@ -440,26 +803,23 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stage Import File
-         * @description Stage a raw CSV or ZIP file for a subsequent data_import job.
-         */
-        post: operations["stage_import_file_api_data_import_stage_post"];
+        /** Preview */
+        post: operations["preview_api_settings_risk_preview_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/research-split": {
+    "/api/strategies": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Research Split */
-        get: operations["get_research_split_api_research_split_get"];
+        /** Get Strategies */
+        get: operations["get_strategies_api_strategies_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -485,41 +845,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/kill-switch": {
+    "/api/trades": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get Trades */
+        get: operations["get_trades_api_trades_get"];
         put?: never;
-        /**
-         * Engage Kill Switch
-         * @description Engage the switch of this run's environment. Already engaged: nothing changes.
-         */
-        post: operations["engage_kill_switch_api_kill_switch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/kill-switch/clear": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clear Switch
-         * @description Clear the switch of this run's environment (the owner's typed CLEAR and a reason).
-         *     Not engaged: nothing changes.
-         */
-        post: operations["clear_switch_api_kill_switch_clear_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -532,18 +868,18 @@ export interface components {
     schemas: {
         /** AuditEntry */
         AuditEntry: {
-            /** Time */
-            time: string;
-            /** Event */
-            event: string;
-            /** Confirmation */
-            confirmation: string;
-            /** Increases Risk */
-            increases_risk: boolean;
-            /** Changes */
-            changes: components["schemas"]["PolicyChange"][];
             /** Backup */
             backup: string;
+            /** Changes */
+            changes: components["schemas"]["PolicyChange"][];
+            /** Confirmation */
+            confirmation: string;
+            /** Event */
+            event: string;
+            /** Increases Risk */
+            increases_risk: boolean;
+            /** Time */
+            time: string;
         };
         /** BacktestJob */
         BacktestJob: {
@@ -556,19 +892,19 @@ export interface components {
         };
         /** BacktestParams */
         BacktestParams: {
-            /** Spec */
-            spec?: string | null;
             /**
              * Baselines
              * @default false
              */
             baselines: boolean;
-            /** Pair */
-            pair?: string | null;
-            /** Start */
-            start?: string | null;
             /** End */
             end?: string | null;
+            /** Pair */
+            pair?: string | null;
+            /** Spec */
+            spec?: string | null;
+            /** Start */
+            start?: string | null;
         };
         /** BacktestResult */
         BacktestResult: {
@@ -577,21 +913,17 @@ export interface components {
              * @enum {string}
              */
             kind: "backtest";
+            /** Problems */
+            problems: string[];
             /** Runs */
             runs: components["schemas"]["BacktestRunView"][];
             /** Skipped */
             skipped: string[];
-            /** Problems */
-            problems: string[];
         };
         /** BacktestRunView */
         BacktestRunView: {
-            /** Strategy */
-            strategy: string;
-            /** Pair */
-            pair: string;
-            /** Timeframe */
-            timeframe: string;
+            /** Bars */
+            bars: number;
             /**
              * First Bar
              * Format: date-time
@@ -602,85 +934,111 @@ export interface components {
              * Format: date-time
              */
             last_bar: string;
-            /** Bars */
-            bars: number;
             metrics: components["schemas"]["Metrics"];
+            /** Pair */
+            pair: string;
+            /** Report Json */
+            report_json: string;
+            /** Report Markdown */
+            report_markdown: string;
+            /** Strategy */
+            strategy: string;
+            /** Timeframe */
+            timeframe: string;
             /** Verdict */
             verdict: string | null;
             /** Warnings */
             warnings: string[];
-            /** Report Markdown */
-            report_markdown: string;
-            /** Report Json */
-            report_json: string;
         };
         /** BarView */
         BarView: {
+            /** Close */
+            close: string;
+            /** High */
+            high: string;
+            /** Low */
+            low: string;
+            /** Open */
+            open: string;
             /**
              * Time
              * Format: date-time
              */
             time: string;
-            /** Open */
-            open: string;
-            /** High */
-            high: string;
-            /** Low */
-            low: string;
-            /** Close */
-            close: string;
             /** Volume */
             volume: number;
         };
         /** BarsView */
         BarsView: {
+            /** Bars */
+            bars: components["schemas"]["BarView"][];
             /** Symbol */
             symbol: string;
             /** Timeframe */
             timeframe: string;
-            /** Bars */
-            bars: components["schemas"]["BarView"][];
+        };
+        /** CTraderAccountResponse */
+        CTraderAccountResponse: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Balance */
+            balance?: string | null;
+            /** Connected */
+            connected: boolean;
+            /** Currency */
+            currency?: string | null;
+            /** Equity */
+            equity?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Mode */
+            mode: string;
+            /**
+             * Open Positions
+             * @default 0
+             */
+            open_positions: number;
         };
         /** CalendarEventView */
         CalendarEventView: {
-            /** Event Id */
-            event_id: string;
-            /** Source */
-            source: string;
+            /** Actual */
+            actual: number | null;
             /** Currency */
             currency: string;
-            /** Title */
-            title: string;
+            /** Event Id */
+            event_id: string;
+            /** Forecast */
+            forecast: number | null;
             /**
              * Impact
              * @enum {string}
              */
             impact: "low" | "medium" | "high";
+            /** In Blackout */
+            in_blackout: boolean;
+            /** Previous */
+            previous: number | null;
             /**
              * Scheduled At
              * Format: date-time
              */
             scheduled_at: string;
-            /** Actual */
-            actual: number | null;
-            /** Forecast */
-            forecast: number | null;
-            /** Previous */
-            previous: number | null;
+            /** Source */
+            source: string;
+            /** Title */
+            title: string;
             /** Unit */
             unit: string;
-            /** In Blackout */
-            in_blackout: boolean;
         };
         /** CalendarImportRequest */
         CalendarImportRequest: {
+            /** Content */
+            content: string;
             /**
              * Format
              * @enum {string}
              */
             format: "csv" | "json";
-            /** Content */
-            content: string;
             /**
              * Source
              * @default calendar_upload
@@ -697,6 +1055,79 @@ export interface components {
             /** Events */
             events: components["schemas"]["CalendarEventView"][];
         };
+        /** ChartBarPoint */
+        ChartBarPoint: {
+            /** Close */
+            close: string;
+            /** High */
+            high: string;
+            /** Low */
+            low: string;
+            /** Open */
+            open: string;
+            /** Time */
+            time: string;
+            /** Volume */
+            volume: number;
+        };
+        /** ChartBarsResponse */
+        ChartBarsResponse: {
+            /** Available Pairs */
+            available_pairs: string[];
+            /** Available Strategies */
+            available_strategies: components["schemas"]["ChartStrategyOption"][];
+            /** Bars */
+            bars: components["schemas"]["ChartBarPoint"][];
+            /**
+             * Markers
+             * @default []
+             */
+            markers: components["schemas"]["ChartMarkerItem"][];
+            /** Overlays */
+            overlays: components["schemas"]["OverlaySeries"][];
+            /** Precision */
+            precision: number;
+            /** Strategy */
+            strategy: string | null;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: components["schemas"]["Timeframe"] | "M1";
+            /** Warnings */
+            warnings: string[];
+        };
+        /** ChartMarkerItem */
+        ChartMarkerItem: {
+            /** Color */
+            color: string;
+            /**
+             * Position
+             * @enum {string}
+             */
+            position: "aboveBar" | "belowBar";
+            /**
+             * Shape
+             * @enum {string}
+             */
+            shape: "arrowUp" | "arrowDown" | "circle";
+            /** Text */
+            text: string;
+            /** Time */
+            time: string;
+        };
+        /** ChartStrategyOption */
+        ChartStrategyOption: {
+            /** Group */
+            group: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Summary */
+            summary: string;
+            /** Timeframe */
+            timeframe: string;
+        };
         /**
          * ClearKillSwitchRequest
          * @description Clearing is deliberate: the word CLEAR typed exactly, and why.
@@ -710,6 +1141,387 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** CryptoBacktestJob */
+        CryptoBacktestJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_backtest";
+            params: components["schemas"]["CryptoBacktestParams"];
+        };
+        /** CryptoBacktestJobResult */
+        CryptoBacktestJobResult: {
+            /** Bars Count */
+            bars_count: number;
+            /** Beats Benchmark */
+            beats_benchmark: boolean;
+            /** Benchmark Max Drawdown Pct */
+            benchmark_max_drawdown_pct: number;
+            /** Benchmark Return Pct */
+            benchmark_return_pct: number;
+            /** Benchmark Sharpe */
+            benchmark_sharpe: number;
+            /** Cagr Pct */
+            cagr_pct: number;
+            /** Calmar */
+            calmar: number | null;
+            /** Funding Count */
+            funding_count: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_backtest";
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Return Pct */
+            return_pct: number;
+            /** Sharpe */
+            sharpe: number;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
+            /** Total Fees */
+            total_fees: number;
+            /** Total Funding Pnl */
+            total_funding_pnl: number;
+            /** Trades */
+            trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+        };
+        /** CryptoBacktestParams */
+        CryptoBacktestParams: {
+            /**
+             * Max Leverage
+             * @default 1
+             */
+            max_leverage: number;
+            /**
+             * Risk Pct
+             * @default 0.5
+             */
+            risk_pct: number;
+            /** Spec */
+            spec: string;
+            /**
+             * Start Equity
+             * @default 10000
+             */
+            start_equity: number;
+            /** Symbol */
+            symbol: string;
+        };
+        /** CryptoFetchJob */
+        CryptoFetchJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_fetch";
+            params: components["schemas"]["CryptoFetchParams"];
+        };
+        /** CryptoFetchParams */
+        CryptoFetchParams: {
+            /**
+             * Days
+             * @default 30
+             */
+            days: number;
+            /**
+             * Include Spot
+             * @default false
+             */
+            include_spot: boolean;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Timeframe
+             * @default H4
+             * @enum {string}
+             */
+            timeframe: "M15" | "H1" | "H4" | "D1";
+        };
+        /** CryptoFetchResult */
+        CryptoFetchResult: {
+            /** Bars Fetched */
+            bars_fetched: number;
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Funding Fetched */
+            funding_fetched: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_fetch";
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
+        };
+        /** CryptoFundingCaptureJob */
+        CryptoFundingCaptureJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_funding_capture";
+            params: components["schemas"]["CryptoFundingCaptureParams"];
+        };
+        /** CryptoFundingCaptureJobResult */
+        CryptoFundingCaptureJobResult: {
+            /** Beats Benchmark */
+            beats_benchmark: boolean;
+            /** Benchmark Max Drawdown Pct */
+            benchmark_max_drawdown_pct: number;
+            /** Benchmark Return Pct */
+            benchmark_return_pct: number;
+            /** Benchmark Sharpe */
+            benchmark_sharpe: number;
+            /** Cagr Pct */
+            cagr_pct: number;
+            /** Calmar */
+            calmar: number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_funding_capture";
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Perp Symbol */
+            perp_symbol: string;
+            /** Return Pct */
+            return_pct: number;
+            /** Sharpe */
+            sharpe: number;
+            /** Spot Symbol */
+            spot_symbol: string;
+            /** Timeframe */
+            timeframe: string;
+            /** Total Fees */
+            total_fees: number;
+            /** Total Funding Pnl */
+            total_funding_pnl: number;
+            /** Trades */
+            trades: number;
+        };
+        /** CryptoFundingCaptureParams */
+        CryptoFundingCaptureParams: {
+            /**
+             * Allocation Pct
+             * @default 80
+             */
+            allocation_pct: number;
+            /**
+             * Entry Annualized Pct
+             * @default 15
+             */
+            entry_annualized_pct: number;
+            /**
+             * Exit Annualized Pct
+             * @default 0
+             */
+            exit_annualized_pct: number;
+            /**
+             * Perp Symbol
+             * @default BTCUSDT
+             * @enum {string}
+             */
+            perp_symbol: "BTCUSDT" | "ETHUSDT";
+            /**
+             * Start Equity
+             * @default 10000
+             */
+            start_equity: number;
+            /**
+             * Timeframe
+             * @default H4
+             * @enum {string}
+             */
+            timeframe: "H1" | "H4";
+        };
+        /** CryptoFundingItem */
+        CryptoFundingItem: {
+            /** Annualized Pct */
+            annualized_pct: number;
+            /**
+             * Funding Time
+             * Format: date-time
+             */
+            funding_time: string;
+            /** Rate */
+            rate: string;
+            /** Rate Pct */
+            rate_pct: number;
+        };
+        /** CryptoFundingResponse */
+        CryptoFundingResponse: {
+            /** Avg Annualized Pct */
+            avg_annualized_pct: number | null;
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["CryptoFundingItem"][];
+            /** Latest Annualized Pct */
+            latest_annualized_pct: number | null;
+            /** Latest Rate Pct */
+            latest_rate_pct: number | null;
+            /** Symbol */
+            symbol: string;
+        };
+        /** CryptoInstrumentView */
+        CryptoInstrumentView: {
+            /** Base */
+            base: string;
+            /** Funding Count */
+            funding_count: number;
+            /** Funding Interval Hours */
+            funding_interval_hours: number | null;
+            /** Latest Annualized Pct */
+            latest_annualized_pct: number | null;
+            /** Latest Funding Rate Pct */
+            latest_funding_rate_pct: number | null;
+            /** Latest Funding Time */
+            latest_funding_time: string | null;
+            /**
+             * Market Kind
+             * @enum {string}
+             */
+            market_kind: "fx" | "crypto_spot" | "crypto_perp";
+            /** Min Qty */
+            min_qty: string;
+            /** Qty Step */
+            qty_step: string;
+            /** Quote */
+            quote: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** CryptoPolicySummary */
+        CryptoPolicySummary: {
+            /**
+             * Account Mode
+             * @enum {string}
+             */
+            account_mode: "paper" | "testnet" | "live";
+            /** Allowed Pairs */
+            allowed_pairs: string[];
+            /** Daily Loss Pct */
+            daily_loss_pct: number;
+            /** Default Leverage */
+            default_leverage: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Max Group Risk Pct */
+            max_group_risk_pct: number;
+            /** Max Leverage */
+            max_leverage: number;
+            /** Max Open Positions */
+            max_open_positions: number;
+            /** Max Risk Pct */
+            max_risk_pct: number;
+            /** Risk Pct */
+            risk_pct: number;
+            /** Weekly Loss Pct */
+            weekly_loss_pct: number;
+        };
+        /** CryptoPreflightCheck */
+        CryptoPreflightCheck: {
+            /** Detail */
+            detail: string;
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /** CryptoPreflightResponse */
+        CryptoPreflightResponse: {
+            /** Account Mode */
+            account_mode: string;
+            /** Checks */
+            checks: components["schemas"]["CryptoPreflightCheck"][];
+            /** Configured */
+            configured: boolean;
+            /** Error */
+            error?: string | null;
+            /**
+             * Has Contract Trade
+             * @default false
+             */
+            has_contract_trade: boolean;
+            /**
+             * Has Spot Trade
+             * @default false
+             */
+            has_spot_trade: boolean;
+            /**
+             * Has Withdrawal Permission
+             * @default false
+             */
+            has_withdrawal_permission: boolean;
+            /** Ok */
+            ok: boolean;
+        };
+        /** CryptoStatusResponse */
+        CryptoStatusResponse: {
+            /** Effective Killed */
+            effective_killed: boolean;
+            forex_kill_switch: components["schemas"]["KillSwitchState"];
+            global_kill_switch: components["schemas"]["KillSwitchState"];
+            /** Instruments */
+            instruments: components["schemas"]["CryptoInstrumentView"][];
+            kill_switch: components["schemas"]["KillSwitchState"];
+            /**
+             * Mode
+             * @default paper
+             * @enum {string}
+             */
+            mode: "paper" | "testnet" | "live";
+            policy?: components["schemas"]["CryptoPolicySummary"] | null;
+            /** Policy Error */
+            policy_error?: string | null;
+            /** Strategies */
+            strategies: components["schemas"]["CryptoStrategyView"][];
+        };
+        /** CryptoStrategyView */
+        CryptoStrategyView: {
+            /** Direction */
+            direction: string | null;
+            /** Errors */
+            errors: string[];
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+            /** Pairs */
+            pairs: string[];
+            /** Path */
+            path: string;
+            /** Source */
+            source: string;
+            /** Timeframe */
+            timeframe: string | null;
+            /** Tunable Count */
+            tunable_count: number;
+        };
         /** DashboardPreferences */
         DashboardPreferences: {
             /**
@@ -718,16 +1530,16 @@ export interface components {
              */
             account_balance: string;
             /**
-             * Wizard Completed
-             * @default false
-             */
-            wizard_completed: boolean;
-            /**
              * Account Path
              * @default demo
              * @enum {string}
              */
             account_path: "demo" | "percent" | "cent";
+            /**
+             * Wizard Completed
+             * @default false
+             */
+            wizard_completed: boolean;
         };
         /** DataFetchJob */
         DataFetchJob: {
@@ -740,33 +1552,23 @@ export interface components {
         };
         /** DataFetchParams */
         DataFetchParams: {
-            /** Symbol */
-            symbol: string;
-            /**
-             * Start
-             * Format: date
-             */
-            start: string;
             /**
              * End
              * Format: date
              */
             end: string;
-        };
-        /** DataFetchResult */
-        DataFetchResult: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "data_fetch";
-            /** Symbol */
-            symbol: string;
             /**
              * Start
              * Format: date
              */
             start: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** DataFetchResult */
+        DataFetchResult: {
+            /** Empty */
+            empty: string[];
             /**
              * End
              * Format: date
@@ -774,14 +1576,24 @@ export interface components {
             end: string;
             /** End Moved */
             end_moved: boolean;
-            /** Fetched */
-            fetched: string[];
-            /** Empty */
-            empty: string[];
             /** Failed */
             failed: components["schemas"]["DayFailureView"][];
+            /** Fetched */
+            fetched: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "data_fetch";
             /** Skipped */
             skipped: number;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Symbol */
+            symbol: string;
         };
         /** DataImportJob */
         DataImportJob: {
@@ -794,60 +1606,71 @@ export interface components {
         };
         /** DataImportParams */
         DataImportParams: {
-            /** Symbol */
-            symbol: string;
+            /** Batch Id */
+            batch_id: string;
             /**
              * Csv Format
              * @default histdata
              * @enum {string}
              */
             csv_format: "histdata" | "generic";
-            /** Batch Id */
-            batch_id: string;
-            /** Utc Offset Hours */
-            utc_offset_hours?: number | null;
             /** Spread */
             spread?: number | null;
+            /** Symbol */
+            symbol: string;
+            /** Utc Offset Hours */
+            utc_offset_hours?: number | null;
         };
         /** DataImportResult */
         DataImportResult: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "data_import";
-            /** Symbol */
-            symbol: string;
-            /**
-             * Start
-             * Format: date
-             */
-            start: string;
+            /** Assumed Spread */
+            assumed_spread: boolean;
+            /** Days Imported */
+            days_imported: number;
             /**
              * End
              * Format: date
              */
             end: string;
-            /** Days Imported */
-            days_imported: number;
-            /** Assumed Spread */
-            assumed_spread: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "data_import";
             /** Source */
             source: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Symbol */
+            symbol: string;
         };
         /**
          * DataStatus
          * @description What is stored for one symbol, for the Data page.
          */
         DataStatus: {
+            /** Days Needing Rebuild */
+            days_needing_rebuild: string[];
+            /** Sources */
+            sources: string[];
             /** Symbol */
             symbol: string;
             /** Timeframes */
             timeframes: components["schemas"]["TimeframeStatus"][];
-            /** Sources */
-            sources: string[];
-            /** Days Needing Rebuild */
-            days_needing_rebuild: string[];
+        };
+        /** DayConsensus */
+        DayConsensus: {
+            /** Aligned Buy */
+            aligned_buy: number;
+            /** Aligned Sell */
+            aligned_sell: number;
+            /** Conflict */
+            conflict: boolean;
+            /** Note */
+            note: string;
         };
         /** DayFailureView */
         DayFailureView: {
@@ -859,83 +1682,157 @@ export interface components {
             /** Reason */
             reason: string;
         };
-        /** DecisionDetail */
-        DecisionDetail: {
-            /** Id */
-            id: string;
-            /**
-             * Time
-             * Format: date-time
-             */
-            time: string;
-            /** Strategy */
-            strategy: string;
+        /** DayReviewResponse */
+        DayReviewResponse: {
+            /** Available Pairs */
+            available_pairs: string[];
+            consensus: components["schemas"]["DayConsensus"];
+            /** Review Date */
+            review_date: string | null;
+            /** Strategies */
+            strategies: components["schemas"]["DayStrategyReview"][];
             /** Symbol */
             symbol: string;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** DaySignal */
+        DaySignal: {
+            /** Blocked By */
+            blocked_by?: string | null;
+            /** Entry Price */
+            entry_price: string;
             /**
              * Side
              * @enum {string}
              */
             side: "buy" | "sell";
             /**
+             * Status
+             * @enum {string}
+             */
+            status: "permitted" | "blocked";
+            /** Stop Price */
+            stop_price: string | null;
+            /** Time */
+            time: string;
+        };
+        /** DayStrategyReview */
+        DayStrategyReview: {
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "baseline" | "inbox";
+            /** Name */
+            name: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Permitted Buy
+             * @default 0
+             */
+            permitted_buy: number;
+            /**
+             * Permitted Sell
+             * @default 0
+             */
+            permitted_sell: number;
+            /**
+             * Signals
+             * @default []
+             */
+            signals: components["schemas"]["DaySignal"][];
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "no_data" | "error";
+            /** Timeframe */
+            timeframe: string;
+        };
+        /** DecisionDetail */
+        DecisionDetail: {
+            /** Bear Case */
+            bear_case: components["schemas"]["ReasonView"][];
+            /** Bull Case */
+            bull_case: components["schemas"]["ReasonView"][];
+            /** Fills */
+            fills: components["schemas"]["FillView"][];
+            /** Id */
+            id: string;
+            intent: components["schemas"]["IntentView"] | null;
+            /** Order Status */
+            order_status: string | null;
+            /**
              * Outcome
              * @enum {string}
              */
             outcome: "taken" | "skipped_by_desk" | "blocked_by_risk";
-            /** Units */
-            units: number;
             /** Reasons */
             reasons: string[];
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            signal: components["schemas"]["SignalView"];
             /** Size Multiplier */
             size_multiplier: string;
-            /** Bull Case */
-            bull_case: components["schemas"]["ReasonView"][];
-            /** Bear Case */
-            bear_case: components["schemas"]["ReasonView"][];
-            /** Order Status */
-            order_status: string | null;
-            signal: components["schemas"]["SignalView"];
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Units */
+            units: number;
             /** Vetoes */
             vetoes: components["schemas"]["ReasonView"][];
-            intent: components["schemas"]["IntentView"] | null;
-            /** Fills */
-            fills: components["schemas"]["FillView"][];
         };
         /** DecisionRow */
         DecisionRow: {
+            /** Bear Case */
+            bear_case: components["schemas"]["ReasonView"][];
+            /** Bull Case */
+            bull_case: components["schemas"]["ReasonView"][];
             /** Id */
             id: string;
-            /**
-             * Time
-             * Format: date-time
-             */
-            time: string;
-            /** Strategy */
-            strategy: string;
-            /** Symbol */
-            symbol: string;
-            /**
-             * Side
-             * @enum {string}
-             */
-            side: "buy" | "sell";
+            /** Order Status */
+            order_status: string | null;
             /**
              * Outcome
              * @enum {string}
              */
             outcome: "taken" | "skipped_by_desk" | "blocked_by_risk";
-            /** Units */
-            units: number;
             /** Reasons */
             reasons: string[];
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
             /** Size Multiplier */
             size_multiplier: string;
-            /** Bull Case */
-            bull_case: components["schemas"]["ReasonView"][];
-            /** Bear Case */
-            bear_case: components["schemas"]["ReasonView"][];
-            /** Order Status */
-            order_status: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Units */
+            units: number;
         };
         /** DecisionsPage */
         DecisionsPage: {
@@ -953,6 +1850,10 @@ export interface components {
         };
         /** EventView */
         EventView: {
+            /** Detail */
+            detail: string;
+            /** Kind */
+            kind: string;
             /** Seq */
             seq: number;
             /**
@@ -960,51 +1861,47 @@ export interface components {
              * Format: date-time
              */
             time: string;
-            /** Kind */
-            kind: string;
-            /** Detail */
-            detail: string;
         };
         /** FillView */
         FillView: {
+            /** Commission */
+            commission: string;
+            /** Currency */
+            currency: string;
             /** Id */
             id: string;
             /** Position Id */
             position_id: string;
+            /** Price */
+            price: string;
+            /** Realized Pnl */
+            realized_pnl: string;
+            /** Reason */
+            reason: string;
             /**
              * Side
              * @enum {string}
              */
             side: "buy" | "sell";
-            /** Units */
-            units: number;
-            /** Price */
-            price: string;
             /**
              * Time
              * Format: date-time
              */
             time: string;
-            /** Reason */
-            reason: string;
-            /** Commission */
-            commission: string;
-            /** Realized Pnl */
-            realized_pnl: string;
-            /** Currency */
-            currency: string;
+            /** Units */
+            units: number;
         };
         /** FreshnessView */
         FreshnessView: {
-            /** Symbol */
-            symbol: string;
-            /** Timeframe */
-            timeframe: string;
             /**
              * Last Bar Time
              * Format: date-time
              */
             last_bar_time: string;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1025,6 +1922,10 @@ export interface components {
         IntelligenceRefreshParams: Record<string, never>;
         /** IntelligenceRefreshResult */
         IntelligenceRefreshResult: {
+            /** Cot Saved */
+            cot_saved: number;
+            /** Errors */
+            errors: string[];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -1034,15 +1935,9 @@ export interface components {
             news_saved: number;
             /** Rates Saved */
             rates_saved: number;
-            /** Cot Saved */
-            cot_saved: number;
-            /** Errors */
-            errors: string[];
         };
         /** IntelligenceSummaryResponse */
         IntelligenceSummaryResponse: {
-            /** Symbol */
-            symbol: string;
             /**
              * As Of
              * Format: date-time
@@ -1052,31 +1947,33 @@ export interface components {
             counts: {
                 [key: string]: number;
             };
-            snapshot: components["schemas"]["SnapshotView"];
             /** Recent Alerts */
             recent_alerts: components["schemas"]["ShockAlertView"][];
+            snapshot: components["schemas"]["SnapshotView"];
+            /** Symbol */
+            symbol: string;
         };
         /** IntentView */
         IntentView: {
             /** Client Id */
             client_id: string;
-            /** Status */
-            status: string;
-            /** Units */
-            units: number;
-            /** Stop Price */
-            stop_price: string;
-            /** Take Profit Price */
-            take_profit_price: string | null;
-            /** Position Id */
-            position_id: string | null;
-            /** Reason */
-            reason: string;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /** Position Id */
+            position_id: string | null;
+            /** Reason */
+            reason: string;
+            /** Status */
+            status: string;
+            /** Stop Price */
+            stop_price: string;
+            /** Take Profit Price */
+            take_profit_price: string | null;
+            /** Units */
+            units: number;
             /**
              * Updated At
              * Format: date-time
@@ -1085,30 +1982,6 @@ export interface components {
         };
         /** Job */
         Job: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh";
-            /** Params */
-            params: {
-                [key: string]: components["schemas"]["JsonValue"];
-            };
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "done" | "failed" | "cancelled";
-            /** Progress */
-            progress?: number | null;
-            /** Log */
-            log?: string[];
-            /** Result */
-            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"]) | null;
-            /** Error */
-            error?: string | null;
             /**
              * Cancel Requested
              * @default false
@@ -1119,10 +1992,34 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** Started At */
-            started_at?: string | null;
+            /** Error */
+            error?: string | null;
             /** Finished At */
             finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh" | "crypto_fetch" | "crypto_backtest" | "crypto_funding_capture";
+            /** Log */
+            log?: string[];
+            /** Params */
+            params: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Progress */
+            progress?: number | null;
+            /** Result */
+            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"] | components["schemas"]["CryptoFetchResult"] | components["schemas"]["CryptoBacktestJobResult"] | components["schemas"]["CryptoFundingCaptureJobResult"]) | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed" | "cancelled";
         };
         JsonValue: unknown;
         /** KillSwitchRequest */
@@ -1142,137 +2039,231 @@ export interface components {
         };
         /** LatestBacktest */
         LatestBacktest: {
-            /** Pair */
-            pair: string;
             /**
              * Generated At
              * Format: date-time
              */
             generated_at: string;
             metrics: components["schemas"]["Metrics"];
-            /** Verdict */
-            verdict: string | null;
-            /** Report Markdown */
-            report_markdown: string;
+            /** Pair */
+            pair: string;
             /** Report Json */
             report_json: string;
+            /** Report Markdown */
+            report_markdown: string;
+            /** Verdict */
+            verdict: string | null;
         };
         /**
          * LimitGauge
          * @description How much of one loss limit is used. All strings; None when not known.
          */
         LimitGauge: {
-            /** Pnl */
-            pnl: string | null;
             /** Baseline */
             baseline: string | null;
             /** Limit Pct */
             limit_pct: string | null;
+            /** Pnl */
+            pnl: string | null;
             /** Used Pct */
             used_pct: string | null;
         };
+        /** LiveBarPoint */
+        LiveBarPoint: {
+            /** Close */
+            close: string;
+            /** High */
+            high: string;
+            /** Low */
+            low: string;
+            /** Open */
+            open: string;
+            /** Time */
+            time: string;
+            /** Volume */
+            volume: number;
+        };
+        /** LiveChartResponse */
+        LiveChartResponse: {
+            /** Available Pairs */
+            available_pairs: string[];
+            /**
+             * Available Strategies
+             * @default []
+             */
+            available_strategies: components["schemas"]["ChartStrategyOption"][];
+            /** Bars */
+            bars: components["schemas"]["LiveBarPoint"][];
+            /** Newest Time */
+            newest_time: string | null;
+            /** Oldest Time */
+            oldest_time: string | null;
+            /**
+             * Overlays
+             * @default []
+             */
+            overlays: components["schemas"]["OverlaySeries"][];
+            /** Precision */
+            precision: number;
+            /** Source */
+            source: string;
+            /** Strategy */
+            strategy?: string | null;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "M1" | "M5" | "M15" | "H1" | "H4" | "D1" | "W1" | "MN1";
+            /** Warnings */
+            warnings: string[];
+        };
         /** Metrics */
         Metrics: {
-            /** Net Pnl */
-            net_pnl: number;
-            /** Return Pct */
-            return_pct: number;
-            /** Cagr Pct */
-            cagr_pct: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
-            /** Sharpe */
-            sharpe: number;
-            /** Profit Factor */
-            profit_factor: number | null;
-            /** Win Rate Pct */
-            win_rate_pct: number;
-            /** Trades */
-            trades: number;
             /** Average R */
             average_r: number;
+            /** Cagr Pct */
+            cagr_pct: number;
             /** Exposure Pct */
             exposure_pct: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Return Pct */
+            return_pct: number;
+            /** Sharpe */
+            sharpe: number;
+            /** Trades */
+            trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+        };
+        /** MonteCarloSummary */
+        MonteCarloSummary: {
+            /** Iterations */
+            iterations: number;
+            /** Median Max Drawdown Pct */
+            median_max_drawdown_pct: number;
+            /** P95 Max Drawdown Pct */
+            p95_max_drawdown_pct: number;
+            /** Trades */
+            trades: number;
+            /** Worst Max Drawdown Pct */
+            worst_max_drawdown_pct: number;
         };
         /** NewsItemView */
         NewsItemView: {
+            /** Currencies */
+            currencies: string[];
+            /** Event Tags */
+            event_tags: string[];
+            /**
+             * Fetched At
+             * Format: date-time
+             */
+            fetched_at: string;
             /** Item Id */
             item_id: string;
-            /** Source */
-            source: string;
             /**
              * Published At
              * Format: date-time
              */
             published_at: string;
             /**
-             * Fetched At
-             * Format: date-time
-             */
-            fetched_at: string;
-            /** Title */
-            title: string;
-            /** Summary */
-            summary: string;
-            /** Url */
-            url: string;
-            /** Currencies */
-            currencies: string[];
-            /** Event Tags */
-            event_tags: string[];
-            /** Tone Score */
-            tone_score: number;
-            /**
              * Severity
              * @enum {string}
              */
             severity: "normal" | "elevated" | "severe";
+            /** Source */
+            source: string;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Tone Score */
+            tone_score: number;
+            /** Url */
+            url: string;
         };
         /** NewsListResponse */
         NewsListResponse: {
             /** Items */
             items: components["schemas"]["NewsItemView"][];
         };
+        /** OverlayPoint */
+        OverlayPoint: {
+            /** Time */
+            time: string;
+            /** Value */
+            value: number;
+        };
+        /** OverlaySeries */
+        OverlaySeries: {
+            /** Color */
+            color: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Line Style
+             * @default solid
+             * @enum {string}
+             */
+            line_style: "solid" | "dashed" | "dotted";
+            /**
+             * Line Width
+             * @default 2
+             * @enum {integer}
+             */
+            line_width: 1 | 2 | 3 | 4;
+            /** Points */
+            points: components["schemas"]["OverlayPoint"][];
+        };
         /** Overview */
         Overview: {
-            /** Run */
-            run: string;
+            /** Account Id */
+            account_id: string | null;
             /**
              * Account Mode
              * @enum {string}
              */
             account_mode: "demo" | "live" | "unknown";
-            /** Account Id */
-            account_id: string | null;
-            /** Currency */
-            currency: string | null;
             /** Balance */
             balance: string | null;
+            /** Currency */
+            currency: string | null;
+            day: components["schemas"]["LimitGauge"];
+            drawdown: components["schemas"]["LimitGauge"];
             /** Equity */
             equity: string | null;
-            /** Unrealised Pnl */
-            unrealised_pnl: string | null;
-            day: components["schemas"]["LimitGauge"];
-            week: components["schemas"]["LimitGauge"];
-            drawdown: components["schemas"]["LimitGauge"];
-            /** Open Positions */
-            open_positions: components["schemas"]["PositionView"][];
             kill_switch: components["schemas"]["KillSwitchState"];
             /** Last Bar Time */
             last_bar_time: string | null;
+            /** Open Positions */
+            open_positions: components["schemas"]["PositionView"][];
+            /** Run */
+            run: string;
+            /** Unrealised Pnl */
+            unrealised_pnl: string | null;
+            week: components["schemas"]["LimitGauge"];
         };
         /** PolicyChange */
         PolicyChange: {
             /** Field */
             field: string;
-            /** Label */
-            label: string;
-            /** Old */
-            old: string | number | string[] | null;
-            /** New */
-            new: string | number | string[] | null;
             /** Increases Risk */
             increases_risk: boolean;
+            /** Label */
+            label: string;
+            /** New */
+            new: string | number | string[] | null;
+            /** Old */
+            old: string | number | string[] | null;
         };
         /** PolicySummary */
         PolicySummary: {
@@ -1280,56 +2271,56 @@ export interface components {
             account_mode: string;
             /** Allowed Pairs */
             allowed_pairs: string[];
-            /** Risk Pct */
-            risk_pct: string;
-            /** Max Risk Pct */
-            max_risk_pct: string;
             /** Daily Pct */
             daily_pct: string;
-            /** Weekly Pct */
-            weekly_pct: string;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: string;
-            /** Max Risk Per Currency Pct */
-            max_risk_per_currency_pct: string;
-            /** Max Open Trades */
-            max_open_trades: number;
-            /** Max Leverage */
-            max_leverage: string | null;
             /** Leverage Set */
             leverage_set: boolean;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: string;
+            /** Max Leverage */
+            max_leverage: string | null;
+            /** Max Open Trades */
+            max_open_trades: number;
+            /** Max Risk Pct */
+            max_risk_pct: string;
+            /** Max Risk Per Currency Pct */
+            max_risk_per_currency_pct: string;
+            /** Risk Pct */
+            risk_pct: string;
+            /** Weekly Pct */
+            weekly_pct: string;
         };
         /** PositionView */
         PositionView: {
             /** Client Id */
             client_id: string;
-            /** Symbol */
-            symbol: string;
-            /**
-             * Side
-             * @enum {string}
-             */
-            side: "buy" | "sell";
-            /** Units */
-            units: number;
             /** Entry Price */
             entry_price: string;
-            /** Stop Price */
-            stop_price: string;
-            /** Take Profit Price */
-            take_profit_price: string | null;
             /**
              * Opened At
              * Format: date-time
              */
             opened_at: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Stop Price */
+            stop_price: string;
+            /** Symbol */
+            symbol: string;
+            /** Take Profit Price */
+            take_profit_price: string | null;
+            /** Units */
+            units: number;
         };
         /** ReasonView */
         ReasonView: {
-            /** Source */
-            source: string;
             /** Score */
             score: number;
+            /** Source */
+            source: string;
             /** Text */
             text: string;
         };
@@ -1344,34 +2335,56 @@ export interface components {
         };
         /** RebuildBarsParams */
         RebuildBarsParams: {
-            /** Symbol */
-            symbol: string;
-            /** Start */
-            start?: string | null;
             /** End */
             end?: string | null;
+            /** Start */
+            start?: string | null;
+            /** Symbol */
+            symbol: string;
         };
         /** RebuildBarsResult */
         RebuildBarsResult: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "rebuild_bars";
-            /** Symbol */
-            symbol: string;
-            /**
-             * Start
-             * Format: date
-             */
-            start: string;
+            /** Days Rebuilt */
+            days_rebuilt: number;
             /**
              * End
              * Format: date
              */
             end: string;
-            /** Days Rebuilt */
-            days_rebuilt: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rebuild_bars";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** RegimeBucketStats */
+        RegimeBucketStats: {
+            /** Average R */
+            average_r: number;
+            /** Bucket */
+            bucket: string;
+            /**
+             * Dimension
+             * @enum {string}
+             */
+            dimension: "trend" | "volatility" | "session";
+            /** Label */
+            label: string;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Trades */
+            trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
         };
         /** ReplayJob */
         ReplayJob: {
@@ -1384,55 +2397,34 @@ export interface components {
         };
         /** ReplayParams */
         ReplayParams: {
-            /** Spec */
-            spec: string;
-            /** Pair */
-            pair?: string | null;
-            /**
-             * Start
-             * Format: date
-             */
-            start: string;
-            /**
-             * End
-             * Format: date
-             */
-            end: string;
             /**
              * Balance
              * @default 10000
              */
             balance: number | string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Pair */
+            pair?: string | null;
+            /** Spec */
+            spec: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
         };
         /** ReplayResult */
         ReplayResult: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "replay";
-            /** Run Id */
-            run_id: string;
             /** Account Id */
             account_id: string;
-            /** Strategy */
-            strategy: string;
-            /** Pair */
-            pair: string;
             /** Bars */
             bars: number;
-            /** Trades */
-            trades: number;
-            /** Winners */
-            winners: number;
             /** Currency */
             currency: string;
-            /** Net Pnl */
-            net_pnl: string;
-            /** Final Balance */
-            final_balance: string;
-            /** Open Positions */
-            open_positions: number;
             /** Decisions */
             decisions: {
                 [key: string]: number;
@@ -1441,92 +2433,113 @@ export interface components {
             events: {
                 [key: string]: number;
             };
+            /** Final Balance */
+            final_balance: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "replay";
+            /** Net Pnl */
+            net_pnl: string;
+            /** Open Positions */
+            open_positions: number;
+            /** Pair */
+            pair: string;
+            /** Run Id */
+            run_id: string;
+            /** Strategy */
+            strategy: string;
+            /** Trades */
+            trades: number;
+            /** Winners */
+            winners: number;
         };
         /** ReportDetail */
         ReportDetail: {
-            /** Id */
-            id: string;
-            /** Strategy */
-            strategy: string;
-            /** Version */
-            version: number | null;
-            /** Source */
-            source: string | null;
-            /** Pair */
-            pair: string;
-            /** Timeframe */
-            timeframe: string;
-            /**
-             * Generated At
-             * Format: date-time
-             */
-            generated_at: string;
-            /** First Bar */
-            first_bar: string | null;
-            /** Last Bar */
-            last_bar: string | null;
             /** Bars */
             bars: number;
-            metrics: components["schemas"]["Metrics"];
-            /** Verdict */
-            verdict: string | null;
-            /** Beats Baseline */
-            beats_baseline: boolean | null;
             /** Baseline Comparison */
             baseline_comparison: {
                 [key: string]: unknown;
             } | null;
-            /** Trades */
-            trades: {
-                [key: string]: unknown;
-            }[];
-            /** Skipped */
-            skipped: {
-                [key: string]: number;
-            };
-            /** Limit Warning */
-            limit_warning: string | null;
-            /** Limit Breaches */
-            limit_breaches: {
-                [key: string]: unknown;
-            }[];
-            /** Missing Trade Days Count */
-            missing_trade_days_count: number;
+            /** Beats Baseline */
+            beats_baseline: boolean | null;
             /** Data Source */
             data_source: string | null;
             /** Equity Daily */
-            equity_daily: components["schemas"]["desk__entrypoints__api__reports__EquityPoint"][];
-        };
-        /** ReportSummary */
-        ReportSummary: {
-            /** Id */
-            id: string;
-            /** Strategy */
-            strategy: string;
-            /** Version */
-            version: number | null;
-            /** Source */
-            source: string | null;
-            /** Pair */
-            pair: string;
-            /** Timeframe */
-            timeframe: string;
+            equity_daily: components["schemas"]["desk__entrypoints__api__routes__reports__EquityPoint"][];
+            /** First Bar */
+            first_bar: string | null;
             /**
              * Generated At
              * Format: date-time
              */
             generated_at: string;
-            /** First Bar */
-            first_bar: string | null;
+            /** Id */
+            id: string;
             /** Last Bar */
             last_bar: string | null;
-            /** Bars */
-            bars: number;
+            /** Limit Breaches */
+            limit_breaches: {
+                [key: string]: unknown;
+            }[];
+            /** Limit Warning */
+            limit_warning: string | null;
             metrics: components["schemas"]["Metrics"];
+            /** Missing Trade Days Count */
+            missing_trade_days_count: number;
+            /** Pair */
+            pair: string;
+            /** Skipped */
+            skipped: {
+                [key: string]: number;
+            };
+            /** Source */
+            source: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Timeframe */
+            timeframe: string;
+            /** Trades */
+            trades: {
+                [key: string]: unknown;
+            }[];
             /** Verdict */
             verdict: string | null;
+            /** Version */
+            version: number | null;
+        };
+        /** ReportSummary */
+        ReportSummary: {
+            /** Bars */
+            bars: number;
             /** Beats Baseline */
             beats_baseline: boolean | null;
+            /** First Bar */
+            first_bar: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Id */
+            id: string;
+            /** Last Bar */
+            last_bar: string | null;
+            metrics: components["schemas"]["Metrics"];
+            /** Pair */
+            pair: string;
+            /** Source */
+            source: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Timeframe */
+            timeframe: string;
+            /** Verdict */
+            verdict: string | null;
+            /** Version */
+            version: number | null;
         };
         /**
          * ResearchSplit
@@ -1539,25 +2552,62 @@ export interface components {
              */
             data_start: string;
             /**
-             * Train Start
+             * Locked Test End
              * Format: date
              */
-            train_start: string;
-            /**
-             * Train End
-             * Format: date
-             */
-            train_end: string;
+            locked_test_end: string;
             /**
              * Locked Test Start
              * Format: date
              */
             locked_test_start: string;
             /**
-             * Locked Test End
+             * Train End
              * Format: date
              */
-            locked_test_end: string;
+            train_end: string;
+            /**
+             * Train Start
+             * Format: date
+             */
+            train_start: string;
+        };
+        /** ResearchStrategyOption */
+        ResearchStrategyOption: {
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "baseline" | "inbox";
+            /** Name */
+            name: string;
+            /** Timeframe */
+            timeframe: string;
+        };
+        /** ResearchStressResponse */
+        ResearchStressResponse: {
+            /** Available Pairs */
+            available_pairs: string[];
+            /** Available Strategies */
+            available_strategies: components["schemas"]["ResearchStrategyOption"][];
+            /** Bars Used */
+            bars_used: number;
+            monte_carlo: components["schemas"]["MonteCarloSummary"] | null;
+            /**
+             * Regimes
+             * @default []
+             */
+            regimes: components["schemas"]["RegimeBucketStats"][];
+            /** Scenarios */
+            scenarios: components["schemas"]["StressScenarioResult"][];
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string | null;
+            /** Warnings */
+            warnings: string[];
         };
         /** RiskChangesRequest */
         RiskChangesRequest: {
@@ -1570,6 +2620,8 @@ export interface components {
         RiskPreview: {
             /** Changes */
             changes: components["schemas"]["PolicyChange"][];
+            /** Fields */
+            fields: components["schemas"]["SettingField"][];
             /** Increases Risk */
             increases_risk: boolean;
             /**
@@ -1577,8 +2629,6 @@ export interface components {
              * @enum {string}
              */
             required_confirmation: "INCREASE RISK" | "CONFIRM";
-            /** Fields */
-            fields: components["schemas"]["SettingField"][];
         };
         /** RiskSaveRequest */
         RiskSaveRequest: {
@@ -1591,43 +2641,43 @@ export interface components {
         };
         /** RiskSaved */
         RiskSaved: {
-            /** Changes */
-            changes: components["schemas"]["PolicyChange"][];
-            /** Increases Risk */
-            increases_risk: boolean;
             /** Backup */
             backup: string;
-            /** Saved At */
-            saved_at: string;
+            /** Changes */
+            changes: components["schemas"]["PolicyChange"][];
             /** Fields */
             fields: components["schemas"]["SettingField"][];
+            /** Increases Risk */
+            increases_risk: boolean;
+            /** Saved At */
+            saved_at: string;
         };
         /** RiskSettingsView */
         RiskSettingsView: {
-            /** Valid */
-            valid: boolean;
+            /** Available Pairs */
+            available_pairs: string[];
             /** Error */
             error: string | null;
             /** Fields */
             fields: components["schemas"]["SettingField"][];
-            /** Available Pairs */
-            available_pairs: string[];
+            /** Valid */
+            valid: boolean;
         };
         /** RunInfo */
         RunInfo: {
+            /** Account Id */
+            account_id: string | null;
+            /** First Time */
+            first_time: string | null;
             /** Id */
             id: string;
-            /** Label */
-            label: string;
             /**
              * Kind
              * @enum {string}
              */
             kind: "desk" | "replay";
-            /** Account Id */
-            account_id: string | null;
-            /** First Time */
-            first_time: string | null;
+            /** Label */
+            label: string;
             /** Last Time */
             last_time: string | null;
             /** Trades */
@@ -1652,23 +2702,23 @@ export interface components {
         };
         /** SettingField */
         SettingField: {
-            /** Path */
-            path: string;
-            /** Label */
-            label: string;
-            /** Value */
-            value: string | number | boolean | string[] | null;
+            /** Choices */
+            choices?: string[];
             /** Editable */
             editable: boolean;
-            /** Note */
-            note?: string | null;
             /**
              * Kind
              * @enum {string}
              */
             kind: "percent" | "count" | "pairs" | "choice" | "text" | "flag" | "multiplier" | "leverage";
-            /** Choices */
-            choices?: string[];
+            /** Label */
+            label: string;
+            /** Note */
+            note?: string | null;
+            /** Path */
+            path: string;
+            /** Value */
+            value: string | number | boolean | string[] | null;
         };
         /** ShockAlertView */
         ShockAlertView: {
@@ -1676,6 +2726,8 @@ export interface components {
             alert_id: string;
             /** Currency */
             currency: string;
+            /** Dispatched At */
+            dispatched_at: string | null;
             /**
              * Level
              * @enum {string}
@@ -1688,13 +2740,16 @@ export interface components {
              * Format: date-time
              */
             triggered_at: string;
-            /** Dispatched At */
-            dispatched_at: string | null;
         };
         /** ShockView */
         ShockView: {
             /** Currency */
             currency: string;
+            /**
+             * Evaluated At
+             * Format: date-time
+             */
+            evaluated_at: string;
             /**
              * Level
              * @enum {string}
@@ -1702,77 +2757,72 @@ export interface components {
             level: "none" | "elevated" | "severe";
             /** Reasons */
             reasons: string[];
-            /**
-             * Evaluated At
-             * Format: date-time
-             */
-            evaluated_at: string;
         };
         /** SignalView */
         SignalView: {
-            /** Timeframe */
-            timeframe: string;
-            /** Strategy Version */
-            strategy_version: number;
             /** Reference Price */
             reference_price: string;
             /** Stop Price */
             stop_price: string;
+            /** Strategy Version */
+            strategy_version: number;
             /** Take Profit Price */
             take_profit_price: string | null;
+            /** Timeframe */
+            timeframe: string;
         };
         /** SnapshotView */
         SnapshotView: {
-            base_shock: components["schemas"]["ShockView"];
-            quote_shock: components["schemas"]["ShockView"];
             /** Base Blackout */
             base_blackout: boolean;
-            /** Quote Blackout */
-            quote_blackout: boolean;
-            /** Rate Diff Pct */
-            rate_diff_pct: number | null;
-            /** Rate Score */
-            rate_score: number;
+            base_shock: components["schemas"]["ShockView"];
             /** Calendar Score */
             calendar_score: number;
+            /** Headline Count */
+            headline_count: number;
             /** News Score */
             news_score: number;
             /** Positioning Score */
             positioning_score: number;
+            /** Quote Blackout */
+            quote_blackout: boolean;
+            quote_shock: components["schemas"]["ShockView"];
+            /** Rate Diff Pct */
+            rate_diff_pct: number | null;
+            /** Rate Score */
+            rate_score: number;
             /** Risk Mood Score */
             risk_mood_score: number;
-            /** Headline Count */
-            headline_count: number;
         };
         /**
          * SpecFileView
          * @description The validation of one spec file.
          */
         SpecFileView: {
-            /** Path */
-            path: string;
-            /** Ok */
-            ok: boolean;
-            /** Name */
-            name: string | null;
-            /** Version */
-            version: number | null;
-            /** Pairs */
-            pairs: string[];
-            /** Timeframe */
-            timeframe: string | null;
-            /** Errors */
-            errors: string[];
-            /** Warnings */
-            warnings: string[];
-            /** Missing Blocks */
-            missing_blocks: string[];
-            /** Unmet Data */
-            unmet_data: string[];
             /** Baselines To Beat */
             baselines_to_beat: {
                 [key: string]: string[];
             };
+            /** Errors */
+            errors: string[];
+            /** Missing Blocks */
+            missing_blocks: string[];
+            /** Name */
+            name: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Pairs */
+            pairs: string[];
+            /** Path */
+            path: string;
+            /** Timeframe */
+            timeframe: string | null;
+            /** Unmet Data */
+            unmet_data: string[];
+            /** Version */
+            version: number | null;
+            /** Warnings */
+            warnings: string[];
         };
         /** StagedFileResponse */
         StagedFileResponse: {
@@ -1790,41 +2840,41 @@ export interface components {
         };
         /** StrategyEntry */
         StrategyEntry: {
-            /** Path */
-            path: string;
-            /** Ok */
-            ok: boolean;
-            /** Name */
-            name: string | null;
-            /** Version */
-            version: number | null;
-            /** Pairs */
-            pairs: string[];
-            /** Timeframe */
-            timeframe: string | null;
-            /** Errors */
-            errors: string[];
-            /** Warnings */
-            warnings: string[];
-            /** Missing Blocks */
-            missing_blocks: string[];
-            /** Unmet Data */
-            unmet_data: string[];
             /** Baselines To Beat */
             baselines_to_beat: {
                 [key: string]: string[];
             };
+            /** Errors */
+            errors: string[];
             /**
              * Group
              * @enum {string}
              */
             group: "baseline" | "inbox";
+            latest_backtest: components["schemas"]["LatestBacktest"] | null;
+            /** Missing Blocks */
+            missing_blocks: string[];
+            /** Name */
+            name: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Pairs */
+            pairs: string[];
+            /** Path */
+            path: string;
             /**
              * Status
              * @enum {string}
              */
             status: "ok" | "invalid";
-            latest_backtest: components["schemas"]["LatestBacktest"] | null;
+            /** Timeframe */
+            timeframe: string | null;
+            /** Unmet Data */
+            unmet_data: string[];
+            /** Version */
+            version: number | null;
+            /** Warnings */
+            warnings: string[];
         };
         /** StrategyValidateJob */
         StrategyValidateJob: {
@@ -1847,28 +2897,53 @@ export interface components {
         };
         /** StrategyValidateResult */
         StrategyValidateResult: {
+            /** Files */
+            files: components["schemas"]["SpecFileView"][];
+            /** Invalid */
+            invalid: number;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             kind: "strategy_validate";
-            /** Files */
-            files: components["schemas"]["SpecFileView"][];
             /** Valid */
             valid: number;
-            /** Invalid */
-            invalid: number;
+        };
+        /** StressScenarioResult */
+        StressScenarioResult: {
+            /** Commission Per Lot */
+            commission_per_lot: number;
+            /** Expectancy R */
+            expectancy_r: number;
+            /** Label */
+            label: string;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Name */
+            name: string;
+            /** Net Return Pct */
+            net_return_pct: number;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Slippage Pips */
+            slippage_pips: number;
+            /** Survives */
+            survives: boolean;
+            /** Trades */
+            trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
         };
         /** SystemView */
         SystemView: {
-            policy: components["schemas"]["PolicySummary"] | null;
-            /** Policy Error */
-            policy_error: string | null;
-            kill_switch: components["schemas"]["KillSwitchState"];
             /** Events */
             events: components["schemas"]["EventView"][];
             /** Freshness */
             freshness: components["schemas"]["FreshnessView"][];
+            kill_switch: components["schemas"]["KillSwitchState"];
+            policy: components["schemas"]["PolicySummary"] | null;
+            /** Policy Error */
+            policy_error: string | null;
             /** Schema Version */
             schema_version: number;
         };
@@ -1879,54 +2954,54 @@ export interface components {
         Timeframe: "M15" | "H1" | "H4" | "D1";
         /** TimeframeStatus */
         TimeframeStatus: {
-            /** Timeframe */
-            timeframe: string;
             /** Bars */
             bars: number;
             /** First Time */
             first_time: string | null;
             /** Last Time */
             last_time: string | null;
+            /** Timeframe */
+            timeframe: string;
         };
         /** TradeView */
         TradeView: {
-            /** Position Id */
-            position_id: string;
+            /** Commission */
+            commission: string;
+            /** Currency */
+            currency: string;
             /** Decision Id */
             decision_id: string;
-            /** Symbol */
-            symbol: string;
-            /**
-             * Side
-             * @enum {string}
-             */
-            side: "buy" | "sell";
-            /** Units */
-            units: number;
+            /** Entry Price */
+            entry_price: string;
             /**
              * Entry Time
              * Format: date-time
              */
             entry_time: string;
-            /** Entry Price */
-            entry_price: string;
-            /** Stop Price */
-            stop_price: string | null;
+            /** Exit Price */
+            exit_price: string;
+            /** Exit Reason */
+            exit_reason: string;
             /**
              * Exit Time
              * Format: date-time
              */
             exit_time: string;
-            /** Exit Price */
-            exit_price: string;
-            /** Exit Reason */
-            exit_reason: string;
-            /** Commission */
-            commission: string;
             /** Pnl */
             pnl: string;
-            /** Currency */
-            currency: string;
+            /** Position Id */
+            position_id: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Stop Price */
+            stop_price: string | null;
+            /** Symbol */
+            symbol: string;
+            /** Units */
+            units: number;
         };
         /** TradesView */
         TradesView: {
@@ -1935,37 +3010,58 @@ export interface components {
         };
         /** ValidationError */
         ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */
             msg: string;
             /** Error Type */
             type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
+        };
+        /**
+         * _ClearKillSwitchRequest
+         * @description Clearing is deliberate: the word CLEAR typed exactly, and why.
+         */
+        _ClearKillSwitchRequest: {
+            /**
+             * Confirmation
+             * @constant
+             */
+            confirmation: "CLEAR";
+            /** Reason */
+            reason: string;
+        };
+        /** _KillSwitchRequest */
+        _KillSwitchRequest: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** EquityPoint */
-        desk__entrypoints__api__reports__EquityPoint: {
-            /** Trade Date */
-            trade_date: string | null;
-            /** Time */
-            time: string;
+        desk__entrypoints__api__routes__reports__EquityPoint: {
             /** Equity */
             equity: number;
+            /** Time */
+            time: string;
+            /** Trade Date */
+            trade_date: string | null;
         };
         /** EquityPoint */
         desk__operations__infrastructure__read_models__EquityPoint: {
+            /** Balance */
+            balance: string;
+            /** Equity */
+            equity: string;
             /**
              * Time
              * Format: date-time
              */
             time: string;
-            /** Equity */
-            equity: string;
-            /** Balance */
-            balance: string;
         };
     };
     responses: never;
@@ -1976,9 +3072,15 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    get_settings_api_settings_risk_get: {
+    get_bars_api_bars_get: {
         parameters: {
-            query?: never;
+            query: {
+                symbol: string;
+                timeframe: components["schemas"]["Timeframe"] | "M1";
+                run?: string | null;
+                start?: string | null;
+                end?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1991,31 +3093,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RiskSettingsView"];
-                };
-            };
-        };
-    };
-    save_api_settings_risk_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RiskSaveRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RiskSaved"];
+                    "application/json": components["schemas"]["BarsView"];
                 };
             };
             /** @description Validation Error */
@@ -2029,63 +3107,13 @@ export interface operations {
             };
         };
     };
-    preview_api_settings_risk_preview_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RiskChangesRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RiskPreview"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    audit_api_settings_risk_audit_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuditEntry"][];
-                };
-            };
-        };
-    };
-    list_jobs_api_jobs_get: {
+    get_chart_bars_api_charts_bars_get: {
         parameters: {
             query?: {
+                symbol?: string;
+                timeframe?: components["schemas"]["Timeframe"] | "M1";
                 limit?: number;
+                strategy?: string | null;
             };
             header?: never;
             path?: never;
@@ -2099,7 +3127,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Job"][];
+                    "application/json": components["schemas"]["ChartBarsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2113,48 +3141,20 @@ export interface operations {
             };
         };
     };
-    start_job_api_jobs_post: {
+    get_live_chart_api_charts_live_get: {
         parameters: {
-            query?: never;
+            query?: {
+                symbol?: string;
+                timeframe?: "M1" | "M5" | "M15" | "H1" | "H4" | "D1" | "W1" | "MN1";
+                count?: number;
+                before?: string | null;
+                strategy?: string | null;
+                indicators?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Job"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_job_api_jobs__job_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
         requestBody?: never;
         responses: {
             /** @description Successful Response */
@@ -2163,7 +3163,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Job"];
+                    "application/json": components["schemas"]["LiveChartResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2177,38 +3177,7 @@ export interface operations {
             };
         };
     };
-    cancel_job_api_jobs__job_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Job"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_summary_api_intelligence_summary_get: {
+    stream_live_ticks_api_charts_stream_get: {
         parameters: {
             query?: {
                 symbol?: string;
@@ -2225,7 +3194,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IntelligenceSummaryResponse"];
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -2239,12 +3208,84 @@ export interface operations {
             };
         };
     };
-    get_news_api_intelligence_news_get: {
+    start_crypto_backtest_api_crypto_backtest_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CryptoBacktestParams"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_crypto_fetch_api_crypto_fetch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CryptoFetchParams"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_funding_api_crypto_funding_get: {
         parameters: {
             query?: {
-                currency?: string | null;
-                severity?: string | null;
-                days?: number;
+                symbol?: string;
                 limit?: number;
             };
             header?: never;
@@ -2259,7 +3300,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewsListResponse"];
+                    "application/json": components["schemas"]["CryptoFundingResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2273,80 +3314,22 @@ export interface operations {
             };
         };
     };
-    get_calendar_api_intelligence_calendar_get: {
-        parameters: {
-            query?: {
-                currency?: string | null;
-                days_ahead?: number;
-                days_back?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CalendarListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    import_calendar_api_intelligence_calendar_import_post: {
+    start_crypto_funding_capture_api_crypto_funding_capture_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CalendarImportRequest"];
+                "application/json": components["schemas"]["CryptoFundingCaptureParams"];
             };
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CalendarImportResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_intelligence_refresh_api_jobs_intelligence_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -2357,16 +3340,29 @@ export interface operations {
                     "application/json": components["schemas"]["Job"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
-    get_strategies_api_strategies_get: {
+    engage_crypto_kill_switch_api_crypto_kill_switch_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["_KillSwitchRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2374,41 +3370,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StrategiesView"];
+                    "application/json": components["schemas"]["KillSwitchState"];
                 };
             };
-        };
-    };
-    get_preferences_api_preferences_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description Validation Error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DashboardPreferences"];
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    save_preferences_api_preferences_post: {
+    clear_crypto_kill_switch_api_crypto_kill_switch_clear_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DashboardPreferences"];
+                "application/json": components["schemas"]["_ClearKillSwitchRequest"];
             };
         };
         responses: {
@@ -2418,7 +3407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DashboardPreferences"];
+                    "application/json": components["schemas"]["KillSwitchState"];
                 };
             };
             /** @description Validation Error */
@@ -2432,61 +3421,12 @@ export interface operations {
             };
         };
     };
-    list_reports_api_reports_get: {
+    run_crypto_preflight_api_crypto_preflight_post: {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportSummary"][];
-                };
+            header?: {
+                "X-Desk-CSRF"?: string | null;
             };
-        };
-    };
-    get_report_api_reports__report_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                report_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_status_api_session_get: {
-        parameters: {
-            query?: never;
-            header?: never;
             path?: never;
             cookie?: {
                 desk_session?: string | null;
@@ -2500,7 +3440,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionStatus"];
+                    "application/json": components["schemas"]["CryptoPreflightResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2514,40 +3454,7 @@ export interface operations {
             };
         };
     };
-    open_session_api_session_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SessionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    runs_api_runs_get: {
+    get_crypto_status_api_crypto_status_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2562,17 +3469,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunInfo"][];
+                    "application/json": components["schemas"]["CryptoStatusResponse"];
                 };
             };
         };
     };
-    get_overview_api_overview_get: {
+    get_ctrader_account_api_ctrader_account_get: {
         parameters: {
-            query: {
-                /** @description a run id from /api/runs */
-                run: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -2585,7 +3489,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Overview"];
+                    "application/json": components["schemas"]["CTraderAccountResponse"];
+                };
+            };
+        };
+    };
+    stage_import_file_api_data_import_stage_post: {
+        parameters: {
+            query: {
+                batch_id: string;
+                filename: string;
+            };
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagedFileResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2599,11 +3530,10 @@ export interface operations {
             };
         };
     };
-    get_equity_api_equity_get: {
+    get_data_status_api_data_status_get: {
         parameters: {
             query: {
-                /** @description a run id from /api/runs */
-                run: string;
+                symbol: string;
             };
             header?: never;
             path?: never;
@@ -2617,7 +3547,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EquityCurve"];
+                    "application/json": components["schemas"]["DataStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_day_review_api_day_review_get: {
+        parameters: {
+            query?: {
+                symbol?: string;
+                date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayReviewResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2702,7 +3664,7 @@ export interface operations {
             };
         };
     };
-    get_trades_api_trades_get: {
+    get_equity_api_equity_get: {
         parameters: {
             query: {
                 /** @description a run id from /api/runs */
@@ -2720,7 +3682,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TradesView"];
+                    "application/json": components["schemas"]["EquityCurve"];
                 };
             };
             /** @description Validation Error */
@@ -2734,112 +3696,18 @@ export interface operations {
             };
         };
     };
-    get_bars_api_bars_get: {
-        parameters: {
-            query: {
-                symbol: string;
-                timeframe: components["schemas"]["Timeframe"] | "M1";
-                run?: string | null;
-                start?: string | null;
-                end?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BarsView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_data_status_api_data_status_get: {
-        parameters: {
-            query: {
-                symbol: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    stage_import_file_api_data_import_stage_post: {
-        parameters: {
-            query: {
-                batch_id: string;
-                filename: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StagedFileResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_research_split_api_research_split_get: {
+    engage_forex_kill_switch_api_forex_kill_switch_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["_KillSwitchRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2847,16 +3715,63 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResearchSplit"] | null;
+                    "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    get_system_api_system_get: {
+    clear_forex_kill_switch_api_forex_kill_switch_clear_post: {
         parameters: {
-            query: {
-                /** @description a run id from /api/runs */
-                run: string;
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_ClearKillSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar_api_intelligence_calendar_get: {
+        parameters: {
+            query?: {
+                currency?: string | null;
+                days_ahead?: number;
+                days_back?: number;
             };
             header?: never;
             path?: never;
@@ -2870,7 +3785,276 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SystemView"];
+                    "application/json": components["schemas"]["CalendarListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_calendar_api_intelligence_calendar_import_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarImportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_news_api_intelligence_news_get: {
+        parameters: {
+            query?: {
+                currency?: string | null;
+                severity?: string | null;
+                days?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_summary_api_intelligence_summary_get: {
+        parameters: {
+            query?: {
+                symbol?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntelligenceSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_api_jobs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_job_api_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"] | components["schemas"]["CryptoFetchJob"] | components["schemas"]["CryptoBacktestJob"] | components["schemas"]["CryptoFundingCaptureJob"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_intelligence_refresh_api_jobs_intelligence_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_api_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_job_api_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
             /** @description Validation Error */
@@ -2926,9 +4110,13 @@ export interface operations {
                 /** @description a run id from /api/runs */
                 run: string;
             };
-            header?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2943,6 +4131,551 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    engage_global_kill_switch_api_kill_switch_global_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["_KillSwitchRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_global_kill_switch_api_kill_switch_global_clear_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_ClearKillSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_overview_api_overview_get: {
+        parameters: {
+            query: {
+                /** @description a run id from /api/runs */
+                run: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preferences_api_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardPreferences"];
+                };
+            };
+        };
+    };
+    save_preferences_api_preferences_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardPreferences"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardPreferences"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_reports_api_reports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportSummary"][];
+                };
+            };
+        };
+    };
+    get_report_api_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_research_split_api_research_split_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchSplit"] | null;
+                };
+            };
+        };
+    };
+    get_research_stress_api_research_stress_get: {
+        parameters: {
+            query?: {
+                symbol?: string;
+                strategy?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchStressResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_api_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunInfo"][];
+                };
+            };
+        };
+    };
+    session_status_api_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_session_api_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_settings_risk_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskSettingsView"];
+                };
+            };
+        };
+    };
+    save_api_settings_risk_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RiskSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audit_api_settings_risk_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEntry"][];
+                };
+            };
+        };
+    };
+    preview_api_settings_risk_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RiskChangesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_strategies_api_strategies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategiesView"];
+                };
+            };
+        };
+    };
+    get_system_api_system_get: {
+        parameters: {
+            query: {
+                /** @description a run id from /api/runs */
+                run: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trades_api_trades_get: {
+        parameters: {
+            query: {
+                /** @description a run id from /api/runs */
+                run: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradesView"];
                 };
             };
             /** @description Validation Error */
