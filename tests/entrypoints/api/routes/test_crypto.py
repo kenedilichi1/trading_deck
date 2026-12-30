@@ -2164,3 +2164,1279 @@ def test_crypto_stream_closes_underlying_generator_on_disconnect(
     assert events[0] == ("status", {"state": "connected", "symbol": "BTCUSDT"})
     assert len(events) == 2
     assert closed is True
+
+
+# --- M9h: GET /api/crypto/account & POST /api/crypto/run-step ------------------------------
+
+
+_FAST_BREAKOUT_SPEC = """
+name: crypto_fast_breakout
+version: 1
+source: "Test deterministic 4H channel breakout"
+pairs: [BTCUSDT, ETHUSDT]
+timeframe: H4
+direction: both
+entry:
+  block: channel_breakout
+  params: {lookback: 5}
+filters: []
+stop:
+  block: channel_opposite
+  params: {}
+exits:
+  - block: opposite_signal
+    params: {}
+tunable:
+  entry.params.lookback: [3, 10]
+missing_blocks: []
+"""
+
+
+def _write_breakout_strategy(tmp_path: Path) -> Path:
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    crypto_dir.mkdir(parents=True, exist_ok=True)
+    (crypto_dir / "crypto_fast_breakout.yaml").write_text(_FAST_BREAKOUT_SPEC, encoding="utf-8")
+    return strat_root
+
+
+def _breakout_bars(
+    *,
+    last_bar_open: datetime,
+    count: int = 25,
+    trigger_breakout_on_last: bool = True,
+    step_hours: int = 4,
+) -> pd.DataFrame:
+    """Build `count` H4 bars ending at `last_bar_open`. If `trigger_breakout_on_last` is True,
+    bar `count - 1` breaks cleanly above the previous 5-bar high (70_500 -> 72_000)."""
+    times = [last_bar_open - timedelta(hours=step_hours * (count - 1 - i)) for i in range(count)]
+    rows: list[dict[str, float]] = []
+    for i in range(count):
+        if trigger_breakout_on_last and i == count - 1:
+            o, h, low, c = 70_200.0, 72_300.0, 70_100.0, 72_000.0
+        else:
+            o, h, low, c = 70_000.0, 70_500.0, 69_500.0, 70_000.0
+        rows.append(
+            {
+                "bid_open": o,
+                "bid_high": h,
+                "bid_low": low,
+                "bid_close": c,
+                "ask_open": o + 10.0,
+                "ask_high": h + 10.0,
+                "ask_low": low + 10.0,
+                "ask_close": c + 10.0,
+                "volume": 50.0,
+            }
+        )
+    idx = pd.DatetimeIndex(times, name="time", tz="UTC")
+    return pd.DataFrame(rows, index=idx)
+
+
+def _gateio_klines_from_frame(frame: pd.DataFrame) -> GatePublicMarketData:
+    def fake_get(url: str, params: dict[str, str | int]) -> Any:
+        del params
+        if url.endswith("/futures/usdt/candlesticks"):
+            rows = []
+            times = pd.DatetimeIndex(frame.index)
+            for i, (_, row) in enumerate(frame.iterrows()):
+                ts_dt = times[i].to_pydatetime()
+                rows.append(
+                    {
+                        "t": int(ts_dt.timestamp()),
+                        "v": int(row["volume"]),
+                        "o": str(row["bid_open"]),
+                        "h": str(row["bid_high"]),
+                        "l": str(row["bid_low"]),
+                        "c": str(row["bid_close"]),
+                    }
+                )
+            return rows
+        raise AssertionError(f"unexpected url {url}")
+
+    return GatePublicMarketData(http_get=fake_get)
+
+
+def _write_testnet_env(tmp_path: Path, secret: str = "super-secret-value-999") -> Path:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"GATE_TESTNET_API_KEY=test-key-abc\nGATE_TESTNET_API_SECRET={secret}\n",
+        encoding="utf-8",
+    )
+    return env_file
+
+
+def test_crypto_account_refuses_live_mode(tmp_path: Path) -> None:
+    client = _make_client(
+        tmp_path,
+        crypto_policy_loader=lambda: _crypto_policy("live"),
+        env_path=_write_testnet_env(tmp_path),
+    )
+    resp = client.get("/api/crypto/account")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["configured"] is False
+    assert body["account_mode"] == "live"
+    assert "refuses live mode" in (body["error"] or "").lower()
+
+
+def test_crypto_account_unconfigured_when_env_missing(tmp_path: Path) -> None:
+    client = _make_client(
+        tmp_path,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.get("/api/crypto/account")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["configured"] is False
+    assert body["account_mode"] == "testnet"
+    assert "GATE_TESTNET_API_KEY" in (body["error"] or "")
+
+
+def test_crypto_account_returns_balances_and_open_positions_with_stop_verification(
+    tmp_path: Path,
+) -> None:
+    env_file = _write_testnet_env(tmp_path)
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        if url.endswith("/futures/usdt/accounts"):
+            return {
+                "currency": "USDT",
+                "total": "10000.00",
+                "available": "9200.50",
+                "unrealised_pnl": "125.25",
+                "position_margin": "750.00",
+                "order_margin": "49.50",
+                "in_dual_mode": False,
+            }
+        if url.endswith("/futures/usdt/positions"):
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "size": 100,  # 0.0100 BTC
+                    "entry_price": "70000.0",
+                    "unrealised_pnl": "125.25",
+                },
+                {
+                    "contract": "ETH_USDT",
+                    "size": -10,  # 0.10 ETH
+                    "entry_price": "3000.0",
+                    "unrealised_pnl": "0",
+                },
+            ]
+        if url.endswith("/futures/usdt/price_orders"):
+            return [
+                {
+                    "id": 42,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "69000.0", "rule": 2},
+                }
+            ]
+        raise AssertionError(f"unexpected url {url}")
+
+    client = _make_client(
+        tmp_path,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=fake_http,
+            kill_switch_check=lambda: False,
+        ),
+    )
+    resp = client.get("/api/crypto/account")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is True
+    assert body["configured"] is True
+    assert body["account_mode"] == "testnet"
+    assert body["currency"] == "USDT"
+    assert body["total"] == "10000.00"
+    assert body["available"] == "9200.50"
+    assert body["unrealised_pnl"] == "125.25"
+    assert body["equity"] == "10125.25"
+    assert body["position_margin"] == "750.00"
+    assert body["order_margin"] == "49.50"
+    assert body["in_dual_mode"] is False
+    assert body["error"] is None
+    assert body["open_positions"] == [
+        {
+            "symbol": "BTCUSDT",
+            "side": "buy",
+            "qty": "0.0100",
+            "avg_price": "70000.0",
+            "stop_loss": "69000.0",
+            "unrealised_pnl": "125.25",
+            "stop_loss_verified": True,
+        },
+        {
+            "symbol": "ETHUSDT",
+            "side": "sell",
+            "qty": "0.10",
+            "avg_price": "3000.0",
+            "stop_loss": None,
+            "unrealised_pnl": "0",
+            "stop_loss_verified": False,
+        },
+    ]
+
+
+def test_crypto_account_scrubs_secret_on_gate_error_and_returns_200(tmp_path: Path) -> None:
+    secret = "ultra-secret-gate-token-777"
+    env_file = _write_testnet_env(tmp_path, secret=secret)
+
+    def failing_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, url, headers, data
+        raise GateBrokerError(f"upstream rejected signature for {secret}")
+
+    client = _make_client(
+        tmp_path,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=failing_http,
+            kill_switch_check=lambda: False,
+        ),
+    )
+    resp = client.get("/api/crypto/account")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["configured"] is True
+    assert secret not in (body["error"] or "")
+    assert "[REDACTED]" in (body["error"] or "")
+
+
+def test_crypto_run_step_rejects_live_execution_mode_with_422(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "live",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 422
+
+
+def test_crypto_run_step_dry_run_with_signal_journals_dry_run_decision(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    # Last bar opened 4h ago -> closed exactly at NOW
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "done", done
+    res = done["result"]
+    assert res["kind"] == "crypto_run_step"
+    assert res["strategy"] == "crypto_fast_breakout"
+    assert res["symbol"] == "BTCUSDT"
+    assert res["timeframe"] == "H4"
+    assert res["execution_mode"] == "dry_run"
+    assert res["bars_source"] == "stored"
+    assert res["bars_evaluated"] == 25
+    assert res["halted"] is False
+    assert res["warming_up"] is False
+    assert res["signal_found"] is True
+    assert res["signal_side"] == "buy"
+    assert res["outcome"] == "dry_run"
+    assert Decimal(res["qty"]) > 0
+    assert Decimal(res["entry_price"]) == Decimal("72000.00")
+    assert Decimal(res["stop_loss"]) < Decimal(res["entry_price"])
+    assert res["client_order_id"] is not None
+    assert res["kill_switch_triggered"] is False
+
+    # Verify written to crypto_journal.jsonl and readable via GET /api/crypto/journal
+    journal = client.get("/api/crypto/journal").json()
+    assert journal["count"] == 1
+    assert journal["items"][0]["outcome"] == "dry_run"
+    assert journal["items"][0]["symbol"] == "BTCUSDT"
+    assert journal["items"][0]["client_order_id"] == res["client_order_id"]
+
+
+def test_crypto_run_step_dry_run_with_no_signal_returns_signal_found_false(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=False)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "done", done
+    res = done["result"]
+    assert res["signal_found"] is False
+    assert res["signal_side"] is None
+    assert res["outcome"] is None
+    assert res["qty"] == "0"
+    assert res["halted"] is False
+    assert client.get("/api/crypto/journal").json()["count"] == 0
+
+
+def test_crypto_run_step_drops_forming_bar_for_zero_lookahead(tmp_path: Path) -> None:
+    """Bar 25 (the breakout bar) opened 1h ago for an H4 strategy -> still forming at NOW!
+    It MUST be dropped so bars_evaluated == 25 and signal_found == False."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    # 25 closed flat bars + 1 forming breakout bar opening at NOW - 1h (closes at NOW + 3h)
+    closed_flat = _breakout_bars(
+        last_bar_open=NOW - timedelta(hours=5), count=25, trigger_breakout_on_last=False
+    )
+    forming_breakout = pd.DataFrame(
+        [
+            {
+                "bid_open": 70_200.0,
+                "bid_high": 72_500.0,
+                "bid_low": 70_100.0,
+                "bid_close": 72_000.0,
+                "ask_open": 70_210.0,
+                "ask_high": 72_510.0,
+                "ask_low": 70_110.0,
+                "ask_close": 72_010.0,
+                "volume": 90.0,
+            }
+        ],
+        index=pd.DatetimeIndex([NOW - timedelta(hours=1)], name="time", tz="UTC"),
+    )
+    combined = pd.concat([closed_flat, forming_breakout])
+
+    current_time = [NOW]
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        gateio_factory=lambda: _gateio_klines_from_frame(combined),
+        env_path=tmp_path / "missing.env",
+        clock=lambda: current_time[0],
+    )
+
+    # At NOW: forming breakout bar is dropped -> 25 closed bars -> no signal
+    r1 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "live",
+        },
+    )
+    assert r1.status_code == 200
+    d1 = _wait_job(client, r1.json()["id"])
+    assert d1["status"] == "done", d1
+    assert d1["result"]["bars_evaluated"] == 25
+    assert d1["result"]["signal_found"] is False
+
+    # Advance clock past forming bar's close (NOW + 3h): now all 26 bars are closed -> BUY signal!
+    current_time[0] = NOW + timedelta(hours=3)
+    r2 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "live",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = _wait_job(client, r2.json()["id"])
+    assert d2["status"] == "done", d2
+    assert d2["result"]["bars_evaluated"] == 26
+    assert d2["result"]["signal_found"] is True
+    assert d2["result"]["outcome"] == "dry_run"
+
+
+def test_crypto_run_step_halts_when_kill_switch_engaged(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+    )
+
+    # 1. Crypto kill switch engaged
+    assert client.post("/api/crypto/kill-switch", json={"reason": "manual halt"}).status_code == 200
+    r1 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r1.status_code == 200
+    d1 = _wait_job(client, r1.json()["id"])
+    assert d1["status"] == "done", d1
+    assert d1["result"]["halted"] is True
+    assert d1["result"]["halt_reason"] == "crypto_kill_switch"
+    assert d1["result"]["outcome"] is None
+    assert d1["result"]["qty"] == "0"
+    j1 = client.get("/api/crypto/journal").json()
+    assert j1["count"] == 1
+    assert j1["items"][0]["outcome"] == "rejected"
+    assert j1["items"][0]["kill_switch_triggered"] is True
+    assert any("crypto_kill_switch" in r for r in j1["items"][0]["reasons"])
+
+    # 2. Clear crypto switch, engage global switch -> still halted
+    assert (
+        client.post(
+            "/api/crypto/kill-switch/clear",
+            json={"confirmation": "CLEAR", "reason": "testing global switch"},
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/kill-switch/global", json={"reason": "global halt"}).status_code == 200
+    r2 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = _wait_job(client, r2.json()["id"])
+    assert d2["status"] == "done", d2
+    assert d2["result"]["halted"] is True
+    assert d2["result"]["halt_reason"] == "global_kill_switch"
+    assert d2["result"]["outcome"] is None
+    j2 = client.get("/api/crypto/journal").json()
+    assert j2["count"] == 2
+    assert j2["items"][0]["outcome"] == "rejected"
+    assert j2["items"][0]["kill_switch_triggered"] is True
+    assert any("global_kill_switch" in r for r in j2["items"][0]["reasons"])
+
+
+def test_crypto_run_step_refuses_live_policy_mode(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("live"),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "failed"
+    assert "refuses live mode" in (done["error"] or "").lower()
+
+
+def test_crypto_run_step_testnet_fails_when_credentials_missing(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "failed"
+    assert "GATE_TESTNET_API_KEY" in (done["error"] or "")
+
+
+def test_crypto_run_step_testnet_refuses_dual_mode_account(tmp_path: Path) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    env_file = _write_testnet_env(tmp_path)
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        if url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": "10000",
+                "available": "10000",
+                "in_dual_mode": True,
+            }
+        if url.endswith("/futures/usdt/positions"):
+            return []
+        if url.endswith("/futures/usdt/price_orders"):
+            return []
+        raise AssertionError(f"unexpected call {url}")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=fake_http,
+            kill_switch_check=lambda: False,
+        ),
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "failed"
+    assert "dual/hedge" in (done["error"] or "").lower()
+
+
+def test_crypto_run_step_testnet_executes_verifies_stop_and_journals_filled(
+    tmp_path: Path,
+) -> None:
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    env_file = _write_testnet_env(tmp_path)
+
+    state: dict[str, Any] = {"order_placed": False, "sl_price": None, "contracts": 0}
+    http_calls: list[tuple[str, str]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        http_calls.append((method, url))
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": "10000",
+                "available": "10000",
+                "unrealised_pnl": "0",
+                "in_dual_mode": False,
+            }
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            assert data is not None
+            state["order_placed"] = True
+            state["contracts"] = int(data["size"])
+            return {"id": "gate-ord-777", "status": "finished"}
+        if method == "POST" and url.endswith("/futures/usdt/price_orders"):
+            assert data is not None
+            state["sl_price"] = data["trigger"]["price"]
+            return {"id": "gate-sl-888"}
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            if not state["order_placed"]:
+                return []
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "size": state["contracts"],
+                    "entry_price": "72000.00",
+                    "unrealised_pnl": "0",
+                }
+            ]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            if state["sl_price"] is None:
+                return []
+            return [
+                {
+                    "id": "gate-sl-888",
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": state["sl_price"], "rule": 2},
+                }
+            ]
+        raise AssertionError(f"unexpected call {method} {url}")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=fake_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "done", done
+    res = done["result"]
+    assert res["execution_mode"] == "testnet"
+    assert res["halted"] is False
+    assert res["signal_found"] is True
+    assert res["signal_side"] == "buy"
+    assert res["outcome"] == "filled"
+    assert Decimal(res["qty"]) > 0
+    assert res["kill_switch_triggered"] is False
+    assert state["order_placed"] is True
+    assert state["sl_price"] is not None
+
+    # Verify filled entry was persisted in crypto_journal.jsonl
+    journal = client.get("/api/crypto/journal").json()
+    assert journal["count"] == 1
+    assert journal["items"][0]["outcome"] == "filled"
+    assert journal["items"][0]["symbol"] == "BTCUSDT"
+    assert journal["items"][0]["client_order_id"] == res["client_order_id"]
+
+
+# --- Risk-officer audit fixes (M9h hardening) ----------------------------------------------
+
+
+def test_crypto_run_step_persists_risk_book_drawdown_and_engages_kill_switch(
+    tmp_path: Path,
+) -> None:
+    """Blocking #1: peak equity persists across runs; 10,000 -> 8,000 breaches 15% max drawdown,
+    blocks order, and engages runtime/KILL_CRYPTO."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    bar_store = ParquetBarStore(tmp_path / "data")
+    # Bar 1: no breakout -> establishes peak_equity=10,000 in durable risk book
+    bars_1 = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=False)
+    bar_store.write("BTCUSDT", Timeframe.H4, bars_1)
+    env_file = _write_testnet_env(tmp_path)
+
+    equity_box = ["10000"]
+    orders_placed: list[dict[str, Any]] = []
+    current_time = [NOW]
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": equity_box[0],
+                "available": equity_box[0],
+                "unrealised_pnl": "0",
+                "in_dual_mode": False,
+            }
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return []
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            orders_placed.append(data or {})
+            return {"id": "unexpected-order"}
+        raise AssertionError(f"unexpected call {method} {url}")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        clock=lambda: current_time[0],
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=fake_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: current_time[0],
+        ),
+    )
+
+    # Run 1 at equity 10,000 -> saves peak_equity=10,000
+    r1 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert r1.status_code == 200
+    d1 = _wait_job(client, r1.json()["id"])
+    assert d1["status"] == "done", d1
+    assert (tmp_path / "runtime" / "crypto_risk_book_testnet.json").is_file()
+
+    # Run 2: new closed breakout bar + equity dropped to 8,000 (20% drawdown >= 15% limit)
+    current_time[0] = NOW + timedelta(hours=4)
+    bars_2 = _breakout_bars(last_bar_open=NOW, trigger_breakout_on_last=True)
+    bar_store.write("BTCUSDT", Timeframe.H4, bars_2)
+    equity_box[0] = "8000"
+
+    r2 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = _wait_job(client, r2.json()["id"])
+    assert d2["status"] == "done", d2
+    res2 = d2["result"]
+    assert res2["outcome"] == "rejected"
+    assert res2["kill_switch_triggered"] is True
+    assert any("max_drawdown" in r for r in res2["reasons"])
+    assert orders_placed == []
+    assert (tmp_path / "runtime" / "KILL_CRYPTO").is_file()
+
+
+def test_crypto_run_step_blocks_new_entry_when_same_symbol_position_already_open(
+    tmp_path: Path,
+) -> None:
+    """Blocking #2a: existing open position on same symbol blocks new entry."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    env_file = _write_testnet_env(tmp_path)
+    orders_placed: list[dict[str, Any]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": "10000",
+                "available": "9500",
+                "unrealised_pnl": "0",
+                "in_dual_mode": False,
+            }
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "size": 100,
+                    "entry_price": "70000.0",
+                    "unrealised_pnl": "50.0",
+                }
+            ]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return [
+                {
+                    "id": 99,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "69000.0", "rule": 2},
+                }
+            ]
+        if method == "POST":
+            orders_placed.append(data or {})
+            return {"id": "should-not-place"}
+        raise AssertionError(f"unexpected call {method} {url}")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=fake_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "done", done
+    res = done["result"]
+    assert res["signal_found"] is False
+    assert "open_position_already_exists" in res["reasons"]
+    assert orders_placed == []
+
+
+def test_crypto_run_step_same_bar_idempotency_prevents_duplicate_trade(tmp_path: Path) -> None:
+    """Blocking #2b: re-running on the exact same closed bar skips with bar_already_processed."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    current_time = [NOW]
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+        clock=lambda: current_time[0],
+    )
+
+    # First run executes dry_run on the bar
+    r1 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r1.status_code == 200
+    d1 = _wait_job(client, r1.json()["id"])
+    assert d1["status"] == "done", d1
+    assert d1["result"]["signal_found"] is True
+    assert d1["result"]["outcome"] == "dry_run"
+
+    # Second run 5 minutes later (still same closed bar!) must NOT trade again
+    current_time[0] = NOW + timedelta(minutes=5)
+    r2 = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = _wait_job(client, r2.json()["id"])
+    assert d2["status"] == "done", d2
+    assert d2["result"]["signal_found"] is False
+    assert "bar_already_processed" in d2["result"]["reasons"]
+    assert client.get("/api/crypto/journal").json()["count"] == 1
+
+
+def test_crypto_account_and_preflight_scrub_both_api_secret_and_api_key(tmp_path: Path) -> None:
+    """Blocking #3: GET /api/crypto/account and POST /api/crypto/preflight scrub both key+secret."""
+    api_key = "leak-api-key-123456"
+    api_secret = "leak-api-secret-987654"
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"GATE_TESTNET_API_KEY={api_key}\nGATE_TESTNET_API_SECRET={api_secret}\n",
+        encoding="utf-8",
+    )
+
+    def failing_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, url, headers, data
+        raise GateBrokerError(f"auth error for key={api_key} secret={api_secret}")
+
+    client = _make_client(
+        tmp_path,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=failing_http,
+            kill_switch_check=lambda: False,
+        ),
+    )
+
+    acct = client.get("/api/crypto/account").json()
+    assert acct["connected"] is False
+    assert api_key not in (acct["error"] or "")
+    assert api_secret not in (acct["error"] or "")
+    assert "[REDACTED]" in (acct["error"] or "")
+
+    pf = client.post("/api/crypto/preflight").json()
+    assert pf["ok"] is False
+    assert api_key not in (pf["error"] or "")
+    assert api_secret not in (pf["error"] or "")
+    assert "[REDACTED]" in (pf["error"] or "")
+
+
+def test_crypto_run_step_scrubs_api_key_and_secret_from_journal_kill_flag_and_job_error(
+    tmp_path: Path,
+) -> None:
+    """Blocking #3: api_key AND api_secret are scrubbed from journal, KILL_CRYPTO, and job JSON."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    api_key = "super-sensitive-key-xyz"
+    api_secret = "super-sensitive-secret-789"
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"GATE_TESTNET_API_KEY={api_key}\nGATE_TESTNET_API_SECRET={api_secret}\n",
+        encoding="utf-8",
+    )
+
+    # Case A: SL + rollback failure leaks credentials -> scrubbed from journal & KILL_CRYPTO
+    calls_a = [0]
+
+    def leaky_sl_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        calls_a[0] += 1
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": "10000",
+                "available": "10000",
+                "unrealised_pnl": "0",
+                "in_dual_mode": False,
+            }
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return []
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        if method == "POST" and url.endswith("/futures/usdt/orders") and calls_a[0] <= 5:
+            return {"id": "ord-1"}
+        if method == "POST" and url.endswith("/futures/usdt/price_orders"):
+            raise GateBrokerError(f"SL rejected key={api_key} secret={api_secret}")
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            raise GateBrokerError(f"rollback failed key={api_key} secret={api_secret}")
+        if method == "DELETE":
+            return []
+        raise AssertionError(f"unexpected {method} {url}")
+
+    client_a = _make_client(
+        tmp_path / "case_a",
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=leaky_sl_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+    ParquetBarStore(tmp_path / "case_a" / "data").write("BTCUSDT", Timeframe.H4, bars)
+    ra = client_a.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert ra.status_code == 200
+    da = _wait_job(client_a, ra.json()["id"])
+    assert da["status"] == "done", da
+    assert da["result"]["outcome"] == "emergency_closed"
+    assert da["result"]["kill_switch_triggered"] is True
+
+    journal_text = (tmp_path / "case_a" / "runtime" / "crypto_journal.jsonl").read_text("utf-8")
+    assert api_key not in journal_text
+    assert api_secret not in journal_text
+    assert "[REDACTED]" in journal_text
+
+    kill_text = (tmp_path / "case_a" / "runtime" / "KILL_CRYPTO").read_text("utf-8")
+    assert api_key not in kill_text
+    assert api_secret not in kill_text
+    assert "[REDACTED]" in kill_text
+
+    # Case B: unexpected raw RuntimeError leaks key + secret -> scrubbed from runtime/jobs/<id>.json
+    def crashing_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, url, headers, data
+        raise RuntimeError(f"unexpected crash key={api_key} secret={api_secret}")
+
+    client_b = _make_client(
+        tmp_path / "case_b",
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=crashing_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+    ParquetBarStore(tmp_path / "case_b" / "data").write("BTCUSDT", Timeframe.H4, bars)
+    rb = client_b.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert rb.status_code == 200
+    job_id_b = rb.json()["id"]
+    db = _wait_job(client_b, job_id_b)
+    assert db["status"] == "failed"
+    assert api_key not in (db["error"] or "")
+    assert api_secret not in (db["error"] or "")
+    assert "[REDACTED]" in (db["error"] or "")
+
+    job_file_text = (tmp_path / "case_b" / "runtime" / "jobs" / f"{job_id_b}.json").read_text(
+        "utf-8"
+    )
+    assert api_key not in job_file_text
+    assert api_secret not in job_file_text
+
+
+def test_crypto_run_step_paper_policy_rejects_testnet_execution_mode(tmp_path: Path) -> None:
+    """Blocking #4: policy.account_mode='paper' must reject execution_mode='testnet'."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("paper"),
+        env_path=_write_testnet_env(tmp_path),
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "failed"
+    assert "account_mode=testnet" in (done["error"] or "")
+
+
+def test_crypto_run_step_fails_closed_on_malformed_open_position_non_positive_price(
+    tmp_path: Path,
+) -> None:
+    """Medium #2: open position without valid stop AND avg_price <= 0 must fail closed."""
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    env_file = _write_testnet_env(tmp_path)
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        if url.endswith("/futures/usdt/accounts"):
+            return {
+                "user": 1,
+                "currency": "USDT",
+                "total": "10000",
+                "available": "10000",
+                "unrealised_pnl": "0",
+                "in_dual_mode": False,
+            }
+        if url.endswith("/futures/usdt/positions"):
+            return [
+                {
+                    "contract": "ETH_USDT",
+                    "size": 10,
+                    "entry_price": "0",
+                    "unrealised_pnl": "0",
+                }
+            ]
+        if url.endswith("/futures/usdt/price_orders"):
+            return []
+        raise AssertionError(f"unexpected call {url}")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=env_file,
+        gateio_preflight_factory=lambda creds: GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            http_request=fake_http,
+            kill_switch_check=lambda: False,
+            clock=lambda: NOW,
+        ),
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "failed"
+    assert "malformed open position" in (done["error"] or "").lower()
+
+
+def test_crypto_run_step_live_bars_limit_covers_strategy_warmup_bars(tmp_path: Path) -> None:
+    """Medium #3: crypto_trend_4h must fetch >= warmup_bars + 50 live bars instead of 500."""
+    requested_limits: list[int] = []
+    bars = _breakout_bars(
+        last_bar_open=NOW - timedelta(hours=4),
+        count=803,
+        trigger_breakout_on_last=False,
+    )
+
+    def fake_get(url: str, params: dict[str, str | int]) -> Any:
+        if url.endswith("/futures/usdt/candlesticks"):
+            req_limit = int(params.get("limit", 0))
+            requested_limits.append(req_limit)
+            subset = bars.tail(req_limit)
+            rows = []
+            times = pd.DatetimeIndex(subset.index)
+            for i, (_, row) in enumerate(subset.iterrows()):
+                ts_dt = times[i].to_pydatetime()
+                rows.append(
+                    {
+                        "t": int(ts_dt.timestamp()),
+                        "v": int(row["volume"]),
+                        "o": str(row["bid_open"]),
+                        "h": str(row["bid_high"]),
+                        "l": str(row["bid_low"]),
+                        "c": str(row["bid_close"]),
+                    }
+                )
+            return rows
+        raise AssertionError(f"unexpected url {url}")
+
+    client = _make_client(
+        tmp_path,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        gateio_factory=lambda: GatePublicMarketData(http_get=fake_get),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_trend_4h.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "live",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "done", done
+    assert len(requested_limits) == 1
+    assert requested_limits[0] >= 650
+    assert requested_limits[0] == 803
+    assert done["result"]["warming_up"] is False
+    assert done["result"]["bars_evaluated"] == 803
+
+
+def test_crypto_run_step_journals_rejected_for_invalid_stop_distance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Medium #1: Rule 10 journaling when signal fires but stop distance is invalid."""
+    from desk.strategies.domain.session import EntryIntent
+
+    strat_root = _write_breakout_strategy(tmp_path)
+    bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    monkeypatch.setattr(EntryIntent, "stop_for", lambda self, fill: float("nan"))
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _crypto_policy("testnet"),
+        env_path=tmp_path / "missing.env",
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_fast_breakout.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "dry_run",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    done = _wait_job(client, resp.json()["id"])
+    assert done["status"] == "done", done
+    assert done["result"]["signal_found"] is False
+    assert "invalid_stop_distance" in done["result"]["reasons"]
+
+    journal = client.get("/api/crypto/journal").json()
+    assert journal["count"] == 1
+    assert journal["items"][0]["outcome"] == "rejected"
+    assert "invalid_stop_distance" in journal["items"][0]["reasons"]

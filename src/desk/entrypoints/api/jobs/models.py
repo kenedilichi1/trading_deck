@@ -26,6 +26,7 @@ JobKind = Literal[
     "crypto_fetch",
     "crypto_backtest",
     "crypto_funding_capture",
+    "crypto_run_step",
 ]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 
@@ -211,6 +212,18 @@ class CryptoFundingCaptureJob(BaseModel):
     params: CryptoFundingCaptureParams
 
 
+class CryptoRunStepParams(BaseModel):
+    spec: str = Field(min_length=1)
+    symbol: Literal["BTCUSDT", "ETHUSDT"] = "BTCUSDT"
+    execution_mode: Literal["dry_run", "testnet"] = "dry_run"
+    bars_source: Literal["live", "stored"] = "live"
+
+
+class CryptoRunStepJob(BaseModel):
+    kind: Literal["crypto_run_step"]
+    params: CryptoRunStepParams
+
+
 JobRequest = Annotated[
     DataFetchJob
     | DataImportJob
@@ -221,7 +234,8 @@ JobRequest = Annotated[
     | IntelligenceRefreshJob
     | CryptoFetchJob
     | CryptoBacktestJob
-    | CryptoFundingCaptureJob,
+    | CryptoFundingCaptureJob
+    | CryptoRunStepJob,
     Field(discriminator="kind"),
 ]
 
@@ -370,6 +384,30 @@ class CryptoFundingCaptureJobResult(BaseModel):
     beats_benchmark: bool
 
 
+class CryptoRunStepResult(BaseModel):
+    kind: Literal["crypto_run_step"] = "crypto_run_step"
+    strategy: str
+    symbol: str
+    timeframe: str
+    execution_mode: Literal["dry_run", "testnet"]
+    bars_source: Literal["live", "stored"]
+    bars_evaluated: int
+    last_closed_bar_time: datetime | None
+    equity_usdt: str
+    halted: bool
+    halt_reason: str | None
+    warming_up: bool = False
+    signal_found: bool
+    signal_side: Literal["buy", "sell"] | None = None
+    outcome: Literal["filled", "dry_run", "rejected", "emergency_closed"] | None = None
+    qty: str = "0"
+    entry_price: str | None = None
+    stop_loss: str | None = None
+    client_order_id: str | None = None
+    reasons: list[str] = Field(default_factory=list)
+    kill_switch_triggered: bool = False
+
+
 JobResult = Annotated[
     DataFetchResult
     | DataImportResult
@@ -380,7 +418,8 @@ JobResult = Annotated[
     | IntelligenceRefreshResult
     | CryptoFetchResult
     | CryptoBacktestJobResult
-    | CryptoFundingCaptureJobResult,
+    | CryptoFundingCaptureJobResult
+    | CryptoRunStepResult,
     Field(discriminator="kind"),
 ]
 
@@ -398,6 +437,7 @@ class JobOutcome:
         | CryptoFetchResult
         | CryptoBacktestJobResult
         | CryptoFundingCaptureJobResult
+        | CryptoRunStepResult
     )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 

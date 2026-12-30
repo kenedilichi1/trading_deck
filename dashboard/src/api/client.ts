@@ -1,6 +1,7 @@
 import type { AuditEntry, BarsView, CalendarImportRequest, CalendarImportResponse, CalendarListResponse, DashboardPreferences, DataStatus, DecisionDetail, DecisionsPage, EquityCurve, GetResponse, IntelligenceSummaryResponse, Job, JobRequest, KillSwitchState, NewsListResponse, Overview, ReportDetail, ReportSummary, ResearchSplit, RiskChanges, RiskPreview, RiskSaved, RiskSettingsView, SessionStatus, StagedFileResponse, StrategiesView, SystemView, TradesView } from "@/types/api";
 import type { ChartBarsQuery, LiveTimeframe, LiveChartView, ChartBarsView } from "@/types/charts";
 import type {
+  CryptoAccountResponse,
   CryptoBacktestParams,
   CryptoBarsResponse,
   CryptoBarsSource,
@@ -11,6 +12,7 @@ import type {
   CryptoJournalOutcome,
   CryptoJournalResponse,
   CryptoPreflightResponse,
+  CryptoRunStepParams,
   CryptoStatusResponse,
 } from "@/types/crypto";
 import type { CTraderAccountView } from "@/types/broker";
@@ -173,6 +175,7 @@ export const api = {
     write<CalendarImportResponse>("/api/intelligence/calendar/import", body),
   refreshIntelligence: () => write<Job>("/api/jobs/intelligence-refresh", {}),
   cryptoStatus: () => request<CryptoStatusResponse>("/api/crypto/status"),
+  cryptoAccount: () => request<CryptoAccountResponse>("/api/crypto/account"),
   cryptoFunding: (symbol: string, limit = 50) =>
     request<CryptoFundingResponse>(withQuery("/api/crypto/funding", { symbol, limit })),
   cryptoBars: (
@@ -198,6 +201,8 @@ export const api = {
   runCryptoBacktest: (params: CryptoBacktestParams) => write<Job>("/api/crypto/backtest", params),
   runCryptoFundingCapture: (params: CryptoFundingCaptureParams) =>
     write<Job>("/api/crypto/funding-capture", params),
+  runCryptoStep: (params: CryptoRunStepParams) =>
+    write<Job>("/api/crypto/run-step", params),
   runCryptoPreflight: () => write<CryptoPreflightResponse>("/api/crypto/preflight", {}),
   engageForexKillSwitch: (reason = "") =>
     request<KillSwitchState>("/api/forex/kill-switch", {

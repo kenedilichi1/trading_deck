@@ -855,4 +855,271 @@ describe("CryptoPage", () => {
       await within(journalCard).findByText(/No crypto decisions recorded yet\./i),
     ).toBeInTheDocument();
   });
+
+  it("renders Gate.io testnet account balances, open positions with verified/missing stop-loss badges, and reloads on Refresh", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const accountCard = await screen.findByTestId("crypto-account-card");
+    expect(
+      within(accountCard).getByText(/Gate\.io testnet account & positions/i),
+    ).toBeInTheDocument();
+    expect(await within(accountCard).findByText("10245.50 USDT")).toBeInTheDocument();
+    expect(within(accountCard).getByText("8500.00 USDT")).toBeInTheDocument();
+    expect(within(accountCard).getByText("10100.00 USDT")).toBeInTheDocument();
+    expect(within(accountCard).getByText(/145\.50 USDT/)).toBeInTheDocument();
+    expect(within(accountCard).getByText(/1600\.00 USDT/)).toBeInTheDocument();
+    expect(within(accountCard).getByText("TESTNET")).toBeInTheDocument();
+
+    // Open positions table with verified & missing stop-loss badges
+    expect(within(accountCard).getByText("BTCUSDT")).toBeInTheDocument();
+    expect(within(accountCard).getByText("64000.00")).toBeInTheDocument();
+    expect(within(accountCard).getByText("62500.00")).toBeInTheDocument();
+    expect(within(accountCard).getByText("Verified")).toBeInTheDocument();
+
+    expect(within(accountCard).getByText("ETHUSDT")).toBeInTheDocument();
+    expect(within(accountCard).getByText("3200.00")).toBeInTheDocument();
+    expect(within(accountCard).getByText("Missing")).toBeInTheDocument();
+
+    const initialAccountCalls = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+    ).length;
+    await user.click(within(accountCard).getByRole("button", { name: /Refresh/i }));
+
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+        ).length,
+      ).toBeGreaterThan(initialAccountCalls);
+    });
+  });
+
+  it("renders unconfigured/disconnected account alert, dual-mode warning, and empty open positions", async () => {
+    mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/account": { body: fx.cryptoAccountDisconnected },
+      }),
+    );
+    const { unmount } = renderAt(<App />, "/crypto");
+
+    const accountCard = await screen.findByTestId("crypto-account-card");
+    const alert = await within(accountCard).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      /Gate\.io testnet API credentials not set in \.env\./i,
+    );
+    unmount();
+
+    mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/account": {
+          body: {
+            ...fx.cryptoAccountEmpty,
+            in_dual_mode: true,
+          },
+        },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const dualCard = await screen.findByTestId("crypto-account-card");
+    expect(await within(dualCard).findByRole("alert")).toHaveTextContent(
+      /dual|hedge|single-position/i,
+    );
+    expect(
+      within(dualCard).getByText(/No open Gate\.io testnet positions\./i),
+    ).toBeInTheDocument();
+  });
+
+  it("runs a dry-run crypto cycle, polls queued -> running -> done, shows result, and reloads account and journal", async () => {
+    const user = userEvent.setup();
+    const baseJob = {
+      id: "job-crypto-step-1",
+      kind: "crypto_run_step",
+      params: {
+        spec: "crypto/crypto_trend_4h.yaml",
+        symbol: "BTCUSDT",
+        execution_mode: "dry_run",
+        bars_source: "live",
+      },
+      progress: null as number | null,
+      log: [] as string[],
+      result: null as unknown,
+      error: null as string | null,
+      cancel_requested: false,
+      created_at: "2024-01-05T00:00:00Z",
+      started_at: null as string | null,
+      finished_at: null as string | null,
+    };
+
+    let submitted = false;
+    let pollCount = 0;
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/run-step": () => {
+          submitted = true;
+          return { body: { ...baseJob, status: "queued" } };
+        },
+        "GET /api/jobs": () => {
+          if (!submitted) return { body: [] };
+          pollCount += 1;
+          if (pollCount === 1) {
+            return {
+              body: [{ ...baseJob, status: "running", progress: 0.5 }],
+            };
+          }
+          return {
+            body: [
+              {
+                ...baseJob,
+                status: "done",
+                progress: 1.0,
+                finished_at: "2024-01-05T00:00:02Z",
+                result: fx.cryptoRunStepDryRunResult,
+              },
+            ],
+          };
+        },
+      }),
+    );
+
+    renderAt(<App />, "/crypto");
+
+    const stepCard = await screen.findByTestId("crypto-run-step-card");
+    await screen.findByTestId("crypto-account-card");
+    const journalCard = await screen.findByTestId("crypto-journal-card");
+    await within(journalCard).findByText("within crypto risk limits");
+
+    const accountCallsBefore = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+    ).length;
+    const journalCallsBefore = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/journal",
+    ).length;
+
+    await user.click(
+      within(stepCard).getByRole("button", { name: /Run Crypto Cycle/i }),
+    );
+
+    await waitFor(() => {
+      const postCall = calls.find(
+        (c) => c.method === "POST" && c.url.pathname === "/api/crypto/run-step",
+      );
+      expect(postCall).toBeDefined();
+      expect(postCall?.body).toEqual({
+        spec: "crypto/crypto_trend_4h.yaml",
+        symbol: "BTCUSDT",
+        execution_mode: "dry_run",
+        bars_source: "live",
+      });
+    });
+
+    const resultPanel = await within(stepCard).findByTestId(
+      "crypto-run-step-result",
+      {},
+      { timeout: 5_000 },
+    );
+    expect(within(resultPanel).getByText("DRY RUN")).toBeInTheDocument();
+    expect(within(resultPanel).getByText("0.025")).toBeInTheDocument();
+    expect(within(resultPanel).getByText(/64500\.00/)).toBeInTheDocument();
+    expect(within(resultPanel).getByText(/63000\.00/)).toBeInTheDocument();
+    expect(within(resultPanel).getByText(/5 Jan 00:00 UTC/)).toBeInTheDocument();
+    expect(within(resultPanel).getByText(/10245\.50 USDT/)).toBeInTheDocument();
+    expect(
+      within(resultPanel).getByText(/within crypto risk limits/i),
+    ).toBeInTheDocument();
+
+    // Verify BOTH account and journal reloaded after cycle completion
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+        ).length,
+      ).toBeGreaterThan(accountCallsBefore);
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/journal",
+        ).length,
+      ).toBeGreaterThan(journalCallsBefore);
+    });
+  });
+
+  it("disables Run Crypto Cycle and shows kill-switch alert when effective_killed is true", async () => {
+    mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/status": {
+          body: {
+            ...fx.cryptoStatus,
+            kill_switch: { engaged: true, reason: "manual crypto halt" },
+            effective_killed: true,
+          },
+        },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const stepCard = await screen.findByTestId("crypto-run-step-card");
+    const runBtn = within(stepCard).getByRole("button", {
+      name: /Run Crypto Cycle/i,
+    });
+    expect(runBtn).toBeDisabled();
+    expect(within(stepCard).getByRole("alert")).toHaveTextContent(
+      /Trading is halted by the crypto or global kill switch\. Clear it on Safety before running a cycle\./i,
+    );
+  });
+
+  it("shows Testnet safety banner when switched to Testnet and handles failed cycle jobs cleanly", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/run-step": {
+          body: {
+            id: "job-crypto-step-fail",
+            kind: "crypto_run_step",
+            params: {
+              spec: "crypto/crypto_trend_4h.yaml",
+              symbol: "BTCUSDT",
+              execution_mode: "testnet",
+              bars_source: "live",
+            },
+            status: "failed",
+            progress: null,
+            log: [],
+            result: null,
+            error: "Gate.io testnet order rejected: insufficient margin",
+            cancel_requested: false,
+            created_at: "2024-01-05T00:00:00Z",
+            started_at: "2024-01-05T00:00:01Z",
+            finished_at: "2024-01-05T00:00:02Z",
+          },
+        },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const stepCard = await screen.findByTestId("crypto-run-step-card");
+    await user.click(within(stepCard).getByText("Testnet"));
+
+    expect(
+      within(stepCard).getByText(
+        /Testnet mode places real Gate\.io testnet orders with mandatory post-fill stop-loss verification\. Real money live mode is disabled\./i,
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(stepCard).getByRole("button", { name: /Run Crypto Cycle/i }),
+    );
+
+    await waitFor(() => {
+      const postCall = calls.find(
+        (c) => c.method === "POST" && c.url.pathname === "/api/crypto/run-step",
+      );
+      expect(postCall?.body).toMatchObject({ execution_mode: "testnet" });
+    });
+
+    expect(await within(stepCard).findByRole("alert")).toHaveTextContent(
+      /Gate\.io testnet order rejected: insufficient margin/i,
+    );
+  });
 });

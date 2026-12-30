@@ -67,5 +67,25 @@ export function jobSummaryText(job: Job): string | null {
     const pnl = formatDollars(r.net_pnl, { signed: true, exact: true });
     return `Strategy B · ${r.perp_symbol} ${r.timeframe} · ${pnl} (${r.trades} ${r.trades === 1 ? "trade" : "trades"})`;
   }
+  if (job.result?.kind === "crypto_run_step") {
+    const r = job.result;
+    const modeLabel = r.execution_mode === "testnet" ? "testnet" : "dry-run";
+    let detail: string;
+    if (r.outcome === "emergency_closed") {
+      const sidePart = r.signal_side ? `${r.signal_side.toUpperCase()} ` : "";
+      detail = `emergency closed ${sidePart}${r.qty}`.trim();
+    } else if (r.halted) {
+      detail = `halted (${r.halt_reason ?? "kill switch"})`;
+    } else if (r.warming_up) {
+      detail = `warming up (${r.bars_evaluated} bars)`;
+    } else if (!r.signal_found) {
+      detail = `no signal (${r.bars_evaluated} bars)`;
+    } else {
+      const outcomeLabel = (r.outcome ?? "evaluated").replace("_", " ");
+      const sidePart = r.signal_side ? `${r.signal_side.toUpperCase()} ` : "";
+      detail = `${outcomeLabel} ${sidePart}${r.qty}`.trim();
+    }
+    return `${r.strategy} · ${r.symbol} ${r.timeframe} (${modeLabel}) · ${detail}`;
+  }
   return null;
 }

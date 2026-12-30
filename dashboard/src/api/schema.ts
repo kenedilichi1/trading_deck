@@ -72,6 +72,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Account
+         * @description Read-only Gate.io testnet balance and open positions with stop-loss status.
+         */
+        get: operations["get_crypto_account_api_crypto_account_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/backtest": {
         parameters: {
             query?: never;
@@ -237,6 +257,26 @@ export interface paths {
          * @description Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions).
          */
         post: operations["run_crypto_preflight_api_crypto_preflight_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/run-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Crypto Run Step
+         * @description Queue one deterministic dry-run or testnet crypto execution cycle.
+         */
+        post: operations["start_crypto_run_step_api_crypto_run_step_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1192,6 +1232,41 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** CryptoAccountResponse */
+        CryptoAccountResponse: {
+            /** Account Mode */
+            account_mode: string;
+            /** Available */
+            available?: string | null;
+            /** Configured */
+            configured: boolean;
+            /** Connected */
+            connected: boolean;
+            /**
+             * Currency
+             * @default USDT
+             */
+            currency: string;
+            /** Equity */
+            equity?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * In Dual Mode
+             * @default false
+             */
+            in_dual_mode: boolean;
+            /** Open Positions */
+            open_positions?: components["schemas"]["CryptoOpenPositionView"][];
+            /** Order Margin */
+            order_margin?: string | null;
+            /** Position Margin */
+            position_margin?: string | null;
+            /** Total */
+            total?: string | null;
+            /** Unrealised Pnl */
+            unrealised_pnl?: string | null;
+        };
         /** CryptoBacktestJob */
         CryptoBacktestJob: {
             /**
@@ -1529,6 +1604,26 @@ export interface components {
             /** Items */
             items: components["schemas"]["CryptoJournalItem"][];
         };
+        /** CryptoOpenPositionView */
+        CryptoOpenPositionView: {
+            /** Avg Price */
+            avg_price: string;
+            /** Qty */
+            qty: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Stop Loss */
+            stop_loss: string | null;
+            /** Stop Loss Verified */
+            stop_loss_verified: boolean;
+            /** Symbol */
+            symbol: string;
+            /** Unrealised Pnl */
+            unrealised_pnl: string;
+        };
         /** CryptoPolicySummary */
         CryptoPolicySummary: {
             /**
@@ -1593,6 +1688,101 @@ export interface components {
             has_withdrawal_permission: boolean;
             /** Ok */
             ok: boolean;
+        };
+        /** CryptoRunStepJob */
+        CryptoRunStepJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_run_step";
+            params: components["schemas"]["CryptoRunStepParams"];
+        };
+        /** CryptoRunStepParams */
+        CryptoRunStepParams: {
+            /**
+             * Bars Source
+             * @default live
+             * @enum {string}
+             */
+            bars_source: "live" | "stored";
+            /**
+             * Execution Mode
+             * @default dry_run
+             * @enum {string}
+             */
+            execution_mode: "dry_run" | "testnet";
+            /** Spec */
+            spec: string;
+            /**
+             * Symbol
+             * @default BTCUSDT
+             * @enum {string}
+             */
+            symbol: "BTCUSDT" | "ETHUSDT";
+        };
+        /** CryptoRunStepResult */
+        CryptoRunStepResult: {
+            /** Bars Evaluated */
+            bars_evaluated: number;
+            /**
+             * Bars Source
+             * @enum {string}
+             */
+            bars_source: "live" | "stored";
+            /** Client Order Id */
+            client_order_id?: string | null;
+            /** Entry Price */
+            entry_price?: string | null;
+            /** Equity Usdt */
+            equity_usdt: string;
+            /**
+             * Execution Mode
+             * @enum {string}
+             */
+            execution_mode: "dry_run" | "testnet";
+            /** Halt Reason */
+            halt_reason: string | null;
+            /** Halted */
+            halted: boolean;
+            /**
+             * Kill Switch Triggered
+             * @default false
+             */
+            kill_switch_triggered: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_run_step";
+            /** Last Closed Bar Time */
+            last_closed_bar_time: string | null;
+            /** Outcome */
+            outcome?: ("filled" | "dry_run" | "rejected" | "emergency_closed") | null;
+            /**
+             * Qty
+             * @default 0
+             */
+            qty: string;
+            /** Reasons */
+            reasons?: string[];
+            /** Signal Found */
+            signal_found: boolean;
+            /** Signal Side */
+            signal_side?: ("buy" | "sell") | null;
+            /** Stop Loss */
+            stop_loss?: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
+            /**
+             * Warming Up
+             * @default false
+             */
+            warming_up: boolean;
         };
         /** CryptoStatusResponse */
         CryptoStatusResponse: {
@@ -2116,7 +2306,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh" | "crypto_fetch" | "crypto_backtest" | "crypto_funding_capture";
+            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh" | "crypto_fetch" | "crypto_backtest" | "crypto_funding_capture" | "crypto_run_step";
             /** Log */
             log?: string[];
             /** Params */
@@ -2126,7 +2316,7 @@ export interface components {
             /** Progress */
             progress?: number | null;
             /** Result */
-            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"] | components["schemas"]["CryptoFetchResult"] | components["schemas"]["CryptoBacktestJobResult"] | components["schemas"]["CryptoFundingCaptureJobResult"]) | null;
+            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"] | components["schemas"]["CryptoFetchResult"] | components["schemas"]["CryptoBacktestJobResult"] | components["schemas"]["CryptoFundingCaptureJobResult"] | components["schemas"]["CryptoRunStepResult"]) | null;
             /** Started At */
             started_at?: string | null;
             /**
@@ -3322,6 +3512,26 @@ export interface operations {
             };
         };
     };
+    get_crypto_account_api_crypto_account_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoAccountResponse"];
+                };
+            };
+        };
+    };
     start_crypto_backtest_api_crypto_backtest_post: {
         parameters: {
             query?: never;
@@ -3622,6 +3832,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CryptoPreflightResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_crypto_run_step_api_crypto_run_step_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CryptoRunStepParams"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
             /** @description Validation Error */
@@ -4157,7 +4404,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"] | components["schemas"]["CryptoFetchJob"] | components["schemas"]["CryptoBacktestJob"] | components["schemas"]["CryptoFundingCaptureJob"];
+                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"] | components["schemas"]["CryptoFetchJob"] | components["schemas"]["CryptoBacktestJob"] | components["schemas"]["CryptoFundingCaptureJob"] | components["schemas"]["CryptoRunStepJob"];
             };
         };
         responses: {

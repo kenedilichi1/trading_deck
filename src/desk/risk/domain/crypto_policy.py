@@ -119,6 +119,25 @@ class CryptoRiskBook(Record):
     utc_week_start: date
     open_positions: tuple[CryptoOpenPosition, ...] = ()
 
+    @classmethod
+    def initial(cls, equity: Money, now: datetime) -> Self:
+        """Create a fresh UTC risk book with all baselines initialized to `equity`."""
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        if not equity.amount.is_finite() or equity.amount <= 0:
+            raise ValueError(f"equity must be finite and positive, got {equity.amount}")
+        today = now.astimezone(UTC).date()
+        week_start = today - timedelta(days=today.weekday())
+        return cls(
+            equity=equity,
+            day_start_equity=equity.amount,
+            week_start_equity=equity.amount,
+            peak_equity=equity.amount,
+            utc_day=today,
+            utc_week_start=week_start,
+            open_positions=(),
+        )
+
     def roll_utc(self, now: datetime, current_equity: Decimal) -> Self:
         """Roll day/week baselines at 00:00 UTC (Monday 00:00 UTC for weekly) and raise peak."""
         if now.tzinfo is None or now.utcoffset() is None:

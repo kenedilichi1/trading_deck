@@ -59,7 +59,11 @@ function outcomeColor(outcome: CryptoJournalOutcome): string {
   }
 }
 
-export function CryptoJournalCard() {
+export function CryptoJournalCard({
+  refreshKey = 0,
+}: {
+  refreshKey?: number;
+} = {}) {
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
   const [symbolFilter, setSymbolFilter] = useState<SymbolFilter>("all");
 
@@ -69,7 +73,7 @@ export function CryptoJournalCard() {
 
   const journalApi = useApi<CryptoJournalResponse>(
     () => api.cryptoJournal({ outcome, symbol, limit: 50 }),
-    `crypto-journal:${outcomeFilter}:${symbolFilter}`,
+    `crypto-journal:${outcomeFilter}:${symbolFilter}:${refreshKey}`,
   );
 
   return (

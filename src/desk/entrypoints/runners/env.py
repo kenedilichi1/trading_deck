@@ -19,3 +19,11 @@ def read_dotenv(path: Path) -> dict[str, str]:
         if k and not merged.get(k):
             merged[k] = v
     return merged
+
+
+def scrub_credentials(text: str, *secrets: str) -> str:
+    """Replace every non-empty secret string in `text` with `[REDACTED]`."""
+    scrubbed = text
+    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
+        scrubbed = scrubbed.replace(secret, "[REDACTED]")
+    return scrubbed

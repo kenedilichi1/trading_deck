@@ -192,3 +192,13 @@ export interface CryptoJournalResponse {
   count: number;
   items: CryptoJournalItem[];
 }
+
+export type CryptoAccountResponse =
+  components["schemas"]["CryptoAccountResponse"];
+
+export type CryptoOpenPositionView =
+  components["schemas"]["CryptoOpenPositionView"];
+
+export type CryptoRunStepParams = components["schemas"]["CryptoRunStepParams"];
+
+export type CryptoRunStepResult = components["schemas"]["CryptoRunStepResult"];

@@ -475,6 +475,9 @@ def _install_kill_switch_routes(
 def _install_job_routers(
     app: FastAPI, cfg: AppConfig, write: Callable[..., None], audit_path: Path
 ) -> None:
+    global_flag: Callable[[], Path] = cfg.desk_flag or (lambda: cfg.runtime_dir / "KILL")
+    crypto_flag = cfg.runtime_dir / "KILL_CRYPTO"
+    crypto_journal_path = cfg.crypto_journal_path or (cfg.runtime_dir / "crypto_journal.jsonl")
     runner = cfg.job_runner or DeskJobRunner(
         strategies_root=cfg.strategies_root,
         data_root=cfg.data_root,
@@ -488,6 +491,12 @@ def _install_job_routers(
         desk_db_path=cfg.runtime_dir / "desk.db",
         intelligence_feeds_factory=cfg.intelligence_feeds_factory,
         gateio_factory=cfg.gateio_factory,
+        crypto_policy_loader=cfg.crypto_policy_loader,
+        gateio_broker_factory=cfg.gateio_preflight_factory,
+        crypto_journal_path=crypto_journal_path,
+        crypto_flag=crypto_flag,
+        global_flag=global_flag,
+        env_path=cfg.env_path,
     )
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
@@ -501,18 +510,16 @@ def _install_job_routers(
             write=write,
         )
     )
-    global_flag: Callable[[], Path] = cfg.desk_flag or (lambda: cfg.runtime_dir / "KILL")
     app.include_router(
         crypto_router(
             data_root=cfg.data_root,
             strategies_root=cfg.strategies_root,
             registry_factory=cfg.registry_factory,
             forex_flag=cfg.runtime_dir / "KILL_FOREX",
-            crypto_flag=cfg.runtime_dir / "KILL_CRYPTO",
+            crypto_flag=crypto_flag,
             global_flag=global_flag,
             audit_path=audit_path,
-            crypto_journal_path=cfg.crypto_journal_path
-            or (cfg.runtime_dir / "crypto_journal.jsonl"),
+            crypto_journal_path=crypto_journal_path,
             clock=cfg.clock,
             jobs=jobs,
             write=write,

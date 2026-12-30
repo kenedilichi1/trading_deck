@@ -34,11 +34,13 @@ from desk.shared.domain.record import Record
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.trading.application.crypto_ports import (
     CryptoAccountMode,
+    CryptoAccountSnapshot,
     CryptoApiPermissions,
     CryptoCategory,
     CryptoOpenPosition,
     CryptoOrderRequest,
     CryptoOrderResult,
+    CryptoUnprotectedPositionError,
     EmergencyCloseReport,
 )
 
@@ -47,6 +49,7 @@ __all__ = [
     "MAINNET_BASE_URL",
     "TESTNET_BASE_URL",
     "CryptoAccountMode",
+    "CryptoAccountSnapshot",
     "CryptoApiPermissions",
     "CryptoCategory",
     "CryptoOpenPosition",
@@ -59,6 +62,7 @@ __all__ = [
     "GateCredentials",
     "GateOrderRejected",
     "GatePermissionError",
+    "GateUnprotectedPositionError",
     "HttpRequest",
     "sign_gate_v4",
 ]
@@ -95,6 +99,10 @@ class GatePermissionError(GateBrokerError):
 
 class GateOrderRejected(GateBrokerError):
     """Raised when an order is blocked by safety rules or rejected by Gate.io."""
+
+
+class GateUnprotectedPositionError(GateOrderRejected, CryptoUnprotectedPositionError):
+    """Raised when an entry order filled without a stop-loss and rollback close failed."""
 
 
 class GateCredentials(Record):
@@ -420,6 +428,51 @@ class GateBroker:
         self._verified_permissions = perms
         return perms
 
+    def account_snapshot(self) -> CryptoAccountSnapshot:
+        """Query `GET /futures/usdt/accounts` and parse balances, margins, and mode."""
+        payload = self._signed_request("GET", "/futures/usdt/accounts")
+        if not isinstance(payload, dict):
+            raise GateBrokerError("/futures/usdt/accounts: payload must be a JSON object")
+        if "label" in payload:
+            label = payload.get("label")
+            message = payload.get("message", "unknown error")
+            raise GateBrokerError(f"/futures/usdt/accounts: Gate.io error {label} ({message})")
+        if "total" not in payload or "available" not in payload:
+            raise GateBrokerError(
+                "/futures/usdt/accounts: malformed account payload (missing total/available)"
+            )
+
+        total = _parse_decimal(payload["total"], "total")
+        available = _parse_decimal(payload["available"], "available")
+        raw_upnl = payload.get("unrealised_pnl", "0")
+        unrealised_pnl = (
+            Decimal(0) if raw_upnl in ("", None) else _parse_decimal(raw_upnl, "unrealised_pnl")
+        )
+        raw_pos_margin = payload.get("position_margin", "0")
+        position_margin = (
+            Decimal(0)
+            if raw_pos_margin in ("", None)
+            else _parse_decimal(raw_pos_margin, "position_margin")
+        )
+        raw_order_margin = payload.get("order_margin", "0")
+        order_margin = (
+            Decimal(0)
+            if raw_order_margin in ("", None)
+            else _parse_decimal(raw_order_margin, "order_margin")
+        )
+        currency = str(payload.get("currency") or "USDT").strip().upper() or "USDT"
+        in_dual_mode = bool(payload.get("in_dual_mode", False))
+        return CryptoAccountSnapshot(
+            currency=currency,
+            total=total,
+            available=available,
+            unrealised_pnl=unrealised_pnl,
+            equity=total + unrealised_pnl,
+            position_margin=position_margin,
+            order_margin=order_margin,
+            in_dual_mode=in_dual_mode,
+        )
+
     def open_positions(
         self,
         category: CryptoCategory = "linear",
@@ -569,17 +622,23 @@ class GateBroker:
                 "close": True,
                 "reduce_only": True,
             }
+            rollback_succeeded = True
             rollback_status = "succeeded"
             try:
                 rb_resp = self._signed_request("POST", "/futures/usdt/orders", close_body)
                 if isinstance(rb_resp, dict) and "label" in rb_resp:
+                    rollback_succeeded = False
                     rollback_status = f"rejected ({rb_resp!r})"
             except Exception as rb_exc:
+                rollback_succeeded = False
                 rollback_status = f"FAILED ({rb_exc})"
-            raise GateOrderRejected(
+            err_msg = (
                 f"mandatory stop-loss trigger order failed for {contract} "
                 f"(entry order_id={order_id}): {sl_exc}; rollback={rollback_status}"
-            ) from sl_exc
+            )
+            if not rollback_succeeded:
+                raise GateUnprotectedPositionError(err_msg) from sl_exc
+            raise GateOrderRejected(err_msg) from sl_exc
 
         return CryptoOrderResult(
             order_id=order_id,
@@ -697,6 +756,17 @@ class DryRunGateBroker:
         if self._inner is None:
             raise GateBrokerError("DryRunGateBroker has no inner broker to verify API key")
         return self._inner.verify_api_key()
+
+    def account_snapshot(self) -> CryptoAccountSnapshot:
+        if self._inner is not None:
+            return self._inner.account_snapshot()
+        return CryptoAccountSnapshot(
+            currency="USDT",
+            total=Decimal("10000"),
+            available=Decimal("10000"),
+            unrealised_pnl=Decimal("0"),
+            equity=Decimal("10000"),
+        )
 
     def open_positions(
         self,

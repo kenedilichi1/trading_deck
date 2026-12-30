@@ -1,10 +1,16 @@
 """The real work of each job kind: the same runners the CLI commands call, wired to the
 stores, the risk policy and the report folders."""
 
+import hashlib
+import math
 import shutil
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from typing import Literal
+
+import pandas as pd
 
 from desk.entrypoints.api.jobs.models import (
     BacktestJob,
@@ -16,6 +22,8 @@ from desk.entrypoints.api.jobs.models import (
     CryptoFetchResult,
     CryptoFundingCaptureJob,
     CryptoFundingCaptureJobResult,
+    CryptoRunStepJob,
+    CryptoRunStepResult,
     DataFetchJob,
     DataFetchResult,
     DataImportJob,
@@ -35,8 +43,9 @@ from desk.entrypoints.api.jobs.models import (
 from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.spec_views import spec_file_view
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
+from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
-from desk.entrypoints.runners.progress import Reporter, RunFailed
+from desk.entrypoints.runners.progress import Cancelled, Reporter, RunFailed
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
     BacktestEntry,
@@ -52,8 +61,23 @@ from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
-from desk.market_data.infrastructure.gateio_public import GateCategory, GatePublicMarketData
+from desk.market_data.infrastructure.gateio_public import (
+    GateCategory,
+    GateMarketDataError,
+    GatePublicMarketData,
+)
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from desk.operations.application.crypto_executor import (
+    CryptoDecisionEntry,
+    CryptoExecutor,
+    CryptoSignal,
+)
+from desk.operations.application.crypto_runner import CryptoLiveRunner
+from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
+from desk.operations.infrastructure.crypto_risk_book_store import (
+    CryptoRiskBookStoreError,
+    JsonCryptoRiskBookStore,
+)
 from desk.research.domain.crypto_backtest import (
     CryptoBacktestConfig,
     CryptoCostModel,
@@ -64,11 +88,39 @@ from desk.research.domain.crypto_benchmark import (
     run_buy_and_hold_benchmark,
 )
 from desk.research.domain.funding_capture import FundingCaptureConfig, run_funding_capture
+from desk.risk.domain.crypto_policy import (
+    CryptoOpenPosition as RiskOpenPosition,
+)
+from desk.risk.domain.crypto_policy import (
+    CryptoRiskPolicy,
+)
+from desk.risk.domain.crypto_sizing import crypto_stop_out_loss_per_unit
 from desk.risk.domain.policy import RiskPolicy
+from desk.risk.infrastructure.crypto_policy_file import (
+    CryptoRiskPolicyError,
+    load_crypto_risk_policy,
+)
+from desk.risk.infrastructure.kill_switch import flag_engaged, write_flag
+from desk.shared.domain.money import Money
 from desk.shared.infrastructure.database import connect, migrate
+from desk.shared.infrastructure.paths import REPO_ROOT
+from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.session import SessionState, StrategySession
 from desk.strategies.domain.spec import build_strategy, validate_spec
 from desk.strategies.infrastructure.spec_file import load_spec_file
+from desk.trading.application.crypto_ports import (
+    CryptoBrokerPort,
+)
+from desk.trading.application.crypto_ports import (
+    CryptoOpenPosition as BrokerOpenPosition,
+)
+from desk.trading.infrastructure.gateio_broker import (
+    DryRunGateBroker,
+    GateBroker,
+    GateBrokerError,
+    GateCredentials,
+)
 
 FETCH_CHUNK_DAYS = 7  # a fetch is checked for cancelling, and reports progress, every week
 
@@ -93,6 +145,12 @@ class DeskJobRunner:
         desk_db_path: Path | None = None,
         intelligence_feeds_factory: IntelligenceFeedsFactory | None = None,
         gateio_factory: Callable[[], GatePublicMarketData] | None = None,
+        crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy,
+        gateio_broker_factory: Callable[[GateCredentials], GateBroker] | None = None,
+        crypto_journal_path: Path | None = None,
+        crypto_flag: Path | None = None,
+        global_flag: Callable[[], Path] | None = None,
+        env_path: Path = REPO_ROOT / ".env",
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -103,6 +161,14 @@ class DeskJobRunner:
         self._desk_db_path = desk_db_path or (replays_dir.parent / "desk.db")
         self._intelligence_feeds_factory = intelligence_feeds_factory or default_intelligence_feeds
         self._gateio_factory = gateio_factory or GatePublicMarketData
+        self._crypto_policy_loader = crypto_policy_loader
+        self._gateio_broker_factory = gateio_broker_factory
+        self._crypto_journal_path = crypto_journal_path or (
+            replays_dir.parent / "crypto_journal.jsonl"
+        )
+        self._crypto_flag = crypto_flag or (replays_dir.parent / "KILL_CRYPTO")
+        self._global_flag = global_flag or (lambda: replays_dir.parent / "KILL")
+        self._env_path = env_path
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -131,6 +197,8 @@ class DeskJobRunner:
                     resolve_inside(self._strategies, raw, folders=True)
             case CryptoBacktestJob():
                 _resolve_crypto_spec(self._strategies, request.params.spec)
+            case CryptoRunStepJob():
+                _resolve_crypto_spec(self._strategies, request.params.spec)
 
     def run(self, request: JobRequest, reporter: Reporter) -> JobOutcome:
         match request:
@@ -154,6 +222,8 @@ class DeskJobRunner:
                 return self._crypto_backtest(request, reporter)
             case CryptoFundingCaptureJob():
                 return self._crypto_funding_capture(request, reporter)
+            case CryptoRunStepJob():
+                return self._crypto_run_step(request, reporter)
 
     def _import(self, request: DataImportJob, reporter: Reporter) -> JobOutcome:
         p = request.params
@@ -547,6 +617,592 @@ class DeskJobRunner:
             beats_benchmark=fc.comparison.beats_benchmark,
         )
         return JobOutcome(result, None)
+
+    def _make_gate_broker(
+        self,
+        creds: GateCredentials,
+        kill_check: Callable[[], bool],
+    ) -> GateBroker:
+        if self._gateio_broker_factory is not None:
+            return self._gateio_broker_factory(creds)
+        return GateBroker(
+            account_mode="testnet",
+            credentials=creds,
+            kill_switch_check=kill_check,
+            clock=self._clock,
+            timeout=15.0,
+        )
+
+    def _crypto_run_step(self, request: CryptoRunStepJob, reporter: Reporter) -> JobOutcome:
+        api_key = ""
+        api_secret = ""
+        try:
+            env = read_dotenv(self._env_path)
+            api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
+            api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
+            return self._crypto_run_step_inner(
+                request,
+                reporter,
+                api_key=api_key,
+                api_secret=api_secret,
+            )
+        except Cancelled:
+            raise
+        except RunFailed as exc:
+            raise RunFailed(scrub_credentials(str(exc), api_secret, api_key)) from exc
+        except Exception as exc:
+            raise RunFailed(
+                scrub_credentials(f"Crypto cycle failed: {exc}", api_secret, api_key)
+            ) from exc
+
+    def _crypto_run_step_inner(
+        self,
+        request: CryptoRunStepJob,
+        reporter: Reporter,
+        *,
+        api_key: str,
+        api_secret: str,
+    ) -> JobOutcome:
+        p = request.params
+        try:
+            policy = self._crypto_policy_loader()
+        except CryptoRiskPolicyError as exc:
+            raise RunFailed(str(exc)) from exc
+
+        if policy.account_mode == "live":
+            raise RunFailed("Crypto cycle runner refuses live mode")
+        if p.execution_mode == "testnet" and policy.account_mode != "testnet":
+            raise RunFailed(
+                f"Testnet execution requires account_mode=testnet in config/crypto_risk.yaml "
+                f"(current: {policy.account_mode})"
+            )
+
+        spec_path = _resolve_crypto_spec(self._strategies, p.spec)
+        registry = self._registry_factory()
+        try:
+            raw = load_spec_file(spec_path)
+        except SpecFileError as exc:
+            raise RunFailed(f"Failed to load crypto strategy spec {p.spec!r}: {exc}") from exc
+        report = validate_spec(raw, registry, CRYPTO_INSTRUMENTS)
+        if not report.ok or report.spec is None:
+            raise RunFailed(f"Invalid crypto strategy spec {p.spec!r}: {'; '.join(report.errors)}")
+        spec = report.spec
+        if p.symbol not in spec.pairs:
+            raise RunFailed(
+                f"Strategy {spec.name!r} does not trade {p.symbol} (pairs: {', '.join(spec.pairs)})"
+            )
+        strategy = build_strategy(spec, registry, instruments=CRYPTO_INSTRUMENTS)
+        inst = CRYPTO_INSTRUMENTS[p.symbol]
+        tf = spec.timeframe
+        session = StrategySession(strategy, inst, tf, registry=registry)
+
+        def crypto_kill_check() -> bool:
+            return flag_engaged(self._crypto_flag)
+
+        def global_kill_check() -> bool:
+            return flag_engaged(self._global_flag())
+
+        def combined_kill_check() -> bool:
+            return crypto_kill_check() or global_kill_check()
+
+        def engage_crypto_kill(reason: str, when: datetime) -> None:
+            write_flag(self._crypto_flag, scrub_credentials(reason, api_secret, api_key), when)
+
+        reporter.log(f"loading {p.bars_source} {p.symbol} {tf} bars for {spec.name}")
+        reporter.checkpoint()
+        if p.bars_source == "live":
+            fetch_limit = max(500, min(1000, session.warmup_bars + 50))
+            try:
+                bars = self._gateio_factory().fetch_klines(
+                    p.symbol, tf, limit=fetch_limit, category="linear"
+                )
+            except GateMarketDataError as exc:
+                raise RunFailed(f"Live Gate.io bars unavailable: {exc}") from exc
+        else:
+            bars = ParquetBarStore(self._data_root).read(p.symbol, tf)
+            if bars.empty:
+                raise RunFailed(
+                    f"No stored bars for {p.symbol} {tf} — "
+                    f"select {tf} in Crypto → Fetch Gate.io data first."
+                )
+
+        now = self._clock()
+        bar_index = pd.DatetimeIndex(bars.index)
+        closed_mask = bar_index + pd.Timedelta(tf.duration) <= pd.Timestamp(now.astimezone(UTC))
+        closed_bars = bars.loc[closed_mask]
+        if closed_bars.empty:
+            raise RunFailed(f"No closed {tf} bars available yet for {p.symbol}")
+        last_closed_bar_time = pd.DatetimeIndex(closed_bars.index)[-1].to_pydatetime()
+        reporter.progress(0.4)
+        reporter.checkpoint()
+
+        broker_positions: tuple[BrokerOpenPosition, ...] = ()
+        equity_dec = Decimal("10000")
+        broker: CryptoBrokerPort
+
+        if p.execution_mode == "testnet":
+            if not api_key or not api_secret:
+                raise RunFailed(
+                    "Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env "
+                    "to run in Testnet mode."
+                )
+            creds = GateCredentials(api_key=api_key, api_secret=api_secret)
+            gate_broker = self._make_gate_broker(creds, combined_kill_check)
+            if gate_broker.account_mode == "live":
+                raise RunFailed("Crypto cycle runner refuses live mode")
+            try:
+                gate_broker.verify_api_key()
+                snapshot = gate_broker.account_snapshot()
+                broker_positions = gate_broker.open_positions("linear")
+            except GateBrokerError as exc:
+                raise RunFailed(scrub_credentials(str(exc), api_secret, api_key)) from exc
+            if snapshot.in_dual_mode:
+                raise RunFailed(
+                    "Gate.io testnet account is in dual/hedge position mode; "
+                    "switch to single-position mode before running Testnet execution."
+                )
+            equity_dec = snapshot.equity
+            broker = gate_broker
+        else:
+            broker = DryRunGateBroker(inner=None, kill_switch_check=combined_kill_check)
+            if api_key and api_secret:
+                try:
+                    creds = GateCredentials(api_key=api_key, api_secret=api_secret)
+                    ro_broker = self._make_gate_broker(creds, combined_kill_check)
+                    if ro_broker.account_mode != "live":
+                        snapshot = ro_broker.account_snapshot()
+                        broker_positions = ro_broker.open_positions("linear")
+                        if snapshot.equity > 0:
+                            equity_dec = snapshot.equity
+                except (GateBrokerError, ValueError):
+                    equity_dec = Decimal("10000")
+                    broker_positions = ()
+
+        if not equity_dec.is_finite() or equity_dec <= 0:
+            raise RunFailed("Account equity must be positive")
+
+        risk_positions = _to_risk_positions(broker_positions)
+        risk_book_store = JsonCryptoRiskBookStore(
+            self._crypto_journal_path.parent / f"crypto_risk_book_{p.execution_mode}.json"
+        )
+        try:
+            book = risk_book_store.load_and_roll(
+                equity=Money(amount=equity_dec, currency="USDT"),
+                now=now,
+                open_positions=risk_positions,
+            )
+            risk_book_store.save(book)
+        except CryptoRiskBookStoreError as exc:
+            raise RunFailed(str(exc)) from exc
+
+        decision = session.on_bar_close(closed_bars, position=None, state=SessionState())
+
+        raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
+        scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)
+        executor = CryptoExecutor(
+            policy=policy,
+            broker=broker,
+            crypto_kill_check=crypto_kill_check,
+            global_kill_check=global_kill_check,
+            engage_crypto_kill=engage_crypto_kill,
+            journal=scrubbing_journal,
+            clock=self._clock,
+        )
+        live_runner = CryptoLiveRunner(
+            policy=policy,
+            executor=executor,
+            broker=broker,
+            crypto_kill_check=crypto_kill_check,
+            global_kill_check=global_kill_check,
+            allow_live=False,
+            emergency_close_on_kill=False,
+            clock=self._clock,
+        )
+
+        run_prefix = f"desk-{p.symbol.lower()}"
+        deterministic_cid = _deterministic_client_order_id(
+            spec.name, p.symbol, last_closed_bar_time
+        )
+        reporter.progress(0.75)
+        reporter.checkpoint()
+
+        if decision.warming_up:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            reasons = ["warming_up"]
+            if step_res.halt_reason:
+                reasons.insert(0, step_res.halt_reason)
+            reporter.log(
+                f"{spec.name} on {p.symbol} {tf}: warming up ({len(closed_bars)} closed bars)"
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode=p.execution_mode,
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    warming_up=True,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        if decision.entry is None:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            reasons = [s.reason for s in decision.skips]
+            if step_res.halt_reason:
+                reasons.insert(0, step_res.halt_reason)
+            reporter.log(
+                f"{spec.name} on {p.symbol} {tf}: no entry signal on last closed bar "
+                f"{last_closed_bar_time.isoformat()}"
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode=p.execution_mode,
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        if any(pos.symbol.replace("_", "").upper() == p.symbol for pos in broker_positions):
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            reasons = ["open_position_already_exists"]
+            if step_res.halt_reason:
+                reasons.insert(0, step_res.halt_reason)
+            reporter.log(
+                f"{spec.name} on {p.symbol} {tf}: open position already exists; skipping entry"
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode=p.execution_mode,
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        processed_outcomes = (
+            ("filled", "emergency_closed") if p.execution_mode == "testnet" else ("dry_run",)
+        )
+        already_processed = any(
+            entry.strategy == spec.name
+            and entry.symbol == p.symbol
+            and entry.client_order_id == deterministic_cid
+            and entry.outcome in processed_outcomes
+            for entry in raw_journal.read_all()
+        )
+        if already_processed:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            reasons = ["bar_already_processed"]
+            if step_res.halt_reason:
+                reasons.insert(0, step_res.halt_reason)
+            reporter.log(
+                f"{spec.name} on {p.symbol} {tf}: bar {last_closed_bar_time.isoformat()} "
+                f"already processed ({deterministic_cid})"
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode=p.execution_mode,
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        quant = Decimal(10) ** -inst.digits
+        raw_close = float(closed_bars["bid_close"].iloc[-1])
+        if not math.isfinite(raw_close) or raw_close <= 0:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            reasons = ["invalid_entry_price"]
+            if step_res.halt_reason:
+                reasons.insert(0, step_res.halt_reason)
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    side=decision.entry.side,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=Decimal(0),
+                    stop_loss=Decimal(0),
+                    bull_case=(
+                        f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf} "
+                        f"bar close {last_closed_bar_time.isoformat()}"
+                    ),
+                    bear_case=f"Rejected: invalid entry price ({raw_close})",
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=step_res.halted,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode=p.execution_mode,
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        entry_dec = Decimal(str(raw_close)).quantize(quant)
+        raw_stop = decision.entry.stop_for(float(entry_dec))
+        stop_valid = math.isfinite(raw_stop) and raw_stop > 0
+        stop_dec = Decimal(str(raw_stop)).quantize(quant) if stop_valid else Decimal(0)
+        if not stop_valid or decision.entry.side.sign * (entry_dec - stop_dec) <= 0:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            reasons = ["invalid_stop_distance"]
+            if step_res.halt_reason:
+                reasons.insert(0, step_res.halt_reason)
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    side=decision.entry.side,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=(
+                        f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf} "
+                        f"bar close {last_closed_bar_time.isoformat()}"
+                    ),
+                    bear_case=(
+                        f"Rejected: invalid stop distance (entry={entry_dec}, stop={stop_dec})"
+                    ),
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=step_res.halted,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode=p.execution_mode,
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        signal = CryptoSignal(
+            strategy=spec.name,
+            symbol=p.symbol,
+            side=decision.entry.side,
+            entry_price=entry_dec,
+            stop_loss=stop_dec,
+            bull_case=(
+                f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf} "
+                f"bar close {last_closed_bar_time.isoformat()}"
+            ),
+            bear_case=f"Stop-loss at {stop_dec} on {p.symbol} ({p.execution_mode} cycle)",
+        )
+        step_res = live_runner.step(
+            [signal],
+            book,
+            run_prefix=run_prefix,
+            id_time=last_closed_bar_time,
+            client_order_ids=(deterministic_cid,),
+        )
+        exec_outcome = step_res.outcomes[0] if step_res.outcomes else None
+        if step_res.halted and not step_res.outcomes:
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec.name,
+                    symbol=p.symbol,
+                    side=decision.entry.side,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=signal.bull_case,
+                    bear_case=signal.bear_case,
+                    reasons=(f"halted: {step_res.halt_reason}",),
+                    kill_switch_triggered=True,
+                )
+            )
+        reasons = (
+            [scrub_credentials(r, api_secret, api_key) for r in exec_outcome.reasons]
+            if exec_outcome is not None
+            else []
+        )
+        if step_res.halt_reason and step_res.halt_reason not in reasons:
+            reasons.insert(0, scrub_credentials(step_res.halt_reason, api_secret, api_key))
+
+        signal_side: Literal["buy", "sell"] = (
+            "buy" if decision.entry.side.value == "buy" else "sell"
+        )
+        reporter.log(
+            f"{spec.name} on {p.symbol} {tf} ({p.execution_mode}): "
+            f"signal={signal_side}, outcome={exec_outcome.outcome if exec_outcome else 'halted'}, "
+            f"qty={exec_outcome.qty if exec_outcome else 0}"
+        )
+        reporter.progress(1.0)
+        return JobOutcome(
+            CryptoRunStepResult(
+                strategy=spec.name,
+                symbol=p.symbol,
+                timeframe=str(tf),
+                execution_mode=p.execution_mode,
+                bars_source=p.bars_source,
+                bars_evaluated=len(closed_bars),
+                last_closed_bar_time=last_closed_bar_time,
+                equity_usdt=str(equity_dec),
+                halted=step_res.halted,
+                halt_reason=(
+                    scrub_credentials(step_res.halt_reason, api_secret, api_key)
+                    if step_res.halt_reason
+                    else None
+                ),
+                warming_up=False,
+                signal_found=True,
+                signal_side=signal_side,
+                outcome=exec_outcome.outcome if exec_outcome is not None else None,
+                qty=str(exec_outcome.qty) if exec_outcome is not None else "0",
+                entry_price=str(entry_dec),
+                stop_loss=str(stop_dec),
+                client_order_id=(
+                    exec_outcome.client_order_id if exec_outcome is not None else None
+                ),
+                reasons=reasons,
+                kill_switch_triggered=(
+                    exec_outcome.kill_switch_triggered if exec_outcome is not None else False
+                ),
+            ),
+            None,
+        )
+
+
+class _ScrubbingCryptoJournal:
+    """Scrubs credentials from decision text before delegating to the JSONL journal."""
+
+    def __init__(self, inner: JsonlCryptoDecisionJournal, *secrets: str) -> None:
+        self._inner = inner
+        self._secrets = tuple(s for s in secrets if s)
+
+    def record(self, entry: CryptoDecisionEntry) -> None:
+        scrubbed = entry.model_copy(
+            update={
+                "bull_case": scrub_credentials(entry.bull_case, *self._secrets),
+                "bear_case": scrub_credentials(entry.bear_case, *self._secrets),
+                "reasons": tuple(scrub_credentials(r, *self._secrets) for r in entry.reasons),
+            }
+        )
+        self._inner.record(scrubbed)
+
+
+def _deterministic_client_order_id(strategy: str, symbol: str, bar_time: datetime) -> str:
+    """Stable <= 36-char client order id for `(strategy, symbol, closed_bar_time)`."""
+    bar_ts = bar_time.astimezone(UTC).strftime("%Y%m%dT%H%M")
+    spec_hash6 = hashlib.sha256(f"{strategy}:{symbol}".encode()).hexdigest()[:6]
+    return f"d-{symbol[:6].lower()}-{bar_ts}-{spec_hash6}"
+
+
+def _to_risk_positions(
+    broker_positions: tuple[BrokerOpenPosition, ...],
+) -> tuple[RiskOpenPosition, ...]:
+    risk_positions: list[RiskOpenPosition] = []
+    for pos in broker_positions:
+        pos_inst = CRYPTO_INSTRUMENTS.get(pos.symbol)
+        if (
+            pos_inst is not None
+            and pos.stop_loss is not None
+            and pos.stop_loss > 0
+            and pos.avg_price > 0
+            and pos.side.sign * (pos.avg_price - pos.stop_loss) > 0
+        ):
+            per_unit = crypto_stop_out_loss_per_unit(
+                pos_inst,
+                "USDT",
+                side=pos.side,
+                entry=pos.avg_price,
+                stop=pos.stop_loss,
+                slippage_bps=Decimal("5"),
+                entry_fee_rate=Decimal("0.00055"),
+                exit_fee_rate=Decimal("0.00055"),
+            )
+            risk_amt = pos.qty * per_unit
+        else:
+            if not pos.avg_price.is_finite() or pos.avg_price <= 0:
+                raise RunFailed(
+                    f"Malformed open position for {pos.symbol}: non-positive avg_price "
+                    f"{pos.avg_price}"
+                )
+            risk_amt = pos.qty * pos.avg_price
+        risk_positions.append(
+            RiskOpenPosition(
+                symbol=pos.symbol,
+                side=pos.side,
+                qty=pos.qty,
+                risk_amount=max(Decimal(0), risk_amt),
+            )
+        )
+    return tuple(risk_positions)
 
 
 def _resolve_crypto_spec(strategies_root: Path, raw: str) -> Path:
