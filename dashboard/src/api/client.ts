@@ -5,8 +5,10 @@ import type {
   CryptoBacktestParams,
   CryptoBarsResponse,
   CryptoBarsSource,
+  CryptoClosePositionResponse,
   CryptoFetchParams,
   CryptoFetchTimeframe,
+  CryptoFlattenResponse,
   CryptoFundingCaptureParams,
   CryptoFundingResponse,
   CryptoJournalOutcome,
@@ -14,6 +16,7 @@ import type {
   CryptoPreflightResponse,
   CryptoRunStepParams,
   CryptoStatusResponse,
+  CryptoValidateParams,
 } from "@/types/crypto";
 import type { CTraderAccountView } from "@/types/broker";
 import type { DayReviewResponse } from "@/types/dayReview";
@@ -199,10 +202,18 @@ export const api = {
     ),
   fetchCryptoData: (params: CryptoFetchParams) => write<Job>("/api/crypto/fetch", params),
   runCryptoBacktest: (params: CryptoBacktestParams) => write<Job>("/api/crypto/backtest", params),
+  runCryptoValidate: (params: CryptoValidateParams) => write<Job>("/api/crypto/validate", params),
   runCryptoFundingCapture: (params: CryptoFundingCaptureParams) =>
     write<Job>("/api/crypto/funding-capture", params),
   runCryptoStep: (params: CryptoRunStepParams) =>
     write<Job>("/api/crypto/run-step", params),
+  closeCryptoPosition: (symbol: string) =>
+    write<CryptoClosePositionResponse>(
+      `/api/crypto/positions/${encodeURIComponent(symbol)}/close`,
+      {},
+    ),
+  flattenCryptoPositions: () =>
+    write<CryptoFlattenResponse>("/api/crypto/positions/flatten", {}),
   runCryptoPreflight: () => write<CryptoPreflightResponse>("/api/crypto/preflight", {}),
   engageForexKillSwitch: (reason = "") =>
     request<KillSwitchState>("/api/forex/kill-switch", {

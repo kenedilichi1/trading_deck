@@ -4,18 +4,34 @@ import {
   Button,
   Card,
   Group,
+  Modal,
   SimpleGrid,
   Stack,
   Table,
   Text,
   Title,
 } from "@mantine/core";
-import { IconAlertTriangle, IconRefresh } from "@tabler/icons-react";
+import { notifications } from "@mantine/notifications";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconRefresh,
+} from "@tabler/icons-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { Empty, Loaded } from "@/components/States";
 import { Stat } from "@/components/ui/Layout";
 import { useApi } from "@/hooks/useApi";
 import type { CryptoAccountResponse } from "@/types/crypto";
+
+type PendingPositionAction =
+  | { kind: "close"; symbol: string }
+  | { kind: "flatten" };
+
+type ActionFeedback = {
+  tone: "teal" | "red";
+  message: string;
+};
 
 function formatBalance(
   value: string | null | undefined,
@@ -56,18 +72,116 @@ function modeBadgeProps(accountMode: string): {
 
 export function CryptoAccountCard({
   refreshKey = 0,
+  hasSession = true,
+  onPositionsChanged,
 }: {
   refreshKey?: number;
+  hasSession?: boolean;
+  onPositionsChanged?: () => void;
 }) {
   const accountApi = useApi<CryptoAccountResponse>(
     () => api.cryptoAccount(),
     `crypto-account:${refreshKey}`,
   );
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const badge =
-    accountApi.state.status === "ready"
-      ? modeBadgeProps(accountApi.state.data.account_mode)
-      : null;
+  const [pendingAction, setPendingAction] =
+    useState<PendingPositionAction | null>(null);
+  const [acting, setActing] = useState(false);
+  const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
+
+  const accountData =
+    accountApi.state.status === "ready" ? accountApi.state.data : null;
+  const badge = accountData ? modeBadgeProps(accountData.account_mode) : null;
+  const hasOpenPositions =
+    accountData !== null &&
+    accountData.connected &&
+    accountData.account_mode === "testnet" &&
+    (accountData.open_positions?.length ?? 0) > 0;
+
+  const handleConfirmAction = async () => {
+    if (!pendingAction) return;
+    const action = pendingAction;
+    setActing(true);
+    setFeedback(null);
+    try {
+      if (action.kind === "close") {
+        const res = await api.closeCryptoPosition(action.symbol);
+        if (!mountedRef.current) return;
+        if (res.ok) {
+          const msg =
+            res.detail || `Closed ${res.symbol} testnet position.`;
+          setFeedback({ tone: "teal", message: msg });
+          notifications.show({
+            color: "teal",
+            icon: <IconCheck size={16} />,
+            title: "Position closed",
+            message: msg,
+          });
+        } else {
+          const msg =
+            res.error ?? (res.detail || `Failed to close ${res.symbol}.`);
+          setFeedback({ tone: "red", message: msg });
+          notifications.show({
+            color: "red",
+            icon: <IconAlertTriangle size={16} />,
+            title: "Close failed",
+            message: msg,
+          });
+        }
+      } else {
+        const res = await api.flattenCryptoPositions();
+        if (!mountedRef.current) return;
+        if (res.ok) {
+          const msg =
+            res.closed_positions.length > 0
+              ? `Flattened ${res.closed_positions.join(", ")} and cancelled open testnet orders.`
+              : "Cancelled open testnet orders; no positions remained open.";
+          setFeedback({ tone: "teal", message: msg });
+          notifications.show({
+            color: "teal",
+            icon: <IconCheck size={16} />,
+            title: "Testnet positions flattened",
+            message: msg,
+          });
+        } else {
+          const msg =
+            res.errors.length > 0
+              ? res.errors.join("; ")
+              : "Failed to flatten testnet positions.";
+          setFeedback({ tone: "red", message: msg });
+          notifications.show({
+            color: "red",
+            icon: <IconAlertTriangle size={16} />,
+            title: "Flatten failed",
+            message: msg,
+          });
+        }
+      }
+      setPendingAction(null);
+      accountApi.reload();
+      onPositionsChanged?.();
+    } catch (e) {
+      if (!mountedRef.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ tone: "red", message: msg });
+      notifications.show({
+        color: "red",
+        icon: <IconAlertTriangle size={16} />,
+        title: action.kind === "close" ? "Close failed" : "Flatten failed",
+        message: msg,
+      });
+      setPendingAction(null);
+    } finally {
+      if (mountedRef.current) setActing(false);
+    }
+  };
 
   return (
     <Card data-testid="crypto-account-card">
@@ -81,17 +195,49 @@ export function CryptoAccountCard({
               </Badge>
             )}
           </Group>
-          <Button
-            size="xs"
-            variant="subtle"
-            leftSection={<IconRefresh size={14} />}
-            onClick={() => {
-              accountApi.reload();
-            }}
-          >
-            Refresh
-          </Button>
+          <Group gap="xs" wrap="wrap">
+            {hasOpenPositions && (
+              <Button
+                size="xs"
+                variant="light"
+                color="red"
+                disabled={!hasSession || acting}
+                onClick={() => {
+                  setPendingAction({ kind: "flatten" });
+                }}
+              >
+                Flatten all testnet
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="subtle"
+              leftSection={<IconRefresh size={14} />}
+              onClick={() => {
+                accountApi.reload();
+              }}
+            >
+              Refresh
+            </Button>
+          </Group>
         </Group>
+
+        {feedback && (
+          <Alert
+            color={feedback.tone}
+            variant="light"
+            role={feedback.tone === "red" ? "alert" : "status"}
+            icon={
+              feedback.tone === "teal" ? (
+                <IconCheck size={16} />
+              ) : (
+                <IconAlertTriangle size={16} />
+              )
+            }
+          >
+            {feedback.message}
+          </Alert>
+        )}
 
         <Loaded state={accountApi.state}>
           {(data) => {
@@ -174,7 +320,7 @@ export function CryptoAccountCard({
                   {positions.length === 0 ? (
                     <Empty>No open Gate.io testnet positions.</Empty>
                   ) : (
-                    <Table.ScrollContainer minWidth={640}>
+                    <Table.ScrollContainer minWidth={720}>
                       <Table striped highlightOnHover verticalSpacing="xs">
                         <Table.Thead>
                           <Table.Tr>
@@ -184,6 +330,7 @@ export function CryptoAccountCard({
                             <Table.Th ta="right">Entry</Table.Th>
                             <Table.Th ta="right">Stop-loss</Table.Th>
                             <Table.Th ta="right">Unrealised PnL</Table.Th>
+                            <Table.Th ta="right">Action</Table.Th>
                           </Table.Tr>
                         </Table.Thead>
                         <Table.Tbody>
@@ -240,6 +387,22 @@ export function CryptoAccountCard({
                                     {pos.unrealised_pnl}
                                   </Text>
                                 </Table.Td>
+                                <Table.Td ta="right">
+                                  <Button
+                                    size="xs"
+                                    variant="light"
+                                    color="orange"
+                                    disabled={!hasSession || acting}
+                                    onClick={() => {
+                                      setPendingAction({
+                                        kind: "close",
+                                        symbol: pos.symbol,
+                                      });
+                                    }}
+                                  >
+                                    Close
+                                  </Button>
+                                </Table.Td>
                               </Table.Tr>
                             );
                           })}
@@ -253,6 +416,49 @@ export function CryptoAccountCard({
           }}
         </Loaded>
       </Stack>
+
+      <Modal
+        opened={pendingAction !== null}
+        onClose={() => {
+          if (!acting) setPendingAction(null);
+        }}
+        title={
+          pendingAction?.kind === "close"
+            ? "Close testnet position"
+            : "Flatten all testnet positions"
+        }
+        centered
+      >
+        <Stack gap="md">
+          <Text size="sm">
+            {pendingAction?.kind === "close"
+              ? `Cancel open orders and market-close the ${pendingAction.symbol} testnet position?`
+              : "Cancel all open Gate.io testnet orders/triggers and market-close every open position?"}
+          </Text>
+          <Group justify="flex-end" gap="sm">
+            <Button
+              variant="default"
+              disabled={acting}
+              onClick={() => {
+                setPendingAction(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              color={pendingAction?.kind === "close" ? "orange" : "red"}
+              loading={acting}
+              onClick={() => {
+                void handleConfirmAction();
+              }}
+            >
+              {pendingAction?.kind === "close"
+                ? "Confirm close"
+                : "Confirm flatten"}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Card>
   );
 }

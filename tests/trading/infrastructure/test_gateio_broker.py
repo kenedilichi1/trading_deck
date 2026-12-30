@@ -646,7 +646,8 @@ def test_emergency_cancel_and_close_all_passes_contract_and_closes_resiliently()
         if m == "DELETE" and u.endswith("/futures/usdt/price_orders") and d is not None
     ]
     assert set(delete_orders_contracts) == {"BTC_USDT", "ETH_USDT"}
-    assert set(delete_price_contracts) == {"BTC_USDT", "ETH_USDT"}
+    # Failed close on BTC_USDT MUST preserve its stop-loss; only closed ETH_USDT deleted.
+    assert set(delete_price_contracts) == {"ETH_USDT"}
 
 
 # ---------------------------------------------------------------------------
@@ -803,3 +804,416 @@ def test_dry_run_gate_broker_account_snapshot_delegates_or_returns_paper_default
     assert snap.total == Decimal("8000")
     assert snap.available == Decimal("7500")
     assert snap.equity == Decimal("8250")
+
+
+# ---------------------------------------------------------------------------
+# 10. close_position & update_stop_loss (M9i)
+# ---------------------------------------------------------------------------
+
+
+def test_close_position_cancels_orders_and_submits_reduce_only_close_even_when_killed() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        calls.append((method, url, data))
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "DELETE" and url.endswith("/futures/usdt/orders"):
+            return []
+        if method == "DELETE" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            return {"id": "close-123", "status": "finished"}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    # Risk-reducing close MUST succeed even when kill switch is engaged!
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: True,
+        clock=lambda: FIXED_NOW,
+    )
+    assert broker.close_position("BTCUSDT") is True
+    assert [(m, u.removeprefix(TESTNET_BASE_URL), d) for m, u, d in calls] == [
+        ("GET", "/futures/usdt/accounts", None),
+        ("DELETE", "/futures/usdt/orders", {"contract": "BTC_USDT"}),
+        (
+            "POST",
+            "/futures/usdt/orders",
+            {
+                "contract": "BTC_USDT",
+                "size": 0,
+                "price": "0",
+                "tif": "ioc",
+                "close": True,
+                "reduce_only": True,
+            },
+        ),
+        ("DELETE", "/futures/usdt/price_orders", {"contract": "BTC_USDT"}),
+    ]
+
+
+def test_close_position_raises_gate_broker_error_on_gate_label_error() -> None:
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "DELETE":
+            return []
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            return {"label": "POSITION_EMPTY", "message": "no position to close"}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateBrokerError, match="POSITION_EMPTY"):
+        broker.close_position("BTCUSDT")
+
+
+def test_update_stop_loss_places_new_before_cancelling_old_for_long_and_short() -> None:
+    # LONG tightening: 59000 -> 60500 (strictly higher)
+    long_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def long_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        long_calls.append((method, url, data))
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [{"contract": "BTC_USDT", "size": 100, "entry_price": "60000"}]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return [
+                {
+                    "id": 777,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "59000", "rule": 2},
+                },
+                {
+                    "id": 888,
+                    "initial": {"contract": "ETH_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "2800", "rule": 2},
+                },
+            ]
+        if method == "POST" and url.endswith("/futures/usdt/price_orders"):
+            return {"id": 999}
+        if method == "DELETE" and url.endswith("/futures/usdt/price_orders/777"):
+            return {"id": 777}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=long_http,
+        kill_switch_check=lambda: False,
+        clock=lambda: FIXED_NOW,
+    )
+    updated = broker.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("60500"))
+    assert updated == Decimal("60500")
+
+    # Verify ordering: POST /price_orders MUST happen BEFORE DELETE /price_orders/777
+    post_idx = next(
+        i
+        for i, (m, u, _) in enumerate(long_calls)
+        if m == "POST" and u.endswith("/futures/usdt/price_orders")
+    )
+    del_idx = next(
+        i
+        for i, (m, u, _) in enumerate(long_calls)
+        if m == "DELETE" and u.endswith("/futures/usdt/price_orders/777")
+    )
+    assert post_idx < del_idx
+    # ETH trigger order 888 must NOT be cancelled
+    assert not any("888" in u for _, u, _ in long_calls)
+    post_body = long_calls[post_idx][2]
+    assert post_body is not None
+    assert post_body["order_type"] == "plan-close-long-position"
+    assert post_body["trigger"]["rule"] == 2
+    assert post_body["trigger"]["price"] == "60500"
+    assert post_body["initial"]["close"] is True
+    assert post_body["initial"]["reduce_only"] is True
+
+    # SHORT tightening: 3200 -> 3050 (strictly lower)
+    short_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def short_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        short_calls.append((method, url, data))
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [{"contract": "ETH_USDT", "size": -10, "entry_price": "3100"}]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return [
+                {
+                    "id": "old-eth-sl",
+                    "initial": {"contract": "ETH_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "3200", "rule": 1},
+                }
+            ]
+        if method == "POST" and url.endswith("/futures/usdt/price_orders"):
+            return {"id": "new-eth-sl"}
+        if method == "DELETE" and url.endswith("/futures/usdt/price_orders/old-eth-sl"):
+            return {"id": "old-eth-sl"}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker_short = GateBroker(
+        credentials=_creds(),
+        http_request=short_http,
+        kill_switch_check=lambda: False,
+    )
+    assert broker_short.update_stop_loss("ETHUSDT", side=Side.SELL, new_stop=Decimal("3050")) == (
+        Decimal("3050")
+    )
+    sp_idx = next(i for i, (m, _, _) in enumerate(short_calls) if m == "POST")
+    sd_idx = next(i for i, (m, _, _) in enumerate(short_calls) if m == "DELETE")
+    assert sp_idx < sd_idx
+    short_body = short_calls[sp_idx][2]
+    assert short_body is not None
+    assert short_body["order_type"] == "plan-close-short-position"
+    assert short_body["trigger"]["rule"] == 1
+
+
+def test_update_stop_loss_refuses_unsafe_updates_and_preserves_old_on_post_failure() -> None:
+    # 1. Kill switch engaged -> zero HTTP calls
+    calls_killed: list[Any] = []
+    b_killed = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: calls_killed.append((m, u)),
+        kill_switch_check=lambda: True,
+    )
+    with pytest.raises(GateOrderRejected, match="kill switch"):
+        b_killed.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("60500"))
+    assert calls_killed == []
+
+    # 2. Non-positive or non-finite stop -> rejected with zero HTTP calls
+    for bad_stop in (Decimal("0"), Decimal("-100"), Decimal("NaN"), Decimal("Infinity")):
+        with pytest.raises(GateOrderRejected):
+            GateBroker(
+                credentials=_creds(),
+                http_request=lambda m, u, h, d: calls_killed.append((m, u)),
+                kill_switch_check=lambda: False,
+            ).update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=bad_stop)
+    assert calls_killed == []
+
+    # 3. Widening or equal stop refused for LONG and SHORT
+    def long_pos_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if url.endswith("/futures/usdt/positions"):
+            return [{"contract": "BTC_USDT", "size": 100, "entry_price": "60000"}]
+        if url.endswith("/futures/usdt/price_orders"):
+            return [
+                {
+                    "id": 777,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "59000", "rule": 2},
+                }
+            ]
+        raise AssertionError(f"must not write on widening/equal stop: {url}")
+
+    b_long = GateBroker(
+        credentials=_creds(),
+        http_request=long_pos_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateOrderRejected, match="widen"):
+        b_long.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("58500"))
+    with pytest.raises(GateOrderRejected, match="widen"):
+        b_long.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("59000"))
+
+    # Missing position / wrong side
+    with pytest.raises(GateOrderRejected, match="position"):
+        b_long.update_stop_loss("BTCUSDT", side=Side.SELL, new_stop=Decimal("59500"))
+    with pytest.raises(GateOrderRejected, match="position"):
+        b_long.update_stop_loss("ETHUSDT", side=Side.BUY, new_stop=Decimal("3100"))
+
+    # 4. If POST new trigger order fails, old stop MUST NOT be cancelled!
+    deletes: list[str] = []
+
+    def fail_post_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [{"contract": "BTC_USDT", "size": 100, "entry_price": "60000"}]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return [
+                {
+                    "id": 777,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "59000", "rule": 2},
+                }
+            ]
+        if method == "POST" and url.endswith("/futures/usdt/price_orders"):
+            raise GateBrokerError("exchange busy")
+        if method == "DELETE":
+            deletes.append(url)
+            return {}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    b_fail = GateBroker(
+        credentials=_creds(),
+        http_request=fail_post_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateOrderRejected, match="exchange busy"):
+        b_fail.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("60100"))
+    assert deletes == []
+
+
+def test_dry_run_gate_broker_close_position_and_update_stop_loss_record_with_zero_writes() -> None:
+    writes: list[tuple[str, str]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method in ("POST", "DELETE"):
+            writes.append((method, url))
+        return _valid_account_payload()
+
+    inner = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    dry = DryRunGateBroker(inner=inner)
+    assert dry.close_position("BTCUSDT") is True
+    assert dry.recorded_closes == ["BTCUSDT"]
+
+    assert dry.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("60500")) == Decimal(
+        "60500"
+    )
+    assert dry.recorded_stop_updates == [("BTCUSDT", Side.BUY, Decimal("60500"))]
+    assert writes == []
+
+    # Invalid stop rejected
+    with pytest.raises(GateOrderRejected):
+        dry.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("0"))
+
+    # Kill switch blocks update_stop_loss, but close_position stays allowed
+    dry_killed = DryRunGateBroker(inner=inner, kill_switch_check=lambda: True)
+    assert dry_killed.close_position("ETHUSDT") is True
+    assert dry_killed.recorded_closes == ["ETHUSDT"]
+    with pytest.raises(GateOrderRejected, match="kill switch"):
+        dry_killed.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("60500"))
+    assert writes == []
+
+
+def test_close_position_preserves_stop_loss_when_market_close_fails() -> None:
+    deleted_price_orders: list[str] = []
+
+    def failing_close_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "DELETE" and url.endswith("/futures/usdt/orders"):
+            return []
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            raise GateBrokerError("503 upstream close failed")
+        if method == "DELETE" and url.endswith("/futures/usdt/price_orders"):
+            deleted_price_orders.append(url)
+            return []
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=failing_close_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateBrokerError, match="503 upstream close failed"):
+        broker.close_position("BTCUSDT")
+    # Rule 5: stop-loss trigger order MUST remain untouched if market close fails!
+    assert deleted_price_orders == []
+
+
+def test_update_stop_loss_compares_against_tightest_of_multiple_open_stops() -> None:
+    writes: list[tuple[str, str]] = []
+
+    def multi_stop_long_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method in ("POST", "DELETE"):
+            writes.append((method, url))
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [{"contract": "BTC_USDT", "size": 100, "entry_price": "60000"}]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            # Old 59000 appears BEFORE tighter 61000 — must compare against max (61000)!
+            return [
+                {
+                    "id": 701,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "59000", "rule": 2},
+                },
+                {
+                    "id": 702,
+                    "initial": {"contract": "BTC_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "61000", "rule": 2},
+                },
+            ]
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    b_long = GateBroker(
+        credentials=_creds(),
+        http_request=multi_stop_long_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateOrderRejected, match="widen"):
+        b_long.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("60000"))
+    assert writes == []
+
+    def multi_stop_short_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method in ("POST", "DELETE"):
+            writes.append((method, url))
+        if method == "GET" and url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [{"contract": "ETH_USDT", "size": -10, "entry_price": "3000"}]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            # Old 3200 appears BEFORE tighter 2950 — must compare against min (2950)!
+            return [
+                {
+                    "id": 801,
+                    "initial": {"contract": "ETH_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "3200", "rule": 1},
+                },
+                {
+                    "id": 802,
+                    "initial": {"contract": "ETH_USDT", "reduce_only": True, "close": True},
+                    "trigger": {"price": "2950", "rule": 1},
+                },
+            ]
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    b_short = GateBroker(
+        credentials=_creds(),
+        http_request=multi_stop_short_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateOrderRejected, match="widen"):
+        b_short.update_stop_loss("ETHUSDT", side=Side.SELL, new_stop=Decimal("3050"))
+    assert writes == []

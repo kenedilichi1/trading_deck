@@ -173,4 +173,77 @@ describe("CryptoRunStepCard", () => {
     ).toBeInTheDocument();
     expect(onCompleted).toHaveBeenCalledTimes(1);
   });
+
+  it("renders POSITION CLOSED, STOP TIGHTENED, and POSITION HELD badges for position_action", async () => {
+    const user = userEvent.setup();
+    const cases = [
+      { action: "closed" as const, expectedBadge: "POSITION CLOSED" },
+      { action: "dry_run_close" as const, expectedBadge: "DRY RUN CLOSE" },
+      { action: "stop_tightened" as const, expectedBadge: "STOP TIGHTENED" },
+      {
+        action: "dry_run_stop_tightened" as const,
+        expectedBadge: "DRY RUN STOP TIGHTENED",
+      },
+      { action: "hold" as const, expectedBadge: "POSITION HELD" },
+    ];
+
+    for (const testCase of cases) {
+      const onCompleted = vi.fn();
+      mockApi({
+        "POST /api/crypto/run-step": {
+          body: {
+            id: `job-step-pa-${testCase.action}`,
+            kind: "crypto_run_step",
+            params: {
+              spec: "crypto/crypto_trend_4h.yaml",
+              symbol: "BTCUSDT",
+              execution_mode: "testnet",
+              bars_source: "live",
+            },
+            status: "done",
+            progress: 1,
+            log: [],
+            result: {
+              ...fx.cryptoRunStepDryRunResult,
+              execution_mode: "testnet",
+              signal_found: false,
+              signal_side: null,
+              outcome: null,
+              position_action: testCase.action,
+              qty: "0",
+              entry_price: null,
+              stop_loss: null,
+              reasons: [`position action: ${testCase.action}`],
+            },
+            error: null,
+            cancel_requested: false,
+            created_at: "2024-01-05T00:00:00Z",
+            started_at: "2024-01-05T00:00:01Z",
+            finished_at: "2024-01-05T00:00:02Z",
+          },
+        },
+      });
+
+      const { unmount } = renderAt(
+        <CryptoRunStepCard
+          strategies={fx.cryptoStatus.strategies}
+          hasSession={true}
+          effectiveKilled={false}
+          onCompleted={onCompleted}
+        />,
+        "/crypto",
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: /Run Crypto Cycle/i }),
+      );
+
+      const resultPanel = await screen.findByTestId("crypto-run-step-result");
+      expect(
+        within(resultPanel).getByText(testCase.expectedBadge),
+      ).toBeInTheDocument();
+      expect(onCompleted).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+  });
 });

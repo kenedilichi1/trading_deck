@@ -30,6 +30,8 @@ from desk.entrypoints.api.jobs.models import (
     CryptoFundingCaptureParams,
     CryptoRunStepJob,
     CryptoRunStepParams,
+    CryptoValidateJob,
+    CryptoValidateParams,
     Job,
 )
 from desk.entrypoints.api.spec_views import display_path
@@ -228,6 +230,20 @@ class CryptoAccountResponse(BaseModel):
     in_dual_mode: bool = False
     open_positions: list[CryptoOpenPositionView] = Field(default_factory=list)
     error: str | None = None
+
+
+class CryptoClosePositionResponse(BaseModel):
+    ok: bool
+    symbol: str
+    detail: str
+    error: str | None = None
+
+
+class CryptoFlattenResponse(BaseModel):
+    ok: bool
+    cancelled_orders: bool
+    closed_positions: list[str]
+    errors: list[str]
 
 
 class _KillSwitchRequest(BaseModel):
@@ -796,6 +812,152 @@ def crypto_router(
             return jobs.submit(CryptoRunStepJob(kind="crypto_run_step", params=body))
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @router.post("/api/crypto/validate", dependencies=[Depends(write)])
+    def start_crypto_validate(body: CryptoValidateParams) -> Job:
+        """Queue a walk-forward, Monte Carlo, and red-team stress validation job."""
+        try:
+            return jobs.submit(CryptoValidateJob(kind="crypto_validate", params=body))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @router.post("/api/crypto/positions/flatten", dependencies=[Depends(write)])
+    def flatten_crypto_positions() -> CryptoFlattenResponse:
+        """Cancel all open Gate.io testnet orders/stops and close all open futures positions."""
+        try:
+            loaded = crypto_policy_loader()
+        except CryptoRiskPolicyError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        if loaded.account_mode == "live":
+            raise HTTPException(status_code=403, detail="Emergency flatten refuses live mode")
+        if loaded.account_mode != "testnet":
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Emergency flatten requires account_mode=testnet "
+                    f"(current: {loaded.account_mode})"
+                ),
+            )
+
+        env = read_dotenv(env_path)
+        api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
+        api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
+        if not api_key or not api_secret:
+            return CryptoFlattenResponse(
+                ok=False,
+                cancelled_orders=False,
+                closed_positions=[],
+                errors=["Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env"],
+            )
+
+        creds = GateCredentials(api_key=api_key, api_secret=api_secret)
+        broker = (
+            gateio_preflight_factory(creds)
+            if gateio_preflight_factory is not None
+            else GateBroker(account_mode="testnet", credentials=creds, timeout=15.0)
+        )
+        if broker.account_mode == "live":
+            raise HTTPException(status_code=403, detail="Emergency flatten refuses live mode")
+
+        try:
+            broker.verify_api_key()
+            report = broker.emergency_cancel_and_close_all("linear")
+        except GateBrokerError as exc:
+            return CryptoFlattenResponse(
+                ok=False,
+                cancelled_orders=False,
+                closed_positions=[],
+                errors=[scrub_credentials(str(exc), api_secret, api_key)],
+            )
+
+        scrubbed_errors = [scrub_credentials(e, api_secret, api_key) for e in report.errors]
+        _append_audit(
+            audit_path,
+            {
+                "time": clock().isoformat(),
+                "event": "crypto_positions_flattened",
+                "closed": ",".join(report.closed_positions),
+            },
+        )
+        return CryptoFlattenResponse(
+            ok=len(scrubbed_errors) == 0,
+            cancelled_orders=report.cancelled_orders,
+            closed_positions=list(report.closed_positions),
+            errors=scrubbed_errors,
+        )
+
+    @router.post("/api/crypto/positions/{symbol}/close", dependencies=[Depends(write)])
+    def close_crypto_position(symbol: str) -> CryptoClosePositionResponse:
+        """Cancel open orders/stops and close a single Gate.io testnet futures position."""
+        sym = symbol.strip().upper()
+        if sym not in ("BTCUSDT", "ETHUSDT"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"unsupported crypto futures symbol {symbol!r}",
+            )
+
+        try:
+            loaded = crypto_policy_loader()
+        except CryptoRiskPolicyError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        if loaded.account_mode == "live":
+            raise HTTPException(status_code=403, detail="Manual position close refuses live mode")
+        if loaded.account_mode != "testnet":
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Manual position close requires account_mode=testnet "
+                    f"(current: {loaded.account_mode})"
+                ),
+            )
+
+        env = read_dotenv(env_path)
+        api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
+        api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
+        if not api_key or not api_secret:
+            return CryptoClosePositionResponse(
+                ok=False,
+                symbol=sym,
+                detail="Gate.io testnet credentials not configured",
+                error="Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env",
+            )
+
+        creds = GateCredentials(api_key=api_key, api_secret=api_secret)
+        broker = (
+            gateio_preflight_factory(creds)
+            if gateio_preflight_factory is not None
+            else GateBroker(account_mode="testnet", credentials=creds, timeout=15.0)
+        )
+        if broker.account_mode == "live":
+            raise HTTPException(status_code=403, detail="Manual position close refuses live mode")
+
+        try:
+            broker.verify_api_key()
+            broker.close_position(sym)
+        except GateBrokerError as exc:
+            return CryptoClosePositionResponse(
+                ok=False,
+                symbol=sym,
+                detail=f"Failed to close {sym}",
+                error=scrub_credentials(str(exc), api_secret, api_key),
+            )
+
+        _append_audit(
+            audit_path,
+            {
+                "time": clock().isoformat(),
+                "event": "crypto_position_closed",
+                "symbol": sym,
+            },
+        )
+        return CryptoClosePositionResponse(
+            ok=True,
+            symbol=sym,
+            detail=f"Closed {sym} position and cancelled open orders",
+            error=None,
+        )
 
     @router.post("/api/crypto/preflight", dependencies=[Depends(write)])
     def run_crypto_preflight() -> CryptoPreflightResponse:

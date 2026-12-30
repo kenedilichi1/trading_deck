@@ -243,6 +243,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/positions/flatten": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Flatten Crypto Positions
+         * @description Cancel all open Gate.io testnet orders/stops and close all open futures positions.
+         */
+        post: operations["flatten_crypto_positions_api_crypto_positions_flatten_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/positions/{symbol}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Crypto Position
+         * @description Cancel open orders/stops and close a single Gate.io testnet futures position.
+         */
+        post: operations["close_crypto_position_api_crypto_positions__symbol__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/preflight": {
         parameters: {
             query?: never;
@@ -311,6 +351,26 @@ export interface paths {
         get: operations["stream_crypto_ticks_api_crypto_stream_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Crypto Validate
+         * @description Queue a walk-forward, Monte Carlo, and red-team stress validation job.
+         */
+        post: operations["start_crypto_validate_api_crypto_validate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1365,6 +1425,17 @@ export interface components {
             /** Warning */
             warning?: string | null;
         };
+        /** CryptoClosePositionResponse */
+        CryptoClosePositionResponse: {
+            /** Detail */
+            detail: string;
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Symbol */
+            symbol: string;
+        };
         /** CryptoFetchJob */
         CryptoFetchJob: {
             /**
@@ -1420,6 +1491,17 @@ export interface components {
             symbol: string;
             /** Timeframe */
             timeframe: string;
+        };
+        /** CryptoFlattenResponse */
+        CryptoFlattenResponse: {
+            /** Cancelled Orders */
+            cancelled_orders: boolean;
+            /** Closed Positions */
+            closed_positions: string[];
+            /** Errors */
+            errors: string[];
+            /** Ok */
+            ok: boolean;
         };
         /** CryptoFundingCaptureJob */
         CryptoFundingCaptureJob: {
@@ -1604,6 +1686,30 @@ export interface components {
             /** Items */
             items: components["schemas"]["CryptoJournalItem"][];
         };
+        /**
+         * CryptoMonteCarloBand
+         * @description Bootstrap expectancy band and permutation max-drawdown distribution.
+         */
+        CryptoMonteCarloBand: {
+            /** Iterations */
+            iterations: number;
+            /** Mean Expectancy R */
+            mean_expectancy_r: number;
+            /** Median Expectancy R */
+            median_expectancy_r: number;
+            /** Median Max Drawdown Pct */
+            median_max_drawdown_pct: number;
+            /** P05 Expectancy R */
+            p05_expectancy_r: number;
+            /** P95 Expectancy R */
+            p95_expectancy_r: number;
+            /** P95 Max Drawdown Pct */
+            p95_max_drawdown_pct: number;
+            /** Trades */
+            trades: number;
+            /** Worst Max Drawdown Pct */
+            worst_max_drawdown_pct: number;
+        };
         /** CryptoOpenPositionView */
         CryptoOpenPositionView: {
             /** Avg Price */
@@ -1760,6 +1866,12 @@ export interface components {
             /** Outcome */
             outcome?: ("filled" | "dry_run" | "rejected" | "emergency_closed") | null;
             /**
+             * Position Action
+             * @default none
+             * @enum {string}
+             */
+            position_action: "none" | "hold" | "closed" | "dry_run_close" | "stop_tightened" | "dry_run_stop_tightened";
+            /**
              * Qty
              * @default 0
              */
@@ -1825,6 +1937,172 @@ export interface components {
             timeframe: string | null;
             /** Tunable Count */
             tunable_count: number;
+        };
+        /**
+         * CryptoStressScenarioResult
+         * @description Net-of-costs backtest outcome under a single red-team stress scenario.
+         */
+        CryptoStressScenarioResult: {
+            /** Adverse Funding Multiplier */
+            adverse_funding_multiplier: number;
+            /** Expectancy R */
+            expectancy_r: number;
+            /** Label */
+            label: string;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Name */
+            name: string;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Return Pct */
+            return_pct: number;
+            /** Sharpe */
+            sharpe: number;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /** Survives */
+            survives: boolean;
+            /** Taker Fee Bps */
+            taker_fee_bps: number;
+            /** Total Fees */
+            total_fees: number;
+            /** Total Funding Pnl */
+            total_funding_pnl: number;
+            /** Trades */
+            trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+        };
+        /** CryptoValidateJob */
+        CryptoValidateJob: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_validate";
+            params: components["schemas"]["CryptoValidateParams"];
+        };
+        /** CryptoValidateJobResult */
+        CryptoValidateJobResult: {
+            /** Bars Count */
+            bars_count: number;
+            /** Funding Count */
+            funding_count: number;
+            /** Gate Reasons */
+            gate_reasons: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "crypto_validate";
+            /** Promotion Gate Passed */
+            promotion_gate_passed: boolean;
+            /** Strategy */
+            strategy: string;
+            /** Stress Scenarios */
+            stress_scenarios: components["schemas"]["CryptoStressScenarioResult"][];
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
+            walk_forward: components["schemas"]["CryptoWalkForwardResult"];
+        };
+        /** CryptoValidateParams */
+        CryptoValidateParams: {
+            /**
+             * Max Leverage
+             * @default 1
+             */
+            max_leverage: number;
+            /**
+             * N Folds
+             * @default 3
+             */
+            n_folds: number;
+            /**
+             * Risk Pct
+             * @default 0.5
+             */
+            risk_pct: number;
+            /** Spec */
+            spec: string;
+            /**
+             * Start Equity
+             * @default 10000
+             */
+            start_equity: number;
+            /**
+             * Symbol
+             * @default BTCUSDT
+             * @enum {string}
+             */
+            symbol: "BTCUSDT" | "ETHUSDT";
+        };
+        /**
+         * CryptoWalkForwardFold
+         * @description Out-of-sample performance metrics for a single chronological walk-forward fold.
+         */
+        CryptoWalkForwardFold: {
+            /** Beats Benchmark */
+            beats_benchmark: boolean;
+            /** Benchmark Return Pct */
+            benchmark_return_pct: number;
+            /** Expectancy R */
+            expectancy_r: number;
+            /** Fold Index */
+            fold_index: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Oos Bars */
+            oos_bars: number;
+            /**
+             * Oos End
+             * Format: date-time
+             */
+            oos_end: string;
+            /**
+             * Oos Start
+             * Format: date-time
+             */
+            oos_start: string;
+            /** Return Pct */
+            return_pct: number;
+            /** Sharpe */
+            sharpe: number;
+            /** Total Fees */
+            total_fees: number;
+            /** Total Funding Pnl */
+            total_funding_pnl: number;
+            /** Trades */
+            trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+        };
+        /**
+         * CryptoWalkForwardResult
+         * @description Aggregated out-of-sample walk-forward results across all folds.
+         */
+        CryptoWalkForwardResult: {
+            /** Folds */
+            folds: components["schemas"]["CryptoWalkForwardFold"][];
+            monte_carlo: components["schemas"]["CryptoMonteCarloBand"];
+            /** Oos Expectancy R */
+            oos_expectancy_r: number;
+            /** Oos Max Drawdown Pct */
+            oos_max_drawdown_pct: number;
+            /** Oos Net Pnl */
+            oos_net_pnl: number;
+            /** Oos Return Pct */
+            oos_return_pct: number;
+            /** Oos Win Rate Pct */
+            oos_win_rate_pct: number;
+            /** Positive Folds */
+            positive_folds: number;
+            /** Total Oos Trades */
+            total_oos_trades: number;
         };
         /** DashboardPreferences */
         DashboardPreferences: {
@@ -2306,7 +2584,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh" | "crypto_fetch" | "crypto_backtest" | "crypto_funding_capture" | "crypto_run_step";
+            kind: "data_fetch" | "data_import" | "rebuild_bars" | "strategy_validate" | "backtest" | "replay" | "intelligence_refresh" | "crypto_fetch" | "crypto_backtest" | "crypto_funding_capture" | "crypto_run_step" | "crypto_validate";
             /** Log */
             log?: string[];
             /** Params */
@@ -2316,7 +2594,7 @@ export interface components {
             /** Progress */
             progress?: number | null;
             /** Result */
-            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"] | components["schemas"]["CryptoFetchResult"] | components["schemas"]["CryptoBacktestJobResult"] | components["schemas"]["CryptoFundingCaptureJobResult"] | components["schemas"]["CryptoRunStepResult"]) | null;
+            result?: (components["schemas"]["DataFetchResult"] | components["schemas"]["DataImportResult"] | components["schemas"]["RebuildBarsResult"] | components["schemas"]["StrategyValidateResult"] | components["schemas"]["BacktestResult"] | components["schemas"]["ReplayResult"] | components["schemas"]["IntelligenceRefreshResult"] | components["schemas"]["CryptoFetchResult"] | components["schemas"]["CryptoBacktestJobResult"] | components["schemas"]["CryptoFundingCaptureJobResult"] | components["schemas"]["CryptoRunStepResult"] | components["schemas"]["CryptoValidateJobResult"]) | null;
             /** Started At */
             started_at?: string | null;
             /**
@@ -3812,6 +4090,74 @@ export interface operations {
             };
         };
     };
+    flatten_crypto_positions_api_crypto_positions_flatten_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoFlattenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_crypto_position_api_crypto_positions__symbol__close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path: {
+                symbol: string;
+            };
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoClosePositionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_crypto_preflight_api_crypto_preflight_post: {
         parameters: {
             query?: never;
@@ -3920,6 +4266,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_crypto_validate_api_crypto_validate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CryptoValidateParams"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
             /** @description Validation Error */
@@ -4404,7 +4787,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"] | components["schemas"]["CryptoFetchJob"] | components["schemas"]["CryptoBacktestJob"] | components["schemas"]["CryptoFundingCaptureJob"] | components["schemas"]["CryptoRunStepJob"];
+                "application/json": components["schemas"]["DataFetchJob"] | components["schemas"]["DataImportJob"] | components["schemas"]["RebuildBarsJob"] | components["schemas"]["StrategyValidateJob"] | components["schemas"]["BacktestJob"] | components["schemas"]["ReplayJob"] | components["schemas"]["IntelligenceRefreshJob"] | components["schemas"]["CryptoFetchJob"] | components["schemas"]["CryptoBacktestJob"] | components["schemas"]["CryptoFundingCaptureJob"] | components["schemas"]["CryptoRunStepJob"] | components["schemas"]["CryptoValidateJob"];
             };
         };
         responses: {

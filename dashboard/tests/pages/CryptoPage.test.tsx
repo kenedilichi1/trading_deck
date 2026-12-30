@@ -1122,4 +1122,251 @@ describe("CryptoPage", () => {
       /Gate\.io testnet order rejected: insufficient margin/i,
     );
   });
+
+  it("switches to Walk-Forward & Stress tab, runs validation, polls to done, and renders promotion gate, folds, Monte Carlo stats, and stress scenarios", async () => {
+    const user = userEvent.setup();
+    const baseJob = {
+      id: "job-crypto-val-1",
+      kind: "crypto_validate",
+      params: {
+        spec: "crypto/crypto_trend_4h.yaml",
+        symbol: "BTCUSDT",
+        n_folds: 3,
+      },
+      progress: null as number | null,
+      log: [] as string[],
+      result: null as unknown,
+      error: null as string | null,
+      cancel_requested: false,
+      created_at: "2024-01-05T00:00:00Z",
+      started_at: null as string | null,
+      finished_at: null as string | null,
+    };
+
+    let submitted = false;
+    let pollCount = 0;
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/validate": () => {
+          submitted = true;
+          return { body: { ...baseJob, status: "queued" } };
+        },
+        "GET /api/jobs": () => {
+          if (!submitted) return { body: [] };
+          pollCount += 1;
+          if (pollCount === 1) {
+            return { body: [{ ...baseJob, status: "running", progress: 0.5 }] };
+          }
+          return {
+            body: [
+              {
+                ...baseJob,
+                status: "done",
+                progress: 1,
+                started_at: "2024-01-05T00:00:01Z",
+                finished_at: "2024-01-05T00:00:02Z",
+                result: fx.cryptoValidateResult,
+              },
+            ],
+          };
+        },
+      }),
+    );
+
+    renderAt(<App />, "/crypto");
+
+    const btCard = await screen.findByTestId("crypto-backtest-card");
+    await user.click(
+      within(btCard).getByRole("tab", { name: /Walk-Forward & Stress/i }),
+    );
+    await user.click(
+      within(btCard).getByRole("button", { name: /Run Walk-Forward & Stress/i }),
+    );
+
+    await waitFor(() => {
+      const valCall = calls.find(
+        (c) => c.method === "POST" && c.url.pathname === "/api/crypto/validate",
+      );
+      expect(valCall).toBeDefined();
+      expect(valCall?.body).toMatchObject({
+        spec: "crypto/crypto_trend_4h.yaml",
+        symbol: "BTCUSDT",
+        n_folds: 3,
+      });
+    });
+
+    const valResult = await within(btCard).findByTestId(
+      "crypto-validate-result",
+      {},
+      { timeout: 5_000 },
+    );
+
+    // Promotion gate banner + gate reasons
+    expect(
+      within(valResult).getByText(/Promotion gate passed/i),
+    ).toBeInTheDocument();
+    expect(
+      within(valResult).getByText(/OOS expectancy \+0\.42R >= 0\.00R/i),
+    ).toBeInTheDocument();
+
+    // Summary stats (OOS Return, Expectancy, Positive Folds, MC p05/p95, OOS Trades)
+    expect(within(valResult).getAllByText("+18.40%").length).toBeGreaterThan(0);
+    expect(within(valResult).getByText("+0.42R")).toBeInTheDocument();
+    expect(within(valResult).getByText("3/3")).toBeInTheDocument();
+    expect(within(valResult).getByText("+0.12R")).toBeInTheDocument();
+    expect(within(valResult).getByText("8.75%")).toBeInTheDocument();
+    expect(within(valResult).getByText("34")).toBeInTheDocument();
+
+    // Walk-Forward fold rows
+    expect(within(valResult).getByText(/2024-01-01.*2024-02-01/)).toBeInTheDocument();
+    expect(within(valResult).getByText(/2024-02-01.*2024-03-01/)).toBeInTheDocument();
+    expect(within(valResult).getByText(/2024-03-01.*2024-04-01/)).toBeInTheDocument();
+
+    // Stress scenario rows
+    expect(within(valResult).getByText("Baseline costs")).toBeInTheDocument();
+    expect(within(valResult).getByText("2x Fees & Slippage")).toBeInTheDocument();
+    expect(
+      within(valResult).getByText("3x Costs + 2x Adverse Funding"),
+    ).toBeInTheDocument();
+    expect(within(valResult).getAllByText("PASS").length).toBe(3);
+    expect(pollCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it("closes a single open testnet position after confirmation modal and reloads account", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/positions/BTCUSDT/close": {
+          body: {
+            ok: true,
+            symbol: "BTCUSDT",
+            detail: "Closed BTCUSDT testnet position and cancelled open orders.",
+            error: null,
+          },
+        },
+      }),
+    );
+
+    renderAt(<App />, "/crypto");
+
+    const accountCard = await screen.findByTestId("crypto-account-card");
+    await within(accountCard).findByText("BTCUSDT");
+
+    const accountCallsBefore = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+    ).length;
+
+    const btcRow = within(accountCard).getByText("BTCUSDT").closest("tr");
+    expect(btcRow).not.toBeNull();
+    if (!btcRow) throw new Error("Expected BTCUSDT row");
+    await user.click(within(btcRow).getByRole("button", { name: /^Close$/i }));
+
+    // Confirmation modal must appear before calling the API
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Close testnet position/i)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        /Cancel open orders and market-close the BTCUSDT testnet position\?/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.url.pathname === "/api/crypto/positions/BTCUSDT/close",
+      ),
+    ).toBe(false);
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /Confirm close/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url.pathname === "/api/crypto/positions/BTCUSDT/close",
+        ),
+      ).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+        ).length,
+      ).toBeGreaterThan(accountCallsBefore);
+    });
+  });
+
+  it("flattens all open testnet positions after confirmation modal and reloads account", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/positions/flatten": {
+          body: {
+            ok: true,
+            cancelled_orders: true,
+            closed_positions: ["BTCUSDT", "ETHUSDT"],
+            errors: [],
+          },
+        },
+      }),
+    );
+
+    renderAt(<App />, "/crypto");
+
+    const accountCard = await screen.findByTestId("crypto-account-card");
+    await within(accountCard).findByText("BTCUSDT");
+
+    const accountCallsBefore = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+    ).length;
+
+    await user.click(
+      within(accountCard).getByRole("button", {
+        name: /Flatten all testnet/i,
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(/Flatten all testnet positions/i),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        /Cancel all open Gate\.io testnet orders\/triggers and market-close every open position\?/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.url.pathname === "/api/crypto/positions/flatten",
+      ),
+    ).toBe(false);
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /Confirm flatten/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url.pathname === "/api/crypto/positions/flatten",
+        ),
+      ).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/account",
+        ).length,
+      ).toBeGreaterThan(accountCallsBefore);
+    });
+  });
 });

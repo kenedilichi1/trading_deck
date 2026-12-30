@@ -8,4 +8,11 @@ describe("jobNames", () => {
     expect(jobName("crypto_run_step", "live")).toBe("Crypto cycle");
     expect(jobName("crypto_run_step", null)).not.toContain("undefined");
   });
+
+  it("provides a human-readable title for crypto_validate", () => {
+    expect(JOB_NAMES.crypto_validate).toBe("Crypto validation");
+    expect(jobName("crypto_validate", "demo")).toBe("Crypto validation");
+    expect(jobName("crypto_validate", "live")).toBe("Crypto validation");
+    expect(jobName("crypto_validate", null)).not.toContain("undefined");
+  });
 });
