@@ -59,7 +59,7 @@ export function FundingPanel({
       notifications.show({
         color: "teal",
         icon: <IconCheck size={16} />,
-        title: "Bybit data fetch queued",
+        title: "Gate.io data fetch queued",
         message: `Fetching ${symbol} ${timeframe} perp + spot bars and funding history (job ${job.id}).`,
       });
       fundingApi.reload();
@@ -109,7 +109,7 @@ export function FundingPanel({
                 void handleFetch();
               }}
             >
-              Fetch Bybit data
+              Fetch Gate.io data
             </Button>
           </Group>
         </Group>
@@ -142,7 +142,7 @@ export function FundingPanel({
               {funding.items.length === 0 ? (
                 <Empty>
                   No funding history stored for {funding.symbol} yet. Click
-                  Fetch Bybit data above to download it.
+                  Fetch Gate.io data above to download it.
                 </Empty>
               ) : (
                 <Table.ScrollContainer minWidth={460}>

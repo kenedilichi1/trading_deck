@@ -53,7 +53,7 @@ class CryptoCostModel(Record):
     slippage_bps: Decimal = Field(default=Decimal("5"), ge=0, lt=1000, allow_inf_nan=False)
 
     @classmethod
-    def bybit_perp(cls) -> Self:
+    def gateio_perp(cls) -> Self:
         return cls(
             maker_fee_rate=Decimal("0.0002"),
             taker_fee_rate=Decimal("0.00055"),
@@ -61,7 +61,7 @@ class CryptoCostModel(Record):
         )
 
     @classmethod
-    def bybit_spot(cls) -> Self:
+    def gateio_spot(cls) -> Self:
         return cls(
             maker_fee_rate=Decimal("0.0010"),
             taker_fee_rate=Decimal("0.0010"),
@@ -75,7 +75,7 @@ class CryptoBacktestConfig(Record):
     start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
     risk_pct: float = Field(default=0.5, gt=0, le=1.0, allow_inf_nan=False)
     account_currency: str = "USDT"
-    costs: CryptoCostModel = Field(default_factory=CryptoCostModel.bybit_perp)
+    costs: CryptoCostModel = Field(default_factory=CryptoCostModel.gateio_perp)
     max_leverage: float = Field(default=1.0, gt=0, le=2.0, allow_inf_nan=False)
     min_stop_pct: float = Field(default=0.1, ge=0, allow_inf_nan=False)
     entry_is_maker: bool = False

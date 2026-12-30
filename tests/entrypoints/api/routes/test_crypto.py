@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 from desk.entrypoints.api.app import AppConfig, create_app
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.funding import FundingRate
-from desk.market_data.infrastructure.bybit_public import BybitPublicMarketData
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.risk.domain.crypto_policy import (
     CryptoExposure,
@@ -27,71 +27,73 @@ from desk.risk.domain.crypto_policy import (
     CryptoRiskPolicy,
 )
 from desk.risk.infrastructure.crypto_policy_file import CryptoRiskPolicyError
-from desk.trading.infrastructure.bybit_broker import (
-    BybitBroker,
-    BybitBrokerError,
-    BybitCredentials,
+from desk.trading.infrastructure.gateio_broker import (
+    GateBroker,
+    GateBrokerError,
+    GateCredentials,
 )
 from tests.risk.risk_fixtures import policy
 
 NOW = datetime(2026, 3, 20, 12, 0, tzinfo=UTC)
 
 
-def _to_ms(dt: datetime) -> str:
-    return str(int(dt.timestamp() * 1000))
-
-
-def _make_fake_bybit(calls: list[tuple[str, dict[str, str | int]]]) -> BybitPublicMarketData:
-    def fake_get(url: str, params: dict[str, str | int]) -> dict[str, Any]:
+def _make_fake_gateio(calls: list[tuple[str, dict[str, str | int]]]) -> GatePublicMarketData:
+    def fake_get(url: str, params: dict[str, str | int]) -> Any:
         calls.append((url, dict(params)))
-        if url.endswith("/v5/market/kline"):
-            start_ms = int(params.get("start", 0))
-            end_ms = int(params.get("end", 0))
+        if url.endswith("/futures/usdt/candlesticks"):
+            start_s = int(params.get("from", 0))
+            end_s = int(params.get("to", 0))
             bar1_t = NOW - timedelta(hours=8)
             bar2_t = NOW - timedelta(hours=4)
-            source_bars = (
-                ((bar2_t, "70500"),)
-                if params.get("category") == "spot"
-                else ((bar2_t, "70500"), (bar1_t, "70000"))
-            )
             rows = []
-            for dt, price in source_bars:
-                ts = int(dt.timestamp() * 1000)
-                if start_ms <= ts <= end_ms:
-                    rows.append([str(ts), price, "71000", "69500", price, "12.5", "0"])
-            return {"retCode": 0, "retMsg": "OK", "result": {"list": rows}}
-
-        if url.endswith("/v5/market/funding/history"):
-            start_ms = int(params.get("start", 0))
-            end_ms = int(params.get("end", 0))
-            f1_t = NOW - timedelta(hours=16)
-            f2_t = NOW - timedelta(hours=8)
-            symbol = str(params["symbol"])
-            items = []
-            for dt, rate in ((f2_t, "0.00015"), (f1_t, "0.00010")):
-                ts = int(dt.timestamp() * 1000)
-                if start_ms <= ts <= end_ms:
-                    items.append(
+            for dt, price in ((bar1_t, "70000"), (bar2_t, "70500")):
+                ts = int(dt.timestamp())
+                if start_s <= ts <= end_s:
+                    rows.append(
                         {
-                            "symbol": symbol,
-                            "fundingRate": rate,
-                            "fundingRateTimestamp": str(ts),
+                            "t": ts,
+                            "v": 12,
+                            "o": price,
+                            "h": "71000",
+                            "l": "69500",
+                            "c": price,
                         }
                     )
-            return {"retCode": 0, "retMsg": "OK", "result": {"list": items}}
+            return rows
+
+        if url.endswith("/spot/candlesticks"):
+            start_s = int(params.get("from", 0))
+            end_s = int(params.get("to", 0))
+            bar2_t = NOW - timedelta(hours=4)
+            ts = int(bar2_t.timestamp())
+            if start_s <= ts <= end_s:
+                return [[str(ts), "881250", "70500", "71000", "69500", "70500", "12.5", "true"]]
+            return []
+
+        if url.endswith("/futures/usdt/funding_rate"):
+            start_s = int(params.get("from", 0))
+            end_s = int(params.get("to", 0))
+            f1_t = NOW - timedelta(hours=16)
+            f2_t = NOW - timedelta(hours=8)
+            items = []
+            for dt, rate in ((f2_t, "0.00015"), (f1_t, "0.00010")):
+                ts = int(dt.timestamp())
+                if start_s <= ts <= end_s:
+                    items.append({"t": ts, "r": rate})
+            return items
 
         raise AssertionError(f"unexpected URL {url}")
 
-    return BybitPublicMarketData(http_get=fake_get)
+    return GatePublicMarketData(http_get=fake_get)
 
 
 def _make_client(
     tmp_path: Path,
     *,
     strategies_root: Path | None = None,
-    bybit_factory: Any = None,
+    gateio_factory: Any = None,
     crypto_policy_loader: Any = None,
-    bybit_preflight_factory: Any = None,
+    gateio_preflight_factory: Any = None,
     env_path: Path | None = None,
     require_sign_in: bool = False,
     session_token: str | None = None,
@@ -105,14 +107,14 @@ def _make_client(
         "clock": clock or (lambda: NOW),
         "require_sign_in": require_sign_in,
         "session_token": session_token,
-        "bybit_factory": bybit_factory,
+        "gateio_factory": gateio_factory,
     }
     if strategies_root is not None:
         kwargs["strategies_root"] = strategies_root
     if crypto_policy_loader is not None:
         kwargs["crypto_policy_loader"] = crypto_policy_loader
-    if bybit_preflight_factory is not None:
-        kwargs["bybit_preflight_factory"] = bybit_preflight_factory
+    if gateio_preflight_factory is not None:
+        kwargs["gateio_preflight_factory"] = gateio_preflight_factory
     if env_path is not None:
         kwargs["env_path"] = env_path
     app = create_app(AppConfig(**kwargs))
@@ -265,7 +267,7 @@ def test_crypto_funding_ordering_limit_summary_and_validation(tmp_path: Path) ->
 
 def test_crypto_fetch_job_persists_perp_funding_and_handles_spot(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, str | int]]] = []
-    client = _make_client(tmp_path, bybit_factory=lambda: _make_fake_bybit(calls))
+    client = _make_client(tmp_path, gateio_factory=lambda: _make_fake_gateio(calls))
 
     # Unknown FX symbol rejected
     bad = client.post("/api/crypto/fetch", json={"symbol": "EURUSD"})
@@ -308,8 +310,11 @@ def test_crypto_fetch_job_persists_perp_funding_and_handles_spot(tmp_path: Path)
     assert spot_done["result"]["funding_fetched"] == 0
     stored_spot = ParquetBarStore(tmp_path / "data").read("BTCUSDT_SPOT", Timeframe.H1)
     assert len(stored_spot) == 1
-    assert any(url.endswith("/v5/market/kline") and p.get("category") == "spot" for url, p in calls)
-    assert not any(url.endswith("/v5/market/funding/history") for url, _ in calls)
+    assert any(
+        url.endswith("/spot/candlesticks") and p.get("currency_pair") == "BTC_USDT"
+        for url, p in calls
+    )
+    assert not any(url.endswith("/futures/usdt/funding_rate") for url, _ in calls)
 
 
 def test_forex_crypto_and_global_kill_switches_strict_three_way_isolation(tmp_path: Path) -> None:
@@ -729,7 +734,7 @@ def test_crypto_status_missing_strategies_dir_returns_empty_list(tmp_path: Path)
 
 def test_crypto_fetch_rejects_invalid_timeframe_days_and_symbols(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, str | int]]] = []
-    client = _make_client(tmp_path, bybit_factory=lambda: _make_fake_bybit(calls))
+    client = _make_client(tmp_path, gateio_factory=lambda: _make_fake_gateio(calls))
 
     invalid_payloads: list[dict[str, Any]] = [
         {"symbol": "BTCUSDT", "timeframe": "M1", "days": 7},
@@ -755,13 +760,13 @@ def test_crypto_fetch_rejects_invalid_timeframe_days_and_symbols(tmp_path: Path)
         assert done["status"] == "done", done
 
 
-def test_crypto_fetch_handles_bybit_outage_as_failed_job(tmp_path: Path) -> None:
-    def failing_get(url: str, params: dict[str, str | int]) -> dict[str, Any]:
-        raise RuntimeError("bybit 503 service unavailable")
+def test_crypto_fetch_handles_gateio_outage_as_failed_job(tmp_path: Path) -> None:
+    def failing_get(url: str, params: dict[str, str | int]) -> Any:
+        raise RuntimeError("gateio 503 service unavailable")
 
     client = _make_client(
         tmp_path,
-        bybit_factory=lambda: BybitPublicMarketData(http_get=failing_get),
+        gateio_factory=lambda: GatePublicMarketData(http_get=failing_get),
     )
     resp = client.post(
         "/api/crypto/fetch",
@@ -937,7 +942,7 @@ def test_crypto_backtest_job_runs_strategy_a_and_handles_missing_bars_and_bad_sp
     assert resp_missing.status_code == 200
     done_missing = _wait_job(client, resp_missing.json()["id"])
     assert done_missing["status"] == "failed"
-    assert "Fetch Bybit data" in (done_missing["error"] or "")
+    assert "Fetch Gate.io data" in (done_missing["error"] or "")
 
     # Spec escaping strategies/crypto/ rejected with 422
     for bad_spec in ("../baselines/ma_cross.yaml", "baselines/ma_cross.yaml", "/etc/passwd"):
@@ -1004,7 +1009,7 @@ def test_crypto_funding_capture_job_runs_strategy_b_and_handles_missing_bars(
     assert isinstance(result["benchmark_return_pct"], float)
     assert isinstance(result["beats_benchmark"], bool)
 
-    # Missing bars for ETHUSDT -> fails cleanly pointing to Crypto -> Fetch Bybit data
+    # Missing bars for ETHUSDT -> fails cleanly pointing to Crypto -> Fetch Gate.io data
     resp_missing = client.post(
         "/api/crypto/funding-capture",
         json={"perp_symbol": "ETHUSDT", "timeframe": "H4"},
@@ -1012,15 +1017,15 @@ def test_crypto_funding_capture_job_runs_strategy_b_and_handles_missing_bars(
     assert resp_missing.status_code == 200
     done_missing = _wait_job(client, resp_missing.json()["id"])
     assert done_missing["status"] == "failed"
-    assert "Fetch Bybit data" in (done_missing["error"] or "")
+    assert "Fetch Gate.io data" in (done_missing["error"] or "")
 
 
 def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("BYBIT_TESTNET_API_KEY", raising=False)
-    monkeypatch.delenv("BYBIT_TESTNET_API_SECRET", raising=False)
+    monkeypatch.delenv("GATE_TESTNET_API_KEY", raising=False)
+    monkeypatch.delenv("GATE_TESTNET_API_SECRET", raising=False)
     empty_env = tmp_path / "empty.env"
     empty_env.write_text("# no keys yet\n", encoding="utf-8")
 
@@ -1036,13 +1041,13 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
     assert b_empty["ok"] is False
     assert b_empty["configured"] is False
     assert b_empty["account_mode"] == "testnet"
-    assert any("BYBIT_TESTNET_API_KEY" in c["detail"] for c in b_empty["checks"])
+    assert any("GATE_TESTNET_API_KEY" in c["detail"] for c in b_empty["checks"])
 
     # 2. Valid testnet trade-only key -> ok=True, configured=True
     secret_value = "SUPER_SECRET_TESTNET_VALUE_987654"
     keyed_env = tmp_path / "keyed.env"
     keyed_env.write_text(
-        f"BYBIT_TESTNET_API_KEY=testnet_key_123\nBYBIT_TESTNET_API_SECRET={secret_value}\n",
+        f"GATE_TESTNET_API_KEY=testnet_key_123\nGATE_TESTNET_API_SECRET={secret_value}\n",
         encoding="utf-8",
     )
 
@@ -1052,17 +1057,14 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
         headers: dict[str, str],
         data: dict[str, Any] | None,
     ) -> dict[str, Any]:
-        assert url.startswith("https://api-testnet.bybit.com")
+        assert url.startswith("https://fx-api-testnet.gateio.ws/api/v4")
         return {
-            "retCode": 0,
-            "retMsg": "OK",
-            "result": {
-                "readOnly": 0,
-                "permissions": {
-                    "ContractTrade": ["Order", "Position"],
-                    "Spot": ["SpotTrade"],
-                    "Wallet": [],
-                },
+            "user": 123456,
+            "currency": "USDT",
+            "total": "10000.0",
+            "permissions": {
+                "spot": ["SpotTrade"],
+                "wallet": [],
             },
         }
 
@@ -1070,7 +1072,7 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
         tmp_path / "ok",
         crypto_policy_loader=lambda: _crypto_policy("testnet"),
         env_path=keyed_env,
-        bybit_preflight_factory=lambda creds: BybitBroker(
+        gateio_preflight_factory=lambda creds: GateBroker(
             account_mode="testnet", credentials=creds, http_request=ok_http
         ),
     )
@@ -1093,14 +1095,11 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
         data: dict[str, Any] | None,
     ) -> dict[str, Any]:
         return {
-            "retCode": 0,
-            "retMsg": "OK",
-            "result": {
-                "readOnly": 0,
-                "permissions": {
-                    "ContractTrade": ["Order"],
-                    "Wallet": ["AccountTransfer"],
-                },
+            "user": 123456,
+            "currency": "USDT",
+            "total": "10000.0",
+            "permissions": {
+                "wallet": ["withdraw"],
             },
         }
 
@@ -1108,7 +1107,7 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
         tmp_path / "wd",
         crypto_policy_loader=lambda: _crypto_policy("testnet"),
         env_path=keyed_env,
-        bybit_preflight_factory=lambda creds: BybitBroker(
+        gateio_preflight_factory=lambda creds: GateBroker(
             account_mode="testnet", credentials=creds, http_request=withdrawal_http
         ),
     )
@@ -1124,7 +1123,7 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
     # 4. Policy in "live" mode -> refused without calling broker
     called = False
 
-    def fail_if_called(creds: BybitCredentials) -> BybitBroker:
+    def fail_if_called(creds: GateCredentials) -> GateBroker:
         nonlocal called
         called = True
         raise AssertionError("broker must not be called in live mode")
@@ -1133,7 +1132,7 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
         tmp_path / "live",
         crypto_policy_loader=lambda: _crypto_policy("live"),
         env_path=keyed_env,
-        bybit_preflight_factory=fail_if_called,
+        gateio_preflight_factory=fail_if_called,
     )
     r_live = client_live.post("/api/crypto/preflight")
     assert r_live.status_code == 200
@@ -1288,43 +1287,42 @@ def test_crypto_preflight_redacts_echoed_secret_handles_quoted_and_blank_dotenv(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Secret echoed back by Bybit (permission or broker error) is scrubbed with [REDACTED],
+    """Secret echoed back by Gate.io (permission or broker error) is scrubbed with [REDACTED],
     quoted .env values are stripped cleanly, blank .env values count as unconfigured, and live
-    mode refuses without calling Bybit."""
-    monkeypatch.delenv("BYBIT_TESTNET_API_KEY", raising=False)
-    monkeypatch.delenv("BYBIT_TESTNET_API_SECRET", raising=False)
+    mode refuses without calling Gate.io."""
+    monkeypatch.delenv("GATE_TESTNET_API_KEY", raising=False)
+    monkeypatch.delenv("GATE_TESTNET_API_SECRET", raising=False)
 
-    # 1. Quoted values in .env parsed cleanly (quotes stripped before constructing BybitCredentials)
+    # 1. Quoted values in .env parsed cleanly (quotes stripped before constructing GateCredentials)
     secret_val = "ECHOED_TOP_SECRET_42_XYZ"
     quoted_env = tmp_path / "quoted.env"
     quoted_env.write_text(
-        f"BYBIT_TESTNET_API_KEY=\"quoted_key_abc\"\nBYBIT_TESTNET_API_SECRET='{secret_val}'\n",
+        f"GATE_TESTNET_API_KEY=\"quoted_key_abc\"\nGATE_TESTNET_API_SECRET='{secret_val}'\n",
         encoding="utf-8",
     )
 
-    seen_creds: list[BybitCredentials] = []
+    seen_creds: list[GateCredentials] = []
 
-    def echo_retmsg_http(
+    def echo_label_http(
         method: str,
         url: str,
         headers: dict[str, str],
         data: dict[str, Any] | None,
     ) -> dict[str, Any]:
         return {
-            "retCode": 10003,
-            "retMsg": f"Invalid signature for secret={secret_val}",
-            "result": {},
+            "label": "INVALID_SIGNATURE",
+            "message": f"Invalid signature for secret={secret_val}",
         }
 
-    def capture_and_echo_perm(creds: BybitCredentials) -> BybitBroker:
+    def capture_and_echo_perm(creds: GateCredentials) -> GateBroker:
         seen_creds.append(creds)
-        return BybitBroker(account_mode="testnet", credentials=creds, http_request=echo_retmsg_http)
+        return GateBroker(account_mode="testnet", credentials=creds, http_request=echo_label_http)
 
     client_echo_perm = _make_client(
         tmp_path / "echo_perm",
         crypto_policy_loader=lambda: _crypto_policy("testnet"),
         env_path=quoted_env,
-        bybit_preflight_factory=capture_and_echo_perm,
+        gateio_preflight_factory=capture_and_echo_perm,
     )
     r_perm = client_echo_perm.post("/api/crypto/preflight")
     assert r_perm.status_code == 200
@@ -1338,20 +1336,20 @@ def test_crypto_preflight_redacts_echoed_secret_handles_quoted_and_blank_dotenv(
     assert "[REDACTED]" in (b_perm["error"] or "")
     assert any("[REDACTED]" in c["detail"] for c in b_perm["checks"])
 
-    # 2. BybitBrokerError echoing secret back -> also scrubbed with [REDACTED]
+    # 2. GateBrokerError echoing secret back -> also scrubbed with [REDACTED]
     def echo_broker_err_http(
         method: str,
         url: str,
         headers: dict[str, str],
         data: dict[str, Any] | None,
     ) -> dict[str, Any]:
-        raise BybitBrokerError(f"upstream failed with secret={secret_val}")
+        raise GateBrokerError(f"upstream failed with secret={secret_val}")
 
     client_echo_broker = _make_client(
         tmp_path / "echo_broker",
         crypto_policy_loader=lambda: _crypto_policy("testnet"),
         env_path=quoted_env,
-        bybit_preflight_factory=lambda creds: BybitBroker(
+        gateio_preflight_factory=lambda creds: GateBroker(
             account_mode="testnet", credentials=creds, http_request=echo_broker_err_http
         ),
     )
@@ -1363,25 +1361,25 @@ def test_crypto_preflight_redacts_echoed_secret_handles_quoted_and_blank_dotenv(
     assert secret_val not in r_broker.text
     assert "[REDACTED]" in (b_broker["error"] or "")
 
-    # 3. Blank / whitespace-only / half-configured .env values -> unconfigured without calling Bybit
+    # 3. Blank / whitespace-only / half-configured .env values -> unconfigured without calling Gate
     blank_cases = [
-        "BYBIT_TESTNET_API_KEY=\nBYBIT_TESTNET_API_SECRET=\n",
-        'BYBIT_TESTNET_API_KEY=""\nBYBIT_TESTNET_API_SECRET="   "\n',
-        "BYBIT_TESTNET_API_KEY='only_key'\nBYBIT_TESTNET_API_SECRET=\n",
-        "BYBIT_TESTNET_API_KEY=\nBYBIT_TESTNET_API_SECRET='only_secret'\n",
+        "GATE_TESTNET_API_KEY=\nGATE_TESTNET_API_SECRET=\n",
+        'GATE_TESTNET_API_KEY=""\nGATE_TESTNET_API_SECRET="   "\n',
+        "GATE_TESTNET_API_KEY='only_key'\nGATE_TESTNET_API_SECRET=\n",
+        "GATE_TESTNET_API_KEY=\nGATE_TESTNET_API_SECRET='only_secret'\n",
     ]
     for idx, content in enumerate(blank_cases):
         env_file = tmp_path / f"blank_{idx}.env"
         env_file.write_text(content, encoding="utf-8")
 
-        def must_not_call(creds: BybitCredentials) -> BybitBroker:
-            raise AssertionError("Bybit must not be called when credentials are blank")
+        def must_not_call(creds: GateCredentials) -> GateBroker:
+            raise AssertionError("Gate.io must not be called when credentials are blank")
 
         c = _make_client(
             tmp_path / f"blank_{idx}",
             crypto_policy_loader=lambda: _crypto_policy("testnet"),
             env_path=env_file,
-            bybit_preflight_factory=must_not_call,
+            gateio_preflight_factory=must_not_call,
         )
         r = c.post("/api/crypto/preflight")
         assert r.status_code == 200
@@ -1390,19 +1388,19 @@ def test_crypto_preflight_redacts_echoed_secret_handles_quoted_and_blank_dotenv(
         assert body["configured"] is False
         assert body["account_mode"] == "testnet"
 
-    # 4. Live account_mode refused without calling Bybit (even with valid quoted .env)
+    # 4. Live account_mode refused without calling Gate.io (even with valid quoted .env)
     live_called = False
 
-    def refuse_live_call(creds: BybitCredentials) -> BybitBroker:
+    def refuse_live_call(creds: GateCredentials) -> GateBroker:
         nonlocal live_called
         live_called = True
-        raise AssertionError("Bybit must never be called in live mode")
+        raise AssertionError("Gate.io must never be called in live mode")
 
     client_live = _make_client(
         tmp_path / "live_refused",
         crypto_policy_loader=lambda: _crypto_policy("live"),
         env_path=quoted_env,
-        bybit_preflight_factory=refuse_live_call,
+        gateio_preflight_factory=refuse_live_call,
     )
     r_live = client_live.post("/api/crypto/preflight")
     assert r_live.status_code == 200

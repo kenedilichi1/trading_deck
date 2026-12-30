@@ -27,7 +27,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Market",
     items: [
       { to: "/charts", label: "Charts", icon: IconChartCandle, hint: "Prices, sessions and news events" },
-      { to: "/crypto", label: "Crypto", icon: IconCurrencyBitcoin, hint: "Bybit funding rates, pairs and crypto strategies" },
+      { to: "/crypto", label: "Crypto", icon: IconCurrencyBitcoin, hint: "Gate.io funding rates, pairs and crypto strategies" },
       { to: "/news", label: "News", icon: IconNews, hint: "Market now: currency shocks, calendar, headlines" },
       { to: "/day-review", label: "Day review", icon: IconCalendarEvent, hint: "What each strategy would have done on a day" },
     ],

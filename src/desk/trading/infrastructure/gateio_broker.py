@@ -1,0 +1,722 @@
+"""Gate.io API v4 authenticated broker adapter (testnet by default) and dry-run wrapper.
+
+Safety invariants:
+- Testnet by default (`account_mode="testnet"`); `account_mode` and `base_url` are immutable.
+- API key hygiene: fails closed (`GatePermissionError`) on HTTP/auth error, malformed payload,
+  missing `"permissions"` scopes, read-only key, or any withdrawal/transfer permission.
+- Mandatory stop-loss on every order (`CryptoOrderRequest` + exchange trigger order, Rule 5).
+  Uses single-position mode (`close=True, reduce_only=True`). If the exchange stop-loss trigger
+  order fails after entry, immediately attempts a reduce-only market close and reports rollback
+  status loudly in `GateOrderRejected`.
+- Base-asset quantities are converted to/from Gate.io integer contracts via `quanto_multiplier`.
+- Kill switch checked before every order submission (Rule 8) against BOTH `runtime/KILL_CRYPTO`
+  and `runtime/KILL` via fail-closed `os.lstat`.
+- Secrets are never included in `repr()`, `str()`, or error messages.
+"""
+
+import hashlib
+import hmac
+import json
+import os
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Final, Literal, Self
+from urllib.parse import urlencode
+
+import httpx
+from pydantic import Field, model_validator
+
+from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
+from desk.shared.domain.primitives import Side
+from desk.shared.domain.record import Record
+from desk.shared.infrastructure.paths import REPO_ROOT
+from desk.trading.application.crypto_ports import (
+    CryptoAccountMode,
+    CryptoApiPermissions,
+    CryptoCategory,
+    CryptoOpenPosition,
+    CryptoOrderRequest,
+    CryptoOrderResult,
+    EmergencyCloseReport,
+)
+
+__all__ = [
+    "DEFAULT_GATE_QUANTO_MULTIPLIERS",
+    "MAINNET_BASE_URL",
+    "TESTNET_BASE_URL",
+    "CryptoAccountMode",
+    "CryptoApiPermissions",
+    "CryptoCategory",
+    "CryptoOpenPosition",
+    "CryptoOrderRequest",
+    "CryptoOrderResult",
+    "DryRunGateBroker",
+    "EmergencyCloseReport",
+    "GateBroker",
+    "GateBrokerError",
+    "GateCredentials",
+    "GateOrderRejected",
+    "GatePermissionError",
+    "HttpRequest",
+    "sign_gate_v4",
+]
+
+MAINNET_BASE_URL: Final = "https://api.gateio.ws/api/v4"
+TESTNET_BASE_URL: Final = "https://fx-api-testnet.gateio.ws/api/v4"
+_API_PREFIX: Final = "/api/v4"
+_EPOCH_UTC: Final = datetime(1970, 1, 1, tzinfo=UTC)
+DEFAULT_GATE_QUANTO_MULTIPLIERS: Final[dict[str, Decimal]] = {
+    "BTC_USDT": Decimal("0.0001"),
+    "ETH_USDT": Decimal("0.01"),
+}
+_DEFAULT_LINEAR_CONTRACTS: Final[tuple[str, ...]] = ("BTC_USDT", "ETH_USDT")
+_FORBIDDEN_PERMISSION_TOKENS: Final[tuple[str, ...]] = (
+    "withdraw",
+    "transfer",
+    "accounttransfer",
+    "submembertransfer",
+)
+
+HttpRequest = Callable[
+    [str, str, dict[str, str], dict[str, Any] | None],
+    Any,
+]
+
+
+class GateBrokerError(RuntimeError):
+    """Base error for Gate.io broker communication or payload failures."""
+
+
+class GatePermissionError(GateBrokerError):
+    """Raised when API key verification fails or unsafe permissions are detected."""
+
+
+class GateOrderRejected(GateBrokerError):
+    """Raised when an order is blocked by safety rules or rejected by Gate.io."""
+
+
+class GateCredentials(Record):
+    """Immutable Gate.io API credentials; `api_secret` is excluded from `repr()` and `str()`."""
+
+    api_key: str = Field(min_length=1)
+    api_secret: str = Field(min_length=1, repr=False)
+
+    @model_validator(mode="after")
+    def _validate_non_blank(self) -> Self:
+        if not self.api_key.strip():
+            raise ValueError("api_key must not be empty or whitespace")
+        if not self.api_secret.strip():
+            raise ValueError("api_secret must not be empty or whitespace")
+        return self
+
+
+def sign_gate_v4(
+    *,
+    api_secret: str,
+    method: str,
+    path: str,
+    query_string: str,
+    body: str,
+    timestamp: str,
+) -> str:
+    """Compute Gate.io v4 HMAC-SHA512 hex signature."""
+    body_hash = hashlib.sha512(body.encode("utf-8")).hexdigest()
+    prehash = f"{method.upper()}\n{path}\n{query_string}\n{body_hash}\n{timestamp}"
+    return hmac.new(
+        api_secret.encode("utf-8"),
+        prehash.encode("utf-8"),
+        hashlib.sha512,
+    ).hexdigest()
+
+
+def _to_epoch_sec_str(dt: datetime) -> str:
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(f"clock must return timezone-aware UTC datetime, got naive {dt!r}")
+    return str((dt.astimezone(UTC) - _EPOCH_UTC) // timedelta(seconds=1))
+
+
+def _parse_decimal(raw: Any, field_name: str) -> Decimal:
+    if isinstance(raw, bool):
+        raise GateBrokerError(f"invalid boolean decimal for {field_name}: {raw!r}")
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise GateBrokerError(f"invalid decimal for {field_name}: {raw!r}") from exc
+    if not value.is_finite():
+        raise GateBrokerError(f"non-finite decimal for {field_name}: {raw!r}")
+    return value
+
+
+def _to_gate_contract(symbol: str) -> str:
+    instrument = CRYPTO_INSTRUMENTS.get(symbol)
+    if instrument is not None:
+        return f"{instrument.base}_{instrument.quote}"
+    if "_" in symbol:
+        return symbol
+    if symbol.endswith("USDT") and len(symbol) > 4:
+        return f"{symbol[:-4]}_USDT"
+    raise GateBrokerError(f"cannot map symbol {symbol!r} to Gate.io contract")
+
+
+def _from_gate_contract(contract: str) -> str:
+    return contract.replace("_", "")
+
+
+def _flag_exists_fail_closed(path: Path) -> bool:
+    """True if anything exists at `path` (even a dangling symlink) or if it cannot be checked."""
+    try:
+        os.lstat(path)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _default_kill_switch_check() -> bool:
+    """Fail-closed default kill-switch check against runtime/KILL_CRYPTO and runtime/KILL."""
+    runtime_dir = REPO_ROOT / "runtime"
+    return _flag_exists_fail_closed(runtime_dir / "KILL_CRYPTO") or _flag_exists_fail_closed(
+        runtime_dir / "KILL"
+    )
+
+
+def _default_http_request(timeout: float) -> HttpRequest:
+    def _request(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        data: dict[str, Any] | None,
+    ) -> Any:
+        try:
+            if method == "GET":
+                response = httpx.get(url, params=data, headers=headers, timeout=timeout)
+            elif method == "POST":
+                body = json.dumps(data or {}, separators=(",", ":")).encode("utf-8")
+                response = httpx.post(url, content=body, headers=headers, timeout=timeout)
+            elif method == "DELETE":
+                response = httpx.delete(url, params=data, headers=headers, timeout=timeout)
+            else:
+                raise GateBrokerError(f"unsupported HTTP method {method!r}")
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise GateBrokerError(f"Gate.io HTTP request failed for {method} {url}: {exc}") from exc
+
+    return _request
+
+
+def _validate_account_permissions(payload: Any) -> CryptoApiPermissions:
+    if not isinstance(payload, dict):
+        raise GatePermissionError("/futures/usdt/accounts: payload must be a JSON object")
+    if "label" in payload:
+        label = payload.get("label")
+        message = payload.get("message", "unknown error")
+        raise GatePermissionError(f"/futures/usdt/accounts: Gate.io error {label} ({message})")
+    if not any(k in payload for k in ("user", "currency", "total")):
+        raise GatePermissionError("/futures/usdt/accounts: malformed account payload")
+
+    read_only_raw = payload.get("read_only", payload.get("readOnly", False))
+    if bool(read_only_raw):
+        raise GatePermissionError("/futures/usdt/accounts: API key is read-only and cannot trade")
+
+    perms_raw = payload.get("permissions")
+    if not isinstance(perms_raw, dict):
+        raise GatePermissionError(
+            "/futures/usdt/accounts: API key permission scopes missing from exchange response"
+        )
+
+    normalized: dict[str, list[str]] = {}
+    has_withdrawal_or_transfer = False
+    has_spot_trade = False
+
+    for category_key, entries in perms_raw.items():
+        if not isinstance(category_key, str) or not isinstance(entries, list):
+            raise GatePermissionError("/futures/usdt/accounts: malformed permissions object")
+        str_entries: list[str] = []
+        for entry in entries:
+            if not isinstance(entry, str):
+                raise GatePermissionError("/futures/usdt/accounts: malformed permission item")
+            stripped = entry.strip()
+            if not stripped:
+                continue
+            str_entries.append(stripped)
+            lowered = stripped.lower()
+            if any(tok in lowered for tok in _FORBIDDEN_PERMISSION_TOKENS):
+                has_withdrawal_or_transfer = True
+        normalized[category_key] = str_entries
+        key_lower = category_key.lower()
+        if key_lower == "wallet" and str_entries:
+            has_withdrawal_or_transfer = True
+        elif key_lower == "spot" and str_entries:
+            has_spot_trade = True
+
+    if has_withdrawal_or_transfer:
+        raise GatePermissionError(
+            "/futures/usdt/accounts: API key has forbidden withdrawal/transfer permissions"
+        )
+
+    return CryptoApiPermissions(
+        read_only=False,
+        has_contract_trade=True,
+        has_spot_trade=has_spot_trade,
+        has_withdrawal_or_transfer=False,
+        raw_permissions=normalized,
+    )
+
+
+def _extract_active_stop_losses(payload: Any) -> dict[str, Decimal]:
+    """Parse `GET /futures/usdt/price_orders?status=open` into contract -> stop price."""
+    if not isinstance(payload, list):
+        raise GateBrokerError("/futures/usdt/price_orders: payload must be a JSON list")
+
+    stops: dict[str, Decimal] = {}
+    for item in payload:
+        if not isinstance(item, dict):
+            raise GateBrokerError(f"/futures/usdt/price_orders: malformed order entry {item!r}")
+        initial = item.get("initial")
+        trigger = item.get("trigger")
+        if not isinstance(initial, dict) or not isinstance(trigger, dict):
+            continue
+        if not (initial.get("reduce_only") or initial.get("close")):
+            continue
+        contract = initial.get("contract")
+        if not isinstance(contract, str) or not contract.strip():
+            continue
+        raw_price = trigger.get("price")
+        if raw_price in ("", None):
+            continue
+        price = _parse_decimal(raw_price, "trigger.price")
+        if price > 0:
+            stops.setdefault(contract, price)
+    return stops
+
+
+class GateBroker:
+    """Gate.io API v4 authenticated broker adapter (testnet by default)."""
+
+    def __init__(
+        self,
+        *,
+        account_mode: CryptoAccountMode = "testnet",
+        credentials: GateCredentials,
+        http_request: HttpRequest | None = None,
+        kill_switch_check: Callable[[], bool] | None = None,
+        clock: Callable[[], datetime] | None = None,
+        timeout: float = 15.0,
+        quanto_multipliers: Mapping[str, Decimal] | None = None,
+    ) -> None:
+        if account_mode not in ("testnet", "live"):
+            raise ValueError(f"account_mode must be 'testnet' or 'live', got {account_mode!r}")
+        if timeout <= 0:
+            raise ValueError(f"timeout must be positive, got {timeout}")
+
+        resolved_quanto = dict(
+            quanto_multipliers
+            if quanto_multipliers is not None
+            else DEFAULT_GATE_QUANTO_MULTIPLIERS
+        )
+        for contract, mult in resolved_quanto.items():
+            if not mult.is_finite() or mult <= 0:
+                raise ValueError(
+                    f"quanto_multiplier for {contract!r} must be finite and > 0, got {mult}"
+                )
+
+        self._account_mode: CryptoAccountMode = account_mode
+        self._base_url: str = TESTNET_BASE_URL if account_mode == "testnet" else MAINNET_BASE_URL
+        self._credentials = credentials
+        self._http_request: HttpRequest = (
+            http_request if http_request is not None else _default_http_request(timeout)
+        )
+        self._kill_switch_check: Callable[[], bool] = (
+            kill_switch_check if kill_switch_check is not None else _default_kill_switch_check
+        )
+        self._clock: Callable[[], datetime] = (
+            clock if clock is not None else (lambda: datetime.now(tz=UTC))
+        )
+        self._quanto_multipliers: dict[str, Decimal] = resolved_quanto
+        self._verified_permissions: CryptoApiPermissions | None = None
+
+    @property
+    def account_mode(self) -> CryptoAccountMode:
+        return self._account_mode
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    def is_kill_switch_engaged(self) -> bool:
+        return bool(self._kill_switch_check())
+
+    def ensure_api_key_verified(self) -> CryptoApiPermissions:
+        if self._verified_permissions is not None:
+            return self._verified_permissions
+        return self.verify_api_key()
+
+    def _signed_request(
+        self,
+        method: Literal["GET", "POST", "DELETE"],
+        endpoint: str,
+        data: dict[str, Any] | None = None,
+    ) -> Any:
+        timestamp = _to_epoch_sec_str(self._clock())
+        full_path = f"{_API_PREFIX}{endpoint}"
+        if method in ("GET", "DELETE"):
+            query_string = urlencode(data) if data else ""
+            body_str = ""
+        else:
+            query_string = ""
+            body_str = json.dumps(data or {}, separators=(",", ":"))
+
+        signature = sign_gate_v4(
+            api_secret=self._credentials.api_secret,
+            method=method,
+            path=full_path,
+            query_string=query_string,
+            body=body_str,
+            timestamp=timestamp,
+        )
+        headers: dict[str, str] = {
+            "KEY": self._credentials.api_key,
+            "Timestamp": timestamp,
+            "SIGN": signature,
+            "Accept": "application/json",
+        }
+        if method == "POST":
+            headers["Content-Type"] = "application/json"
+
+        url = f"{self._base_url}{endpoint}"
+        return self._http_request(method, url, headers, data)
+
+    def verify_api_key(self) -> CryptoApiPermissions:
+        """Query `GET /futures/usdt/accounts`, validate permissions, and cache verified state."""
+        try:
+            payload = self._signed_request("GET", "/futures/usdt/accounts")
+        except GateBrokerError as exc:
+            raise GatePermissionError(f"Gate.io API key verification failed: {exc}") from exc
+        perms = _validate_account_permissions(payload)
+        self._verified_permissions = perms
+        return perms
+
+    def open_positions(
+        self,
+        category: CryptoCategory = "linear",
+    ) -> tuple[CryptoOpenPosition, ...]:
+        """Fetch open futures positions and active stop-loss price orders in base units."""
+        if category != "linear":
+            return ()
+        payload = self._signed_request("GET", "/futures/usdt/positions")
+        if not isinstance(payload, list):
+            raise GateBrokerError("/futures/usdt/positions: payload must be a JSON list")
+
+        price_orders_payload = self._signed_request(
+            "GET", "/futures/usdt/price_orders", {"status": "open"}
+        )
+        active_stops = _extract_active_stop_losses(price_orders_payload)
+
+        positions: list[CryptoOpenPosition] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                raise GateBrokerError(f"/futures/usdt/positions: malformed position entry {item!r}")
+            raw_size = item.get("size", 0)
+            if raw_size in ("", None):
+                continue
+            signed_size = _parse_decimal(raw_size, "size")
+            if signed_size == 0:
+                continue
+
+            raw_contract = item.get("contract")
+            if not isinstance(raw_contract, str) or not raw_contract.strip():
+                raise GateBrokerError("/futures/usdt/positions: missing or invalid 'contract'")
+
+            quanto = self._quanto_multipliers.get(raw_contract, Decimal(1))
+            side = Side.BUY if signed_size > 0 else Side.SELL
+            qty = abs(signed_size) * quanto
+            avg_price = _parse_decimal(item.get("entry_price", "0"), "entry_price")
+            raw_pnl = item.get("unrealised_pnl", "0")
+            unrealised_pnl = (
+                Decimal(0) if raw_pnl in ("", None) else _parse_decimal(raw_pnl, "unrealised_pnl")
+            )
+
+            stop_loss: Decimal | None = active_stops.get(raw_contract)
+            if stop_loss is None:
+                raw_sl = item.get("stop_loss", item.get("stop_loss_price"))
+                if raw_sl not in ("", None):
+                    parsed_sl = _parse_decimal(raw_sl, "stop_loss")
+                    if parsed_sl > 0:
+                        stop_loss = parsed_sl
+
+            positions.append(
+                CryptoOpenPosition(
+                    symbol=_from_gate_contract(raw_contract),
+                    side=side,
+                    qty=qty,
+                    avg_price=avg_price,
+                    stop_loss=stop_loss,
+                    unrealised_pnl=unrealised_pnl,
+                )
+            )
+        return tuple(positions)
+
+    def place_market_order(
+        self,
+        request: CryptoOrderRequest,
+        *,
+        category: CryptoCategory | None = None,
+    ) -> CryptoOrderResult:
+        """Submit a market order and mandatory stop-loss trigger order (Rules 5 & 8)."""
+        del category
+        if self.is_kill_switch_engaged():
+            raise GateOrderRejected("kill switch engaged")
+
+        self.ensure_api_key_verified()
+
+        contract = _to_gate_contract(request.symbol)
+        quanto = self._quanto_multipliers.get(contract)
+        if quanto is None:
+            raise GateOrderRejected(f"missing quanto multiplier for contract {contract!r}")
+        if request.qty % quanto != 0:
+            raise GateOrderRejected(
+                f"qty {request.qty} is not an exact multiple of quanto multiplier {quanto} "
+                f"for {contract}"
+            )
+        contracts = int(request.qty // quanto)
+        if contracts < 1:
+            raise GateOrderRejected(
+                f"qty {request.qty} converts to {contracts} contracts (< 1) for {contract}"
+            )
+
+        text = f"t-{request.client_order_id[:28]}"
+        signed_contracts = contracts if request.side is Side.BUY else -contracts
+
+        order_body: dict[str, Any] = {
+            "contract": contract,
+            "size": signed_contracts,
+            "price": "0",
+            "tif": "ioc",
+            "text": text,
+        }
+        try:
+            order_resp = self._signed_request("POST", "/futures/usdt/orders", order_body)
+        except GateBrokerError as exc:
+            raise GateOrderRejected(f"/futures/usdt/orders failed: {exc}") from exc
+
+        if not isinstance(order_resp, dict) or "label" in order_resp:
+            raise GateOrderRejected(f"/futures/usdt/orders rejected: {order_resp!r}")
+        raw_id = order_resp.get("id")
+        if raw_id is None or not str(raw_id).strip():
+            raise GateOrderRejected("/futures/usdt/orders: missing or empty 'id'")
+        order_id = str(raw_id)
+
+        # Rule 5: immediately submit mandatory exchange stop-loss trigger order (single-position).
+        is_long = request.side is Side.BUY
+        sl_body: dict[str, Any] = {
+            "initial": {
+                "contract": contract,
+                "size": 0,
+                "price": "0",
+                "tif": "ioc",
+                "close": True,
+                "reduce_only": True,
+                "text": text,
+            },
+            "trigger": {
+                "strategy_type": 0,
+                "price_type": 0,
+                "price": str(request.stop_loss),
+                "rule": 2 if is_long else 1,
+            },
+            "order_type": ("plan-close-long-position" if is_long else "plan-close-short-position"),
+        }
+        try:
+            sl_resp = self._signed_request("POST", "/futures/usdt/price_orders", sl_body)
+            if (
+                not isinstance(sl_resp, dict)
+                or "label" in sl_resp
+                or sl_resp.get("id") is None
+                or not str(sl_resp.get("id")).strip()
+            ):
+                raise GateBrokerError(f"invalid price_orders response: {sl_resp!r}")
+        except Exception as sl_exc:
+            # Fail closed: immediately attempt reduce-only close and report rollback loudly.
+            close_body: dict[str, Any] = {
+                "contract": contract,
+                "size": 0,
+                "price": "0",
+                "tif": "ioc",
+                "close": True,
+                "reduce_only": True,
+            }
+            rollback_status = "succeeded"
+            try:
+                rb_resp = self._signed_request("POST", "/futures/usdt/orders", close_body)
+                if isinstance(rb_resp, dict) and "label" in rb_resp:
+                    rollback_status = f"rejected ({rb_resp!r})"
+            except Exception as rb_exc:
+                rollback_status = f"FAILED ({rb_exc})"
+            raise GateOrderRejected(
+                f"mandatory stop-loss trigger order failed for {contract} "
+                f"(entry order_id={order_id}): {sl_exc}; rollback={rollback_status}"
+            ) from sl_exc
+
+        return CryptoOrderResult(
+            order_id=order_id,
+            client_order_id=request.client_order_id,
+            symbol=request.symbol,
+            side=request.side,
+            qty=request.qty,
+            stop_loss=request.stop_loss,
+            dry_run=False,
+        )
+
+    def emergency_cancel_and_close_all(
+        self,
+        category: CryptoCategory = "linear",
+    ) -> EmergencyCloseReport:
+        """Cancel all open orders and trigger orders per contract, then close every position."""
+        closed_positions: list[str] = []
+        errors: list[str] = []
+
+        positions: tuple[CryptoOpenPosition, ...] = ()
+        positions_loaded = False
+        try:
+            positions = self.open_positions(category)
+            positions_loaded = True
+        except Exception as exc:
+            errors.append(f"open_positions failed: {exc}")
+
+        target_contracts: list[str] = (
+            list(_DEFAULT_LINEAR_CONTRACTS) if category == "linear" else []
+        )
+        for pos in positions:
+            try:
+                c = _to_gate_contract(pos.symbol)
+                if c not in target_contracts:
+                    target_contracts.append(c)
+            except Exception as exc:
+                errors.append(f"contract mapping for {pos.symbol} failed: {exc}")
+
+        all_cancels_ok = bool(target_contracts)
+        for contract in target_contracts:
+            try:
+                self._signed_request("DELETE", "/futures/usdt/orders", {"contract": contract})
+            except Exception as exc:
+                all_cancels_ok = False
+                errors.append(f"cancel orders {contract} exception: {exc}")
+
+            try:
+                self._signed_request("DELETE", "/futures/usdt/price_orders", {"contract": contract})
+            except Exception as exc:
+                all_cancels_ok = False
+                errors.append(f"cancel price_orders {contract} exception: {exc}")
+
+        if not positions_loaded:
+            return EmergencyCloseReport(
+                cancelled_orders=all_cancels_ok,
+                closed_positions=(),
+                errors=tuple(errors),
+            )
+
+        for pos in positions:
+            try:
+                contract = _to_gate_contract(pos.symbol)
+                close_body: dict[str, Any] = {
+                    "contract": contract,
+                    "size": 0,
+                    "price": "0",
+                    "tif": "ioc",
+                    "close": True,
+                    "reduce_only": True,
+                }
+                close_resp = self._signed_request("POST", "/futures/usdt/orders", close_body)
+                if isinstance(close_resp, dict) and "label" in close_resp:
+                    errors.append(f"close {pos.symbol} rejected: {close_resp!r}")
+                else:
+                    closed_positions.append(pos.symbol)
+            except Exception as exc:
+                errors.append(f"close {pos.symbol} exception: {exc}")
+
+        return EmergencyCloseReport(
+            cancelled_orders=all_cancels_ok,
+            closed_positions=tuple(closed_positions),
+            errors=tuple(errors),
+        )
+
+
+class DryRunGateBroker:
+    """Dry-run wrapper: runs all safety checks and records simulated orders with zero writes."""
+
+    def __init__(
+        self,
+        inner: GateBroker | None = None,
+        *,
+        kill_switch_check: Callable[[], bool] | None = None,
+    ) -> None:
+        self._inner = inner
+        self._kill_switch_check: Callable[[], bool] | None = (
+            kill_switch_check
+            if kill_switch_check is not None
+            else (_default_kill_switch_check if inner is None else None)
+        )
+        self.recorded_orders: list[CryptoOrderResult] = []
+
+    @property
+    def account_mode(self) -> CryptoAccountMode:
+        if self._inner is not None:
+            return self._inner.account_mode
+        return "testnet"
+
+    def is_kill_switch_engaged(self) -> bool:
+        if self._kill_switch_check is not None and self._kill_switch_check():
+            return True
+        return self._inner is not None and self._inner.is_kill_switch_engaged()
+
+    def verify_api_key(self) -> CryptoApiPermissions:
+        if self._inner is None:
+            raise GateBrokerError("DryRunGateBroker has no inner broker to verify API key")
+        return self._inner.verify_api_key()
+
+    def open_positions(
+        self,
+        category: CryptoCategory = "linear",
+    ) -> tuple[CryptoOpenPosition, ...]:
+        if self._inner is None:
+            return ()
+        return self._inner.open_positions(category)
+
+    def place_market_order(
+        self,
+        request: CryptoOrderRequest,
+        *,
+        category: CryptoCategory | None = None,
+    ) -> CryptoOrderResult:
+        del category
+        if self.is_kill_switch_engaged():
+            raise GateOrderRejected("kill switch engaged")
+        if self._inner is not None:
+            self._inner.ensure_api_key_verified()
+
+        simulated = CryptoOrderResult(
+            order_id=f"dry-run-{len(self.recorded_orders) + 1}",
+            client_order_id=request.client_order_id,
+            symbol=request.symbol,
+            side=request.side,
+            qty=request.qty,
+            stop_loss=request.stop_loss,
+            dry_run=True,
+        )
+        self.recorded_orders.append(simulated)
+        return simulated
+
+    def emergency_cancel_and_close_all(
+        self,
+        category: CryptoCategory = "linear",
+    ) -> EmergencyCloseReport:
+        del category
+        return EmergencyCloseReport(
+            cancelled_orders=False,
+            closed_positions=(),
+            errors=(),
+        )

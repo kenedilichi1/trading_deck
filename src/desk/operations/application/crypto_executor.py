@@ -26,10 +26,10 @@ from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
 from desk.shared.domain.time import UtcDatetime
 from desk.trading.application.crypto_ports import (
-    BybitOpenPosition,
-    BybitOrderRequest,
-    BybitOrderResult,
     CryptoBrokerPort,
+    CryptoOpenPosition,
+    CryptoOrderRequest,
+    CryptoOrderResult,
     EmergencyCloseReport,
 )
 
@@ -89,7 +89,7 @@ class CryptoExecutionOutcome(Record):
     client_order_id: str
     qty: Decimal
     reasons: tuple[str, ...]
-    order_result: BybitOrderResult | None = None
+    order_result: CryptoOrderResult | None = None
     emergency_report: EmergencyCloseReport | None = None
     kill_switch_triggered: bool = False
 
@@ -159,9 +159,13 @@ class CryptoExecutor:
             return f"open_positions query failed: {exc}"
 
         inst = CRYPTO_INSTRUMENTS[signal.symbol]
-        acceptable_symbols = {signal.symbol, f"{inst.base}{inst.quote}"}
+        acceptable_symbols = {
+            signal.symbol,
+            f"{inst.base}{inst.quote}",
+            f"{inst.base}_{inst.quote}",
+        }
 
-        matched: BybitOpenPosition | None = None
+        matched: CryptoOpenPosition | None = None
         for pos in positions:
             if pos.symbol in acceptable_symbols and pos.side == signal.side:
                 matched = pos
@@ -246,7 +250,7 @@ class CryptoExecutor:
             )
 
         try:
-            req = BybitOrderRequest(
+            req = CryptoOrderRequest(
                 client_order_id=client_order_id,
                 symbol=signal.symbol,
                 side=signal.side,

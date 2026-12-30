@@ -364,7 +364,7 @@ export const cryptoPreflightPass: CryptoPreflightResponse = {
   has_withdrawal_permission: false,
   checks: [
     { name: "policy", ok: true, detail: "account_mode=testnet" },
-    { name: "credentials", ok: true, detail: "Bybit testnet API key configured" },
+    { name: "credentials", ok: true, detail: "Gate.io testnet API key configured" },
     {
       name: "api_key_permissions",
       ok: true,
@@ -383,7 +383,7 @@ export const cryptoPreflightFail: CryptoPreflightResponse = {
   has_withdrawal_permission: true,
   checks: [
     { name: "policy", ok: true, detail: "account_mode=testnet" },
-    { name: "credentials", ok: true, detail: "Bybit testnet API key configured" },
+    { name: "credentials", ok: true, detail: "Gate.io testnet API key configured" },
     {
       name: "api_key_permissions",
       ok: false,

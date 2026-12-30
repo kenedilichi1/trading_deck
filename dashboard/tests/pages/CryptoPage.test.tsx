@@ -46,6 +46,9 @@ describe("CryptoPage", () => {
     renderAt(<App />, "/crypto");
 
     expect(await screen.findByRole("heading", { name: /Crypto/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Gate\.io perpetual funding rates/i),
+    ).toBeInTheDocument();
 
     // Instruments table
     const instrumentsCard = await screen.findByTestId("crypto-instruments");
@@ -91,12 +94,12 @@ describe("CryptoPage", () => {
     expect((await within(fundingPanel).findAllByText(/5\.48%|5\.475%/)).length).toBeGreaterThan(0);
   });
 
-  it("posts to /api/crypto/fetch when Fetch Bybit data is clicked", async () => {
+  it("posts to /api/crypto/fetch when Fetch Gate.io data is clicked", async () => {
     const user = userEvent.setup();
     const calls = mockApi(cryptoRoutes());
     renderAt(<App />, "/crypto");
 
-    const fetchBtn = await screen.findByRole("button", { name: /Fetch Bybit data/i });
+    const fetchBtn = await screen.findByRole("button", { name: /Fetch Gate\.io data/i });
     await user.click(fetchBtn);
 
     await waitFor(() => {
@@ -147,7 +150,7 @@ describe("CryptoPage", () => {
         },
         "POST /api/crypto/fetch": {
           status: 500,
-          body: { detail: "Bybit upstream unavailable" },
+          body: { detail: "Gate.io upstream unavailable" },
         },
       }),
     );
@@ -155,7 +158,9 @@ describe("CryptoPage", () => {
 
     const fundingPanel = await screen.findByTestId("crypto-funding-panel");
     expect(
-      await within(fundingPanel).findByText(/No funding history stored for BTCUSDT yet/i),
+      await within(fundingPanel).findByText(
+        /No funding history stored for BTCUSDT yet\. Click Fetch Gate\.io data above to download it\./i,
+      ),
     ).toBeInTheDocument();
 
     const strategiesCard = await screen.findByTestId("crypto-strategies");
@@ -165,9 +170,9 @@ describe("CryptoPage", () => {
       within(strategiesCard).getByText(/missing required field: timeframe/i),
     ).toBeInTheDocument();
 
-    await user.click(within(fundingPanel).getByRole("button", { name: /Fetch Bybit data/i }));
+    await user.click(within(fundingPanel).getByRole("button", { name: /Fetch Gate\.io data/i }));
     expect(await within(fundingPanel).findByRole("alert")).toHaveTextContent(
-      /Bybit upstream unavailable/i,
+      /Gate\.io upstream unavailable/i,
     );
   });
 
@@ -224,6 +229,11 @@ describe("CryptoPage", () => {
     });
 
     expect(await within(riskCard).findByText(/api_key_permissions/i)).toBeInTheDocument();
+    expect(
+      within(riskCard).getByText(
+        /Gate\.io testnet API key verified trade-only with zero withdrawal permissions\./i,
+      ),
+    ).toBeInTheDocument();
     expect(within(riskCard).getByText(/trade-only verified/i)).toBeInTheDocument();
     expect(within(riskCard).getAllByText(/^Pass$/i).length).toBe(3);
 
@@ -344,7 +354,7 @@ describe("CryptoPage", () => {
             progress: null,
             log: [],
             result: null,
-            error: "No stored bars for BTCUSDT H4 — open Crypto → Fetch Bybit data first.",
+            error: "No stored bars for BTCUSDT H4 — open Crypto → Fetch Gate.io data first.",
             cancel_requested: false,
             created_at: "2024-01-05T00:00:00Z",
             started_at: "2024-01-05T00:00:01Z",

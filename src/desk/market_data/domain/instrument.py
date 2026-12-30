@@ -98,7 +98,7 @@ INSTRUMENTS: dict[str, Instrument] = {
     )
 }
 
-# Defaults for Bybit V5 crypto markets (isolated from FX INSTRUMENTS).
+# Defaults for Gate.io v4 crypto markets (isolated from FX INSTRUMENTS).
 CRYPTO_INSTRUMENTS: dict[str, Instrument] = {
     i.symbol: i
     for i in (

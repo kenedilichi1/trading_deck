@@ -40,11 +40,11 @@ from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.spec import validate_spec
 from desk.strategies.infrastructure.spec_file import load_spec_file
-from desk.trading.infrastructure.bybit_broker import (
-    BybitBroker,
-    BybitBrokerError,
-    BybitCredentials,
-    BybitPermissionError,
+from desk.trading.infrastructure.gateio_broker import (
+    GateBroker,
+    GateBrokerError,
+    GateCredentials,
+    GatePermissionError,
 )
 
 _DEFAULT_REASON: Final = "engaged from the dashboard"
@@ -328,7 +328,7 @@ def crypto_router(
     jobs: JobManager,
     write: Callable[..., None],
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy,
-    bybit_preflight_factory: Callable[[BybitCredentials], BybitBroker] | None = None,
+    gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None,
     env_path: Path = REPO_ROOT / ".env",
 ) -> APIRouter:
     router = APIRouter()
@@ -402,7 +402,7 @@ def crypto_router(
 
     @router.post("/api/crypto/fetch", dependencies=[Depends(write)])
     def start_crypto_fetch(body: CryptoFetchParams) -> Job:
-        """Queue a Bybit public market-data fetch job."""
+        """Queue a Gate.io public market-data fetch job."""
         return jobs.submit(CryptoFetchJob(kind="crypto_fetch", params=body))
 
     @router.post("/api/crypto/backtest", dependencies=[Depends(write)])
@@ -423,7 +423,7 @@ def crypto_router(
 
     @router.post("/api/crypto/preflight", dependencies=[Depends(write)])
     def run_crypto_preflight() -> CryptoPreflightResponse:
-        """Verify Bybit testnet API key hygiene (trade-only, zero withdrawal permissions)."""
+        """Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions)."""
         checks: list[CryptoPreflightCheck] = []
         try:
             loaded = crypto_policy_loader()
@@ -456,10 +456,10 @@ def crypto_router(
         )
 
         env = read_dotenv(env_path)
-        api_key = env.get("BYBIT_TESTNET_API_KEY", "").strip()
-        api_secret = env.get("BYBIT_TESTNET_API_SECRET", "").strip()
+        api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
+        api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
         if not api_key or not api_secret:
-            msg = "Set BYBIT_TESTNET_API_KEY and BYBIT_TESTNET_API_SECRET in .env"
+            msg = "Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env"
             checks.append(CryptoPreflightCheck(name="credentials", ok=False, detail=msg))
             return CryptoPreflightResponse(
                 ok=False,
@@ -471,18 +471,18 @@ def crypto_router(
 
         checks.append(
             CryptoPreflightCheck(
-                name="credentials", ok=True, detail="Bybit testnet API key configured"
+                name="credentials", ok=True, detail="Gate.io testnet API key configured"
             )
         )
-        creds = BybitCredentials(api_key=api_key, api_secret=api_secret)
+        creds = GateCredentials(api_key=api_key, api_secret=api_secret)
         broker = (
-            bybit_preflight_factory(creds)
-            if bybit_preflight_factory is not None
-            else BybitBroker(account_mode="testnet", credentials=creds)
+            gateio_preflight_factory(creds)
+            if gateio_preflight_factory is not None
+            else GateBroker(account_mode="testnet", credentials=creds)
         )
         try:
             perms = broker.verify_api_key()
-        except BybitPermissionError as exc:
+        except GatePermissionError as exc:
             msg = _scrub_secret(str(exc), api_secret)
             has_withdrawal = "withdrawal" in msg.lower() or "transfer" in msg.lower()
             checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
@@ -494,7 +494,7 @@ def crypto_router(
                 checks=checks,
                 error=msg,
             )
-        except BybitBrokerError as exc:
+        except GateBrokerError as exc:
             msg = _scrub_secret(str(exc), api_secret)
             checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
             return CryptoPreflightResponse(
