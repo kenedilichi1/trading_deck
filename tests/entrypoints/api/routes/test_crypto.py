@@ -18,6 +18,11 @@ from desk.market_data.domain.funding import FundingRate
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
 from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from desk.operations.application.crypto_executor import (
+    CryptoDecisionEntry,
+    CryptoDecisionOutcome,
+)
+from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.risk.domain.crypto_policy import (
     CryptoExposure,
     CryptoKillSwitch,
@@ -27,6 +32,7 @@ from desk.risk.domain.crypto_policy import (
     CryptoRiskPolicy,
 )
 from desk.risk.infrastructure.crypto_policy_file import CryptoRiskPolicyError
+from desk.shared.domain.primitives import Side
 from desk.trading.infrastructure.gateio_broker import (
     GateBroker,
     GateBrokerError,
@@ -1408,3 +1414,269 @@ def test_crypto_preflight_redacts_echoed_secret_handles_quoted_and_blank_dotenv(
     assert r_live.json()["ok"] is False
     assert r_live.json()["account_mode"] == "live"
     assert secret_val not in r_live.text
+
+
+# --- M9g: GET /api/crypto/bars & GET /api/crypto/journal -----------------------------------
+
+
+def _decision_entry(
+    idx: int,
+    *,
+    symbol: str = "BTCUSDT",
+    outcome: CryptoDecisionOutcome = "filled",
+    side: Side = Side.BUY,
+) -> CryptoDecisionEntry:
+    return CryptoDecisionEntry(
+        time=NOW - timedelta(hours=20) + timedelta(minutes=idx * 5),
+        strategy="crypto_trend_4h",
+        symbol=symbol,
+        side=side,
+        client_order_id=f"cid-{idx}",
+        outcome=outcome,
+        qty=Decimal("0.025"),
+        entry_price=Decimal("70123.45"),
+        stop_loss=Decimal("69000.00"),
+        bull_case=f"bull-{idx}",
+        bear_case=f"bear-{idx}",
+        reasons=(f"reason-{idx}",) if outcome != "filled" else (),
+        kill_switch_triggered=(outcome == "emergency_closed"),
+    )
+
+
+def _bars_frame(
+    count: int,
+    *,
+    step_hours: int = 4,
+    base_price: float = 70_000.125,
+    volume: float = 42.6,
+) -> pd.DataFrame:
+    start = datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
+    times = [start + timedelta(hours=step_hours * i) for i in range(count)]
+    rows = []
+    for i in range(count):
+        o = base_price + i * 10.0
+        c = o + 5.25
+        h = c + 12.0
+        low = o - 8.5
+        rows.append(
+            {
+                "bid_open": o,
+                "bid_high": h,
+                "bid_low": low,
+                "bid_close": c,
+                "ask_open": o + 1.0,
+                "ask_high": h + 1.0,
+                "ask_low": low + 1.0,
+                "ask_close": c + 1.0,
+                "volume": volume + i,
+            }
+        )
+    idx = pd.DatetimeIndex(times, name="time", tz="UTC")
+    return pd.DataFrame(rows, index=idx)
+
+
+def test_crypto_bars_empty_store_returns_empty_list(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/api/crypto/bars")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "symbol": "BTCUSDT",
+        "timeframe": "H4",
+        "digits": 2,
+        "count": 0,
+        "bars": [],
+    }
+
+
+def test_crypto_bars_returns_ascending_formatted_bars_and_respects_limit_and_symbols(
+    tmp_path: Path,
+) -> None:
+    store = ParquetBarStore(tmp_path / "data")
+    btc_bars = _bars_frame(6, step_hours=4, base_price=70_000.124, volume=10.6)
+    eth_bars = _bars_frame(4, step_hours=1, base_price=2_500.5, volume=50.4)
+    spot_bars = _bars_frame(3, step_hours=24, base_price=69_950.0, volume=7.2)
+
+    store.write("BTCUSDT", Timeframe.H4, btc_bars)
+    store.write("ETHUSDT", Timeframe.H1, eth_bars)
+    store.write("BTCUSDT_SPOT", Timeframe.D1, spot_bars)
+
+    client = _make_client(tmp_path)
+
+    # Limit slices newest 3 bars while preserving ascending UTC open time order
+    resp = client.get(
+        "/api/crypto/bars", params={"symbol": "  btcusdt ", "timeframe": "H4", "limit": 3}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["symbol"] == "BTCUSDT"
+    assert body["timeframe"] == "H4"
+    assert body["digits"] == 2
+    assert body["count"] == 3
+    bars = body["bars"]
+    assert len(bars) == 3
+
+    expected_times = [
+        ts.to_pydatetime().isoformat().replace("+00:00", "Z") for ts in btc_bars.index[-3:]
+    ]
+    assert [b["time"] for b in bars] == expected_times
+    assert bars[0]["time"] < bars[1]["time"] < bars[2]["time"]
+
+    # Formatted to digits=2 and rounded integer volume
+    assert bars[0]["open"] == "70030.12"
+    assert bars[0]["close"] == "70035.37"
+    assert bars[0]["high"] == "70047.37"
+    assert bars[0]["low"] == "70021.62"
+    assert bars[0]["volume"] == 14  # round(10.6 + 3) = 14
+    assert isinstance(bars[0]["volume"], int)
+
+    # Works for ETHUSDT (H1) and BTCUSDT_SPOT (D1)
+    eth_resp = client.get("/api/crypto/bars", params={"symbol": "ETHUSDT", "timeframe": "H1"})
+    assert eth_resp.status_code == 200
+    eth_body = eth_resp.json()
+    assert eth_body["symbol"] == "ETHUSDT"
+    assert eth_body["timeframe"] == "H1"
+    assert eth_body["digits"] == 2
+    assert eth_body["count"] == 4
+    assert eth_body["bars"][0]["open"] == "2500.50"
+    assert eth_body["bars"][0]["volume"] == 50  # round(50.4) = 50
+
+    spot_resp = client.get("/api/crypto/bars", params={"symbol": "BTCUSDT_SPOT", "timeframe": "D1"})
+    assert spot_resp.status_code == 200
+    spot_body = spot_resp.json()
+    assert spot_body["symbol"] == "BTCUSDT_SPOT"
+    assert spot_body["timeframe"] == "D1"
+    assert spot_body["digits"] == 2
+    assert spot_body["count"] == 3
+
+
+def test_crypto_bars_validation_rejects_fx_traversal_bad_timeframe_and_limits(
+    tmp_path: Path,
+) -> None:
+    client = _make_client(tmp_path)
+
+    for bad_symbol in ("EURUSD", "USDJPY", "../BTCUSDT", "../../etc/passwd", "BTCUSDT/..", ""):
+        resp = client.get("/api/crypto/bars", params={"symbol": bad_symbol})
+        assert resp.status_code == 422, f"symbol={bad_symbol!r} was not rejected"
+
+    for bad_tf in ("M1", "M5", "W1", "INVALID"):
+        resp = client.get("/api/crypto/bars", params={"symbol": "BTCUSDT", "timeframe": bad_tf})
+        assert resp.status_code == 422, f"timeframe={bad_tf!r} was not rejected"
+
+    for bad_limit in (0, -1, 2001):
+        resp = client.get("/api/crypto/bars", params={"symbol": "BTCUSDT", "limit": bad_limit})
+        assert resp.status_code == 422, f"limit={bad_limit} was not rejected"
+
+    # Boundary limits and M15 accepted
+    for ok_limit in (1, 2000):
+        resp = client.get(
+            "/api/crypto/bars",
+            params={"symbol": "BTCUSDT", "timeframe": "M15", "limit": ok_limit},
+        )
+        assert resp.status_code == 200
+
+
+def test_crypto_journal_missing_file_returns_empty(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/api/crypto/journal")
+    assert resp.status_code == 200
+    assert resp.json() == {"count": 0, "items": []}
+
+
+def test_crypto_journal_returns_newest_first_and_filters_before_slicing_limit(
+    tmp_path: Path,
+) -> None:
+    journal_path = tmp_path / "runtime" / "crypto_journal.jsonl"
+    journal = JsonlCryptoDecisionJournal(journal_path)
+
+    # Older 3 entries match (outcome="rejected", symbol="ETHUSDT");
+    # Newer 5 entries are (outcome="filled", symbol="BTCUSDT") + 1 emergency_closed ETHUSDT.
+    entries = [
+        _decision_entry(0, symbol="ETHUSDT", outcome="rejected", side=Side.SELL),
+        _decision_entry(1, symbol="ETHUSDT", outcome="rejected", side=Side.BUY),
+        _decision_entry(2, symbol="ETHUSDT", outcome="rejected", side=Side.SELL),
+        _decision_entry(3, symbol="BTCUSDT", outcome="filled", side=Side.BUY),
+        _decision_entry(4, symbol="BTCUSDT", outcome="filled", side=Side.BUY),
+        _decision_entry(5, symbol="BTCUSDT", outcome="dry_run", side=Side.SELL),
+        _decision_entry(6, symbol="BTCUSDT", outcome="filled", side=Side.BUY),
+        _decision_entry(7, symbol="ETHUSDT", outcome="emergency_closed", side=Side.SELL),
+    ]
+    for e in entries:
+        journal.record(e)
+
+    client = _make_client(tmp_path)
+
+    # Unfiltered: newest-first, all 8 items, full field schema check
+    r_all = client.get("/api/crypto/journal")
+    assert r_all.status_code == 200
+    b_all = r_all.json()
+    assert b_all["count"] == 8
+    assert len(b_all["items"]) == 8
+    assert [it["client_order_id"] for it in b_all["items"]] == [
+        f"cid-{i}" for i in range(7, -1, -1)
+    ]
+    newest = b_all["items"][0]
+    assert newest == {
+        "time": entries[7].time.isoformat().replace("+00:00", "Z"),
+        "strategy": "crypto_trend_4h",
+        "symbol": "ETHUSDT",
+        "side": "sell",
+        "client_order_id": "cid-7",
+        "outcome": "emergency_closed",
+        "qty": "0.025",
+        "entry_price": "70123.45",
+        "stop_loss": "69000.00",
+        "bull_case": "bull-7",
+        "bear_case": "bear-7",
+        "reasons": ["reason-7"],
+        "kill_switch_triggered": True,
+    }
+
+    # Filter by outcome + symbol BEFORE slicing limit (matching entries are older than limit=2!)
+    r_filt = client.get(
+        "/api/crypto/journal",
+        params={"limit": 2, "outcome": "rejected", "symbol": "  ethusdt  "},
+    )
+    assert r_filt.status_code == 200
+    b_filt = r_filt.json()
+    assert b_filt["count"] == 3
+    assert [it["client_order_id"] for it in b_filt["items"]] == ["cid-2", "cid-1"]
+
+    # Filter by outcome only
+    r_out = client.get("/api/crypto/journal", params={"outcome": "filled", "limit": 2})
+    assert r_out.status_code == 200
+    b_out = r_out.json()
+    assert b_out["count"] == 3
+    assert [it["client_order_id"] for it in b_out["items"]] == ["cid-6", "cid-4"]
+
+    # Filter by symbol only
+    r_sym = client.get("/api/crypto/journal", params={"symbol": "ETHUSDT", "limit": 2})
+    assert r_sym.status_code == 200
+    b_sym = r_sym.json()
+    assert b_sym["count"] == 4
+    assert [it["client_order_id"] for it in b_sym["items"]] == ["cid-7", "cid-2"]
+
+    # Empty symbol param treated as no filter
+    r_empty_sym = client.get("/api/crypto/journal", params={"symbol": ""})
+    assert r_empty_sym.status_code == 200
+    assert r_empty_sym.json()["count"] == 8
+
+
+def test_crypto_journal_validation_rejects_bad_outcome_symbol_and_limit(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+
+    for bad_outcome in ("pending", "FILLED", "cancelled"):
+        resp = client.get("/api/crypto/journal", params={"outcome": bad_outcome})
+        assert resp.status_code == 422, f"outcome={bad_outcome!r} was not rejected"
+
+    for bad_symbol in ("EURUSD", "USDJPY", "../BTCUSDT"):
+        resp = client.get("/api/crypto/journal", params={"symbol": bad_symbol})
+        assert resp.status_code == 422, f"symbol={bad_symbol!r} was not rejected"
+
+    for bad_limit in (0, -1, 501):
+        resp = client.get("/api/crypto/journal", params={"limit": bad_limit})
+        assert resp.status_code == 422, f"limit={bad_limit} was not rejected"
+
+    # Boundary limits accepted
+    for ok_limit in (1, 500):
+        resp = client.get("/api/crypto/journal", params={"limit": ok_limit})
+        assert resp.status_code == 200

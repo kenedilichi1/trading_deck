@@ -1,4 +1,4 @@
-import type { KillSwitchState } from "@/types/api";
+import type { BarsView, KillSwitchState } from "@/types/api";
 
 export type MarketScope = "all" | "forex" | "crypto";
 export type CryptoMode = "paper" | "testnet" | "live";
@@ -158,4 +158,39 @@ export interface CryptoFundingCaptureJobResult {
   benchmark_sharpe: number;
   benchmark_max_drawdown_pct: number;
   beats_benchmark: boolean;
+}
+
+export interface CryptoBarsResponse {
+  symbol: string;
+  timeframe: string;
+  digits: number;
+  count: number;
+  bars: BarsView["bars"];
+}
+
+export type CryptoJournalOutcome =
+  | "filled"
+  | "dry_run"
+  | "rejected"
+  | "emergency_closed";
+
+export interface CryptoJournalItem {
+  time: string;
+  strategy: string;
+  symbol: string;
+  side: string;
+  client_order_id: string;
+  outcome: CryptoJournalOutcome;
+  qty: string;
+  entry_price: string;
+  stop_loss: string;
+  bull_case: string;
+  bear_case: string;
+  reasons: string[];
+  kill_switch_triggered: boolean;
+}
+
+export interface CryptoJournalResponse {
+  count: number;
+  items: CryptoJournalItem[];
 }

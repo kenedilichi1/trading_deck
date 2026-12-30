@@ -180,6 +180,7 @@ class AppConfig:
     gateio_factory: Callable[[], GatePublicMarketData] | None = None
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy
     gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None
+    crypto_journal_path: Path | None = None
     env_path: Path = REPO_ROOT / ".env"
     require_sign_in: bool = False
 
@@ -509,6 +510,8 @@ def _install_job_routers(
             crypto_flag=cfg.runtime_dir / "KILL_CRYPTO",
             global_flag=global_flag,
             audit_path=audit_path,
+            crypto_journal_path=cfg.crypto_journal_path
+            or (cfg.runtime_dir / "crypto_journal.jsonl"),
             clock=cfg.clock,
             jobs=jobs,
             write=write,

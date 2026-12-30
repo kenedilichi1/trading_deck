@@ -2,9 +2,13 @@ import type { AuditEntry, BarsView, CalendarImportRequest, CalendarImportRespons
 import type { ChartBarsQuery, LiveTimeframe, LiveChartView, ChartBarsView } from "@/types/charts";
 import type {
   CryptoBacktestParams,
+  CryptoBarsResponse,
   CryptoFetchParams,
+  CryptoFetchTimeframe,
   CryptoFundingCaptureParams,
   CryptoFundingResponse,
+  CryptoJournalOutcome,
+  CryptoJournalResponse,
   CryptoPreflightResponse,
   CryptoStatusResponse,
 } from "@/types/crypto";
@@ -170,6 +174,20 @@ export const api = {
   cryptoStatus: () => request<CryptoStatusResponse>("/api/crypto/status"),
   cryptoFunding: (symbol: string, limit = 50) =>
     request<CryptoFundingResponse>(withQuery("/api/crypto/funding", { symbol, limit })),
+  cryptoBars: (symbol: string, timeframe: CryptoFetchTimeframe = "H4", limit = 500) =>
+    request<CryptoBarsResponse>(
+      withQuery("/api/crypto/bars", { symbol, timeframe, limit }),
+    ),
+  cryptoJournal: (
+    params: { limit?: number; outcome?: CryptoJournalOutcome; symbol?: string } = {},
+  ) =>
+    request<CryptoJournalResponse>(
+      withQuery("/api/crypto/journal", {
+        limit: params.limit ?? 50,
+        outcome: params.outcome,
+        symbol: params.symbol,
+      }),
+    ),
   fetchCryptoData: (params: CryptoFetchParams) => write<Job>("/api/crypto/fetch", params),
   runCryptoBacktest: (params: CryptoBacktestParams) => write<Job>("/api/crypto/backtest", params),
   runCryptoFundingCapture: (params: CryptoFundingCaptureParams) =>

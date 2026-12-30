@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
+import { drawn, resetDrawn } from "@tests/support/chartStub";
 import * as fx from "@tests/support/fixtures";
 import { mockApi, renderAt } from "@tests/support/mockApi";
 import { preloadPages } from "@tests/support/preloadPages";
@@ -11,6 +12,10 @@ beforeAll(async () => {
   await preloadPages();
 }, 60_000);
 
+beforeEach(() => {
+  resetDrawn();
+});
+
 function cryptoRoutes(overrides: Record<string, unknown> = {}) {
   return baseRoutes({
     "GET /api/crypto/status": { body: fx.cryptoStatus },
@@ -19,6 +24,24 @@ function cryptoRoutes(overrides: Record<string, unknown> = {}) {
       return {
         body: sym === "ETHUSDT" ? fx.cryptoFundingEth : fx.cryptoFundingBtc,
       };
+    },
+    "GET /api/crypto/bars": (call: { url: URL }) => {
+      const sym = call.url.searchParams.get("symbol") ?? "BTCUSDT";
+      const tf = call.url.searchParams.get("timeframe") ?? "H4";
+      if (sym === "ETHUSDT") {
+        return { body: { ...fx.cryptoBarsEth, symbol: sym, timeframe: tf } };
+      }
+      return { body: { ...fx.cryptoBarsBtc, symbol: sym, timeframe: tf } };
+    },
+    "GET /api/crypto/journal": (call: { url: URL }) => {
+      const outcome = call.url.searchParams.get("outcome");
+      const sym = call.url.searchParams.get("symbol");
+      const filtered = fx.cryptoJournal.items.filter(
+        (item) =>
+          (!outcome || item.outcome === outcome) &&
+          (!sym || item.symbol === sym),
+      );
+      return { body: { count: filtered.length, items: filtered } };
     },
     "POST /api/crypto/fetch": {
       body: {
@@ -491,5 +514,199 @@ describe("CryptoPage", () => {
     expect(alert).toHaveTextContent(/Insufficient bars for SMA200 warmup/i);
     expect(within(btCard).queryByTestId("crypto-backtest-result")).not.toBeInTheDocument();
     expect(pollCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it("renders stored crypto candles and switches symbol and timeframe", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+    expect(await within(chartCard).findByText("BTCUSDT · H4")).toBeInTheDocument();
+    expect(within(chartCard).getByText("3 bars")).toBeInTheDocument();
+    expect(
+      within(chartCard).getByRole("img", { name: "BTCUSDT H4 candlestick chart" }),
+    ).toBeInTheDocument();
+    expect(drawn.series.some((s) => s.kind === "candlestick" && s.data.length === 3)).toBe(true);
+
+    await user.click(within(chartCard).getByText("ETHUSDT"));
+    await user.click(within(chartCard).getByText("H1"));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "GET" &&
+            c.url.pathname === "/api/crypto/bars" &&
+            c.url.searchParams.get("symbol") === "ETHUSDT" &&
+            c.url.searchParams.get("timeframe") === "H1",
+        ),
+      ).toBe(true);
+    });
+
+    expect(await within(chartCard).findByText("ETHUSDT · H1")).toBeInTheDocument();
+    expect(within(chartCard).getByText("2 bars")).toBeInTheDocument();
+    expect(
+      within(chartCard).getByRole("img", { name: "ETHUSDT H1 candlestick chart" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders empty state when no crypto bars are stored and reloads after Gate.io fetch", async () => {
+    const user = userEvent.setup();
+    let submitted = false;
+    let fetched = false;
+    const calls = mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/bars": () => {
+          if (!fetched) {
+            return {
+              body: {
+                symbol: "BTCUSDT",
+                timeframe: "H4",
+                digits: 2,
+                count: 0,
+                bars: [],
+              },
+            };
+          }
+          return { body: fx.cryptoBarsBtc };
+        },
+        "POST /api/crypto/fetch": () => {
+          submitted = true;
+          return {
+            body: {
+              id: "job-crypto-reload",
+              kind: "crypto_fetch",
+              params: { symbol: "BTCUSDT", timeframe: "H4", days: 30 },
+              status: "queued",
+              progress: null,
+              log: [],
+              result: null,
+              error: null,
+              cancel_requested: false,
+              created_at: "2024-01-05T00:00:00Z",
+              started_at: null,
+              finished_at: null,
+            },
+          };
+        },
+        "GET /api/jobs": () => {
+          if (!submitted) return { body: [] };
+          fetched = true;
+          return {
+            body: [
+              {
+                id: "job-crypto-reload",
+                kind: "crypto_fetch",
+                params: { symbol: "BTCUSDT", timeframe: "H4", days: 30 },
+                status: "done",
+                progress: 1,
+                log: [],
+                result: {
+                  kind: "crypto_fetch",
+                  symbol: "BTCUSDT",
+                  timeframe: "H4",
+                  bars_fetched: 3,
+                  funding_fetched: 3,
+                  start: "2024-01-01T00:00:00Z",
+                  end: "2024-01-05T00:00:00Z",
+                },
+                error: null,
+                cancel_requested: false,
+                created_at: "2024-01-05T00:00:00Z",
+                started_at: "2024-01-05T00:00:01Z",
+                finished_at: "2024-01-05T00:00:02Z",
+              },
+            ],
+          };
+        },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+    expect(
+      await within(chartCard).findByText(
+        /Fetch Gate\.io data below to download BTCUSDT H4 bars\./i,
+      ),
+    ).toBeInTheDocument();
+
+    const fundingPanel = await screen.findByTestId("crypto-funding-panel");
+    await user.click(within(fundingPanel).getByRole("button", { name: /Fetch Gate\.io data/i }));
+
+    expect(await within(chartCard).findByText("BTCUSDT · H4")).toBeInTheDocument();
+    expect(within(chartCard).getByText("3 bars")).toBeInTheDocument();
+    expect(
+      calls.filter((c) => c.method === "GET" && c.url.pathname === "/api/crypto/bars").length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("renders crypto journal entries including emergency_closed with KILL badge and reasons", async () => {
+    mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const journalCard = await screen.findByTestId("crypto-journal-card");
+    expect(await within(journalCard).findByText("5 Jan 00:00 UTC")).toBeInTheDocument();
+    expect(within(journalCard).getAllByText("crypto_trend_4h").length).toBe(2);
+    expect(within(journalCard).getByText("crypto_range_1h")).toBeInTheDocument();
+    expect(within(journalCard).getAllByText("BUY").length).toBe(2);
+    expect(within(journalCard).getByText("SELL")).toBeInTheDocument();
+    expect(within(journalCard).getByText("0.025")).toBeInTheDocument();
+    expect(within(journalCard).getByText("64000.00 / 62500.00")).toBeInTheDocument();
+    expect(within(journalCard).getByText("within crypto risk limits")).toBeInTheDocument();
+    expect(
+      within(journalCard).getByText("stop-loss verification failed — position closed"),
+    ).toBeInTheDocument();
+    expect(within(journalCard).getByText("KILL")).toBeInTheDocument();
+    expect(within(journalCard).getByText(/Price above 200 EMA/i)).toBeInTheDocument();
+    expect(within(journalCard).getByText(/Exchange stop placement timed out/i)).toBeInTheDocument();
+  });
+
+  it("filters crypto journal by outcome and symbol and renders empty states", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const journalCard = await screen.findByTestId("crypto-journal-card");
+    await within(journalCard).findByText("within crypto risk limits");
+
+    // Switch outcome filter to rejected
+    await user.click(within(journalCard).getByRole("radio", { name: "rejected" }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "GET" &&
+            c.url.pathname === "/api/crypto/journal" &&
+            c.url.searchParams.get("outcome") === "rejected",
+        ),
+      ).toBe(true);
+    });
+
+    expect(await within(journalCard).findByText("daily loss limit reached")).toBeInTheDocument();
+    expect(
+      within(journalCard).queryByText("within crypto risk limits"),
+    ).not.toBeInTheDocument();
+
+    // Filter further by BTCUSDT -> no matching decisions
+    await user.click(within(journalCard).getByRole("radio", { name: "BTCUSDT" }));
+    expect(
+      await within(journalCard).findByText(/No matching crypto decisions\./i),
+    ).toBeInTheDocument();
+  });
+
+  it("renders empty crypto journal state when no decisions are recorded", async () => {
+    mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/journal": { body: { count: 0, items: [] } },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const journalCard = await screen.findByTestId("crypto-journal-card");
+    expect(
+      await within(journalCard).findByText(/No crypto decisions recorded yet\./i),
+    ).toBeInTheDocument();
   });
 });

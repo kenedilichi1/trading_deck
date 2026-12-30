@@ -1,16 +1,19 @@
 """Crypto dashboard HTTP routes:
-`GET /api/crypto/status`, `GET /api/crypto/funding`, `POST /api/crypto/fetch`,
-`POST /api/crypto/backtest`, `POST /api/crypto/funding-capture`, `POST /api/crypto/preflight`,
+`GET /api/crypto/status`, `GET /api/crypto/funding`, `GET /api/crypto/bars`,
+`GET /api/crypto/journal`, `POST /api/crypto/fetch`, `POST /api/crypto/backtest`,
+`POST /api/crypto/funding-capture`, `POST /api/crypto/preflight`,
 and split kill switches (`/api/crypto/kill-switch[/clear]`, `/api/kill-switch/global[/clear]`).
 """
 
 import json
+import math
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
+import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
@@ -26,8 +29,12 @@ from desk.entrypoints.api.jobs.models import (
 )
 from desk.entrypoints.api.spec_views import display_path
 from desk.entrypoints.runners.env import read_dotenv
+from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, MarketKind
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.market_data.infrastructure.parquet_store import ParquetBarStore
+from desk.market_data.infrastructure.read_models import BarView
+from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.risk.infrastructure.crypto_policy_file import (
     CryptoRiskPolicyError,
@@ -133,6 +140,35 @@ class CryptoFundingResponse(BaseModel):
     latest_annualized_pct: float | None
     avg_annualized_pct: float | None
     items: list[CryptoFundingItem]
+
+
+class CryptoBarsResponse(BaseModel):
+    symbol: str
+    timeframe: str
+    digits: int
+    count: int
+    bars: list[BarView]
+
+
+class CryptoJournalItem(BaseModel):
+    time: datetime
+    strategy: str
+    symbol: str
+    side: str
+    client_order_id: str
+    outcome: Literal["filled", "dry_run", "rejected", "emergency_closed"]
+    qty: str
+    entry_price: str
+    stop_loss: str
+    bull_case: str
+    bear_case: str
+    reasons: list[str]
+    kill_switch_triggered: bool
+
+
+class CryptoJournalResponse(BaseModel):
+    count: int
+    items: list[CryptoJournalItem]
 
 
 class _KillSwitchRequest(BaseModel):
@@ -324,6 +360,7 @@ def crypto_router(
     crypto_flag: Path,
     global_flag: Callable[[], Path],
     audit_path: Path,
+    crypto_journal_path: Path,
     clock: Callable[[], datetime],
     jobs: JobManager,
     write: Callable[..., None],
@@ -333,6 +370,8 @@ def crypto_router(
 ) -> APIRouter:
     router = APIRouter()
     funding_store = ParquetFundingStore(data_root)
+    bar_store = ParquetBarStore(data_root)
+    decision_journal = JsonlCryptoDecisionJournal(crypto_journal_path)
 
     @router.get("/api/crypto/status")
     def get_crypto_status() -> CryptoStatusResponse:
@@ -397,6 +436,95 @@ def crypto_router(
                     annualized_pct=float(r.annualized_pct),
                 )
                 for r in newest_first
+            ],
+        )
+
+    @router.get("/api/crypto/bars")
+    def get_crypto_bars(
+        symbol: str = "BTCUSDT",
+        timeframe: Literal["M15", "H1", "H4", "D1"] = "H4",
+        limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+    ) -> CryptoBarsResponse:
+        sym = symbol.strip().upper()
+        inst = CRYPTO_INSTRUMENTS.get(sym)
+        if inst is None:
+            raise HTTPException(status_code=422, detail=f"unknown crypto symbol {symbol!r}")
+        frame = bar_store.read(sym, Timeframe(timeframe)).tail(limit)
+        if frame.empty:
+            return CryptoBarsResponse(
+                symbol=sym,
+                timeframe=timeframe,
+                digits=inst.digits,
+                count=0,
+                bars=[],
+            )
+        times = pd.DatetimeIndex(frame.index)
+        opens = frame["bid_open"].to_numpy()
+        highs = frame["bid_high"].to_numpy()
+        lows = frame["bid_low"].to_numpy()
+        closes = frame["bid_close"].to_numpy()
+        volumes = frame["volume"].to_numpy()
+        digits = inst.digits
+        bars = [
+            BarView(
+                time=times[i].to_pydatetime(),
+                open=f"{float(opens[i]):.{digits}f}",
+                high=f"{float(highs[i]):.{digits}f}",
+                low=f"{float(lows[i]):.{digits}f}",
+                close=f"{float(closes[i]):.{digits}f}",
+                volume=(
+                    max(0, round(float(volumes[i]))) if math.isfinite(float(volumes[i])) else 0
+                ),
+            )
+            for i in range(len(frame))
+        ]
+        return CryptoBarsResponse(
+            symbol=sym,
+            timeframe=timeframe,
+            digits=digits,
+            count=len(bars),
+            bars=bars,
+        )
+
+    @router.get("/api/crypto/journal")
+    def get_crypto_journal(
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        outcome: Literal["filled", "dry_run", "rejected", "emergency_closed"] | None = None,
+        symbol: str | None = None,
+    ) -> CryptoJournalResponse:
+        sym: str | None = None
+        if symbol is not None and symbol.strip():
+            sym = symbol.strip().upper()
+            if sym not in CRYPTO_INSTRUMENTS:
+                raise HTTPException(status_code=422, detail=f"unknown crypto symbol {symbol!r}")
+
+        entries = decision_journal.read_all()
+        if outcome is not None:
+            entries = tuple(e for e in entries if e.outcome == outcome)
+        if sym is not None:
+            entries = tuple(e for e in entries if e.symbol == sym)
+
+        total = len(entries)
+        sliced = entries[:limit]
+        return CryptoJournalResponse(
+            count=total,
+            items=[
+                CryptoJournalItem(
+                    time=e.time,
+                    strategy=e.strategy,
+                    symbol=e.symbol,
+                    side=e.side.value,
+                    client_order_id=e.client_order_id,
+                    outcome=e.outcome,
+                    qty=str(e.qty),
+                    entry_price=str(e.entry_price),
+                    stop_loss=str(e.stop_loss),
+                    bull_case=e.bull_case,
+                    bear_case=e.bear_case,
+                    reasons=list(e.reasons),
+                    kill_switch_triggered=e.kill_switch_triggered,
+                )
+                for e in sliced
             ],
         )
 
