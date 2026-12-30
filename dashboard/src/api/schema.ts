@@ -1260,10 +1260,18 @@ export interface components {
             count: number;
             /** Digits */
             digits: number;
+            /**
+             * Source
+             * @default stored
+             * @enum {string}
+             */
+            source: "live" | "stored";
             /** Symbol */
             symbol: string;
             /** Timeframe */
             timeframe: string;
+            /** Warning */
+            warning?: string | null;
         };
         /** CryptoFetchJob */
         CryptoFetchJob: {
@@ -3340,6 +3348,7 @@ export interface operations {
                 symbol?: string;
                 timeframe?: "M15" | "H1" | "H4" | "D1";
                 limit?: number;
+                source?: "stored" | "live";
             };
             header?: never;
             path?: never;

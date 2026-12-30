@@ -16,7 +16,11 @@ from desk.entrypoints.api.app import AppConfig, create_app
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.funding import FundingRate
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
-from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
+from desk.market_data.infrastructure.gateio_public import (
+    GateCategory,
+    GateMarketDataError,
+    GatePublicMarketData,
+)
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.crypto_executor import (
     CryptoDecisionEntry,
@@ -1483,6 +1487,8 @@ def test_crypto_bars_empty_store_returns_empty_list(tmp_path: Path) -> None:
         "symbol": "BTCUSDT",
         "timeframe": "H4",
         "digits": 2,
+        "source": "stored",
+        "warning": None,
         "count": 0,
         "bars": [],
     }
@@ -1573,6 +1579,229 @@ def test_crypto_bars_validation_rejects_fx_traversal_bad_timeframe_and_limits(
             params={"symbol": "BTCUSDT", "timeframe": "M15", "limit": ok_limit},
         )
         assert resp.status_code == 200
+
+    # Invalid source rejected with 422
+    bad_source = client.get("/api/crypto/bars", params={"symbol": "BTCUSDT", "source": "invalid"})
+    assert bad_source.status_code == 422
+
+
+class _RecordingGatePublicMarketData(GatePublicMarketData):
+    """Test double recording fetch_klines calls while delegating to real parsing."""
+
+    def __init__(
+        self,
+        *,
+        recorded: list[tuple[str, Timeframe, int, GateCategory]],
+        http_get: Any,
+    ) -> None:
+        super().__init__(http_get=http_get)
+        self._recorded = recorded
+
+    def fetch_klines(
+        self,
+        symbol: str,
+        timeframe: Timeframe,
+        *,
+        limit: int = 200,
+        category: GateCategory = "linear",
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> pd.DataFrame:
+        self._recorded.append((symbol, timeframe, limit, category))
+        return super().fetch_klines(
+            symbol,
+            timeframe,
+            limit=limit,
+            category=category,
+            start=start,
+            end=end,
+        )
+
+
+def _live_kline_http_get(url: str, params: dict[str, str | int]) -> Any:
+    t1 = int((NOW - timedelta(minutes=30)).timestamp())
+    t2 = int((NOW - timedelta(minutes=15)).timestamp())
+    if url.endswith("/futures/usdt/candlesticks"):
+        return [
+            {"t": t1, "v": 15.6, "o": "70100.125", "h": "70200.5", "l": "70050.0", "c": "70180.0"},
+            {"t": t2, "v": 22.4, "o": "70180.0", "h": "70300.0", "l": "70150.25", "c": "70250.75"},
+        ]
+    if url.endswith("/spot/candlesticks"):
+        return [
+            [str(t1), "700000", "70120.0", "70190.0", "70010.0", "70080.0", "9.6", "true"],
+            [str(t2), "850000", "70240.5", "70290.0", "70110.0", "70120.0", "12.2", "true"],
+        ]
+    raise AssertionError(f"unexpected URL {url}")
+
+
+def test_crypto_bars_live_perp_fetches_linear_m15_from_gateio(tmp_path: Path) -> None:
+    recorded: list[tuple[str, Timeframe, int, GateCategory]] = []
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: _RecordingGatePublicMarketData(
+            recorded=recorded, http_get=_live_kline_http_get
+        ),
+    )
+
+    resp = client.get(
+        "/api/crypto/bars",
+        params={"symbol": "BTCUSDT", "timeframe": "M15", "source": "live"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["symbol"] == "BTCUSDT"
+    assert body["timeframe"] == "M15"
+    assert body["digits"] == 2
+    assert body["source"] == "live"
+    assert body["warning"] is None
+    assert body["count"] == 2
+    assert len(body["bars"]) == 2
+    assert body["bars"][0]["open"] == "70100.12"
+    assert body["bars"][0]["close"] == "70180.00"
+    assert body["bars"][0]["volume"] == 16
+    assert body["bars"][1]["close"] == "70250.75"
+    assert body["bars"][1]["volume"] == 22
+
+    assert recorded == [("BTCUSDT", Timeframe.M15, 500, "linear")]
+
+
+def test_crypto_bars_live_spot_uses_spot_category(tmp_path: Path) -> None:
+    recorded: list[tuple[str, Timeframe, int, GateCategory]] = []
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: _RecordingGatePublicMarketData(
+            recorded=recorded, http_get=_live_kline_http_get
+        ),
+    )
+
+    resp = client.get(
+        "/api/crypto/bars",
+        params={"symbol": "BTCUSDT_SPOT", "timeframe": "M15", "source": "live"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["symbol"] == "BTCUSDT_SPOT"
+    assert body["timeframe"] == "M15"
+    assert body["source"] == "live"
+    assert body["warning"] is None
+    assert body["count"] == 2
+    assert body["bars"][0]["open"] == "70080.00"
+    assert body["bars"][0]["volume"] == 10
+
+    assert recorded == [("BTCUSDT_SPOT", Timeframe.M15, 500, "spot")]
+
+
+def test_crypto_bars_live_clamps_limit_to_1000(tmp_path: Path) -> None:
+    recorded: list[tuple[str, Timeframe, int, GateCategory]] = []
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: _RecordingGatePublicMarketData(
+            recorded=recorded, http_get=_live_kline_http_get
+        ),
+    )
+
+    resp = client.get(
+        "/api/crypto/bars",
+        params={"symbol": "BTCUSDT", "timeframe": "M15", "source": "live", "limit": 2000},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["source"] == "live"
+    assert recorded == [("BTCUSDT", Timeframe.M15, 1000, "linear")]
+
+
+def test_crypto_bars_live_empty_response_returns_live_without_warning(tmp_path: Path) -> None:
+    def empty_http_get(url: str, params: dict[str, str | int]) -> Any:
+        return []
+
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: GatePublicMarketData(http_get=empty_http_get),
+    )
+
+    resp = client.get(
+        "/api/crypto/bars",
+        params={"symbol": "BTCUSDT", "timeframe": "M15", "source": "live"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "live"
+    assert body["warning"] is None
+    assert body["count"] == 0
+    assert body["bars"] == []
+
+
+def test_crypto_bars_live_falls_back_to_stored_bars_on_gate_error(tmp_path: Path) -> None:
+    store = ParquetBarStore(tmp_path / "data")
+    stored_bars = _bars_frame(5, step_hours=1, base_price=69_000.0, volume=20.0)
+    store.write("BTCUSDT", Timeframe.M15, stored_bars)
+
+    def failing_http_get(url: str, params: dict[str, str | int]) -> Any:
+        raise GateMarketDataError("upstream 503 timeout")
+
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: GatePublicMarketData(http_get=failing_http_get),
+    )
+
+    resp = client.get(
+        "/api/crypto/bars",
+        params={"symbol": "BTCUSDT", "timeframe": "M15", "source": "live", "limit": 3},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "stored"
+    assert body["count"] == 3
+    assert len(body["bars"]) == 3
+    assert body["warning"] is not None
+    assert "upstream 503 timeout" in body["warning"]
+    assert "showing stored bars" in body["warning"]
+
+
+def test_crypto_bars_live_returns_empty_with_warning_when_gate_and_store_unavailable(
+    tmp_path: Path,
+) -> None:
+    def failing_http_get(url: str, params: dict[str, str | int]) -> Any:
+        raise GateMarketDataError("network unreachable")
+
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: GatePublicMarketData(http_get=failing_http_get),
+    )
+
+    resp = client.get(
+        "/api/crypto/bars",
+        params={"symbol": "BTCUSDT", "timeframe": "M15", "source": "live"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "stored"
+    assert body["count"] == 0
+    assert body["bars"] == []
+    assert body["warning"] is not None
+    assert "network unreachable" in body["warning"]
+    assert "showing stored bars" not in body["warning"]
+
+
+def test_crypto_bars_default_source_reads_stored_and_never_calls_gateio(tmp_path: Path) -> None:
+    store = ParquetBarStore(tmp_path / "data")
+    store.write("BTCUSDT", Timeframe.H4, _bars_frame(2, step_hours=4))
+
+    called = False
+
+    def fail_if_called() -> GatePublicMarketData:
+        nonlocal called
+        called = True
+        raise AssertionError("gateio_factory must not be called when source is omitted/stored")
+
+    client = _make_client(tmp_path, gateio_factory=fail_if_called)
+
+    resp = client.get("/api/crypto/bars", params={"symbol": "BTCUSDT", "timeframe": "H4"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "stored"
+    assert body["warning"] is None
+    assert body["count"] == 2
+    assert called is False
 
 
 def test_crypto_journal_missing_file_returns_empty(tmp_path: Path) -> None:
