@@ -293,6 +293,62 @@ def _validate_account_permissions(
     )
 
 
+def _raise_if_gate_error(payload: Any, context: str) -> None:
+    if isinstance(payload, dict) and "label" in payload:
+        label = payload.get("label")
+        message = payload.get("message", "unknown error")
+        raise GateBrokerError(f"{context}: Gate.io error {label} ({message})")
+
+
+def _extract_stop_trigger_order_ids(payload: Any, contract: str) -> list[str]:
+    """Return string IDs of open reduce-only/close trigger orders for `contract`."""
+    if not isinstance(payload, list):
+        raise GateBrokerError("/futures/usdt/price_orders: payload must be a JSON list")
+
+    ids: list[str] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            raise GateBrokerError(f"/futures/usdt/price_orders: malformed order entry {item!r}")
+        initial = item.get("initial")
+        trigger = item.get("trigger")
+        if not isinstance(initial, dict) or not isinstance(trigger, dict):
+            continue
+        if not (initial.get("reduce_only") or initial.get("close")):
+            continue
+        if initial.get("contract") != contract:
+            continue
+        raw_id = item.get("id")
+        if raw_id is not None and str(raw_id).strip():
+            ids.append(str(raw_id).strip())
+    return ids
+
+
+def _extract_stop_trigger_prices(payload: Any, contract: str) -> list[Decimal]:
+    """Return all positive stop prices from active stop trigger orders for `contract`."""
+    if not isinstance(payload, list):
+        raise GateBrokerError("/futures/usdt/price_orders: payload must be a JSON list")
+
+    prices: list[Decimal] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            raise GateBrokerError(f"/futures/usdt/price_orders: malformed order entry {item!r}")
+        initial = item.get("initial")
+        trigger = item.get("trigger")
+        if not isinstance(initial, dict) or not isinstance(trigger, dict):
+            continue
+        if not (initial.get("reduce_only") or initial.get("close")):
+            continue
+        if initial.get("contract") != contract:
+            continue
+        raw_price = trigger.get("price")
+        if raw_price in ("", None):
+            continue
+        price = _parse_decimal(raw_price, "trigger.price")
+        if price > 0:
+            prices.append(price)
+    return prices
+
+
 def _extract_active_stop_losses(payload: Any) -> dict[str, Decimal]:
     """Parse `GET /futures/usdt/price_orders?status=open` into contract -> stop price."""
     if not isinstance(payload, list):
@@ -685,12 +741,6 @@ class GateBroker:
                 all_cancels_ok = False
                 errors.append(f"cancel orders {contract} exception: {exc}")
 
-            try:
-                self._signed_request("DELETE", "/futures/usdt/price_orders", {"contract": contract})
-            except Exception as exc:
-                all_cancels_ok = False
-                errors.append(f"cancel price_orders {contract} exception: {exc}")
-
         if not positions_loaded:
             return EmergencyCloseReport(
                 cancelled_orders=all_cancels_ok,
@@ -698,6 +748,8 @@ class GateBroker:
                 errors=tuple(errors),
             )
 
+        open_contracts = {_to_gate_contract(pos.symbol) for pos in positions}
+        closed_contracts: set[str] = set()
         for pos in positions:
             try:
                 contract = _to_gate_contract(pos.symbol)
@@ -714,14 +766,158 @@ class GateBroker:
                     errors.append(f"close {pos.symbol} rejected: {close_resp!r}")
                 else:
                     closed_positions.append(pos.symbol)
+                    closed_contracts.add(contract)
             except Exception as exc:
                 errors.append(f"close {pos.symbol} exception: {exc}")
+
+        # Rule 5: cancel stop-loss price_orders ONLY for contracts that have no remaining
+        # open position (already flat or successfully closed) so failed closes stay protected.
+        for contract in target_contracts:
+            if contract in open_contracts and contract not in closed_contracts:
+                continue
+            try:
+                self._signed_request("DELETE", "/futures/usdt/price_orders", {"contract": contract})
+            except Exception as exc:
+                all_cancels_ok = False
+                errors.append(f"cancel price_orders {contract} exception: {exc}")
 
         return EmergencyCloseReport(
             cancelled_orders=all_cancels_ok,
             closed_positions=tuple(closed_positions),
             errors=tuple(errors),
         )
+
+    def close_position(self, symbol: str) -> bool:
+        """Close `symbol` via reduce-only IOC market order, then clean up stop trigger orders.
+
+        Safety invariants (Rules 5 & 8):
+        - Deliberately allowed even when the kill switch is engaged because closing a position
+          is strictly risk-reducing.
+        - Cancels resting limit orders first, submits the market close BEFORE deleting
+          `/futures/usdt/price_orders`, so if the close fails the exchange stop-loss stays intact.
+        """
+        self.ensure_api_key_verified()
+        contract = _to_gate_contract(symbol)
+
+        cancel_orders_resp = self._signed_request(
+            "DELETE", "/futures/usdt/orders", {"contract": contract}
+        )
+        _raise_if_gate_error(cancel_orders_resp, f"cancel orders {contract}")
+
+        close_body: dict[str, Any] = {
+            "contract": contract,
+            "size": 0,
+            "price": "0",
+            "tif": "ioc",
+            "close": True,
+            "reduce_only": True,
+        }
+        close_resp = self._signed_request("POST", "/futures/usdt/orders", close_body)
+        _raise_if_gate_error(close_resp, f"close position {contract}")
+
+        cancel_price_resp = self._signed_request(
+            "DELETE", "/futures/usdt/price_orders", {"contract": contract}
+        )
+        _raise_if_gate_error(cancel_price_resp, f"cancel price_orders {contract}")
+        return True
+
+    def update_stop_loss(
+        self,
+        symbol: str,
+        *,
+        side: Side,
+        new_stop: Decimal,
+    ) -> Decimal:
+        """Tighten an open position's exchange stop-loss trigger order (NEW before cancelling OLD).
+
+        Safety invariants (Rules 4, 5, 8):
+        - Refuses when kill switch is engaged.
+        - Refuses non-finite or non-positive `new_stop`.
+        - Strictly refuses widening or keeping the tightest active stop-loss across all open
+          trigger orders for the contract.
+        - Places the NEW tighter stop-loss trigger order BEFORE cancelling old trigger orders so
+          the position is never left unprotected even if the new order fails.
+        """
+        if self.is_kill_switch_engaged():
+            raise GateOrderRejected("kill switch engaged")
+        if not new_stop.is_finite() or new_stop <= 0:
+            raise GateOrderRejected(f"new_stop must be finite and positive, got {new_stop!r}")
+
+        self.ensure_api_key_verified()
+        contract = _to_gate_contract(symbol)
+        normalized_symbol = _from_gate_contract(contract)
+
+        positions = self.open_positions("linear")
+        matched = next(
+            (pos for pos in positions if pos.symbol == normalized_symbol and pos.side is side),
+            None,
+        )
+        if matched is None:
+            raise GateOrderRejected(f"no open {side.value} position found for {symbol}")
+
+        price_orders_payload = self._signed_request(
+            "GET", "/futures/usdt/price_orders", {"status": "open"}
+        )
+        old_ids = _extract_stop_trigger_order_ids(price_orders_payload, contract)
+        active_prices = _extract_stop_trigger_prices(price_orders_payload, contract)
+        if matched.stop_loss is not None:
+            active_prices.append(matched.stop_loss)
+
+        if active_prices:
+            if side is Side.BUY:
+                tightest = max(active_prices)
+                if new_stop <= tightest:
+                    raise GateOrderRejected("refusing to widen or keep existing long stop-loss")
+            else:
+                tightest = min(active_prices)
+                if new_stop >= tightest:
+                    raise GateOrderRejected("refusing to widen or keep existing short stop-loss")
+
+        is_long = side is Side.BUY
+        sl_body: dict[str, Any] = {
+            "initial": {
+                "contract": contract,
+                "size": 0,
+                "price": "0",
+                "tif": "ioc",
+                "close": True,
+                "reduce_only": True,
+            },
+            "trigger": {
+                "strategy_type": 0,
+                "price_type": 0,
+                "price": str(new_stop),
+                "rule": 2 if is_long else 1,
+            },
+            "order_type": ("plan-close-long-position" if is_long else "plan-close-short-position"),
+        }
+        try:
+            sl_resp = self._signed_request("POST", "/futures/usdt/price_orders", sl_body)
+        except GateBrokerError as exc:
+            raise GateOrderRejected(
+                f"failed to submit tighter stop-loss for {contract}: {exc}"
+            ) from exc
+
+        if (
+            not isinstance(sl_resp, dict)
+            or "label" in sl_resp
+            or sl_resp.get("id") is None
+            or not str(sl_resp.get("id")).strip()
+        ):
+            raise GateOrderRejected(f"invalid price_orders response for {contract}: {sl_resp!r}")
+
+        new_id = str(sl_resp["id"]).strip()
+
+        # Best-effort cancel of superseded stop trigger orders AFTER the new tighter stop is live.
+        for old_id in old_ids:
+            if old_id == new_id:
+                continue
+            try:
+                self._signed_request("DELETE", f"/futures/usdt/price_orders/{old_id}")
+            except Exception:
+                continue
+
+        return new_stop
 
 
 class DryRunGateBroker:
@@ -740,6 +936,8 @@ class DryRunGateBroker:
             else (_default_kill_switch_check if inner is None else None)
         )
         self.recorded_orders: list[CryptoOrderResult] = []
+        self.recorded_closes: list[str] = []
+        self.recorded_stop_updates: list[tuple[str, Side, Decimal]] = []
 
     @property
     def account_mode(self) -> CryptoAccountMode:
@@ -810,3 +1008,23 @@ class DryRunGateBroker:
             closed_positions=(),
             errors=(),
         )
+
+    def close_position(self, symbol: str) -> bool:
+        """Record a simulated position close with zero exchange writes."""
+        self.recorded_closes.append(symbol)
+        return True
+
+    def update_stop_loss(
+        self,
+        symbol: str,
+        *,
+        side: Side,
+        new_stop: Decimal,
+    ) -> Decimal:
+        """Validate safety invariants and record a simulated stop tightening with zero writes."""
+        if self.is_kill_switch_engaged():
+            raise GateOrderRejected("kill switch engaged")
+        if not new_stop.is_finite() or new_stop <= 0:
+            raise GateOrderRejected(f"new_stop must be finite and positive, got {new_stop!r}")
+        self.recorded_stop_updates.append((symbol, side, new_stop))
+        return new_stop

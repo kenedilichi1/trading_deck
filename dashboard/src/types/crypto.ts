@@ -202,3 +202,23 @@ export type CryptoOpenPositionView =
 export type CryptoRunStepParams = components["schemas"]["CryptoRunStepParams"];
 
 export type CryptoRunStepResult = components["schemas"]["CryptoRunStepResult"];
+
+type SchemaCryptoValidateParams = components["schemas"]["CryptoValidateParams"];
+
+export type CryptoValidateParams = Pick<SchemaCryptoValidateParams, "spec"> &
+  Partial<Omit<SchemaCryptoValidateParams, "spec">>;
+
+export type CryptoValidateJobResult =
+  components["schemas"]["CryptoValidateJobResult"];
+
+export type CryptoWalkForwardFold =
+  components["schemas"]["CryptoWalkForwardFold"];
+
+export type CryptoStressScenarioResult =
+  components["schemas"]["CryptoStressScenarioResult"];
+
+export type CryptoClosePositionResponse =
+  components["schemas"]["CryptoClosePositionResponse"];
+
+export type CryptoFlattenResponse =
+  components["schemas"]["CryptoFlattenResponse"];

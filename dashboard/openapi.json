@@ -1099,6 +1099,40 @@
         "title": "CryptoBarsResponse",
         "type": "object"
       },
+      "CryptoClosePositionResponse": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "symbol",
+          "detail"
+        ],
+        "title": "CryptoClosePositionResponse",
+        "type": "object"
+      },
       "CryptoFetchJob": {
         "properties": {
           "kind": {
@@ -1197,6 +1231,40 @@
           "end"
         ],
         "title": "CryptoFetchResult",
+        "type": "object"
+      },
+      "CryptoFlattenResponse": {
+        "properties": {
+          "cancelled_orders": {
+            "title": "Cancelled Orders",
+            "type": "boolean"
+          },
+          "closed_positions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Closed Positions",
+            "type": "array"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "cancelled_orders",
+          "closed_positions",
+          "errors"
+        ],
+        "title": "CryptoFlattenResponse",
         "type": "object"
       },
       "CryptoFundingCaptureJob": {
@@ -1658,6 +1726,66 @@
         "title": "CryptoJournalResponse",
         "type": "object"
       },
+      "CryptoMonteCarloBand": {
+        "additionalProperties": false,
+        "description": "Bootstrap expectancy band and permutation max-drawdown distribution.",
+        "properties": {
+          "iterations": {
+            "minimum": 0.0,
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "mean_expectancy_r": {
+            "title": "Mean Expectancy R",
+            "type": "number"
+          },
+          "median_expectancy_r": {
+            "title": "Median Expectancy R",
+            "type": "number"
+          },
+          "median_max_drawdown_pct": {
+            "minimum": 0.0,
+            "title": "Median Max Drawdown Pct",
+            "type": "number"
+          },
+          "p05_expectancy_r": {
+            "title": "P05 Expectancy R",
+            "type": "number"
+          },
+          "p95_expectancy_r": {
+            "title": "P95 Expectancy R",
+            "type": "number"
+          },
+          "p95_max_drawdown_pct": {
+            "minimum": 0.0,
+            "title": "P95 Max Drawdown Pct",
+            "type": "number"
+          },
+          "trades": {
+            "minimum": 0.0,
+            "title": "Trades",
+            "type": "integer"
+          },
+          "worst_max_drawdown_pct": {
+            "minimum": 0.0,
+            "title": "Worst Max Drawdown Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "iterations",
+          "trades",
+          "mean_expectancy_r",
+          "p05_expectancy_r",
+          "median_expectancy_r",
+          "p95_expectancy_r",
+          "median_max_drawdown_pct",
+          "p95_max_drawdown_pct",
+          "worst_max_drawdown_pct"
+        ],
+        "title": "CryptoMonteCarloBand",
+        "type": "object"
+      },
       "CryptoOpenPositionView": {
         "properties": {
           "avg_price": {
@@ -2025,6 +2153,19 @@
             ],
             "title": "Outcome"
           },
+          "position_action": {
+            "default": "none",
+            "enum": [
+              "none",
+              "hold",
+              "closed",
+              "dry_run_close",
+              "stop_tightened",
+              "dry_run_stop_tightened"
+            ],
+            "title": "Position Action",
+            "type": "string"
+          },
           "qty": {
             "default": "0",
             "title": "Qty",
@@ -2244,6 +2385,387 @@
           "path"
         ],
         "title": "CryptoStrategyView",
+        "type": "object"
+      },
+      "CryptoStressScenarioResult": {
+        "additionalProperties": false,
+        "description": "Net-of-costs backtest outcome under a single red-team stress scenario.",
+        "properties": {
+          "adverse_funding_multiplier": {
+            "minimum": 1.0,
+            "title": "Adverse Funding Multiplier",
+            "type": "number"
+          },
+          "expectancy_r": {
+            "title": "Expectancy R",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_drawdown_pct": {
+            "minimum": 0.0,
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net_pnl": {
+            "title": "Net Pnl",
+            "type": "number"
+          },
+          "return_pct": {
+            "title": "Return Pct",
+            "type": "number"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "slippage_bps": {
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "survives": {
+            "title": "Survives",
+            "type": "boolean"
+          },
+          "taker_fee_bps": {
+            "minimum": 0.0,
+            "title": "Taker Fee Bps",
+            "type": "number"
+          },
+          "total_fees": {
+            "minimum": 0.0,
+            "title": "Total Fees",
+            "type": "number"
+          },
+          "total_funding_pnl": {
+            "title": "Total Funding Pnl",
+            "type": "number"
+          },
+          "trades": {
+            "minimum": 0.0,
+            "title": "Trades",
+            "type": "integer"
+          },
+          "win_rate_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Win Rate Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "taker_fee_bps",
+          "slippage_bps",
+          "adverse_funding_multiplier",
+          "trades",
+          "net_pnl",
+          "return_pct",
+          "sharpe",
+          "max_drawdown_pct",
+          "win_rate_pct",
+          "expectancy_r",
+          "total_fees",
+          "total_funding_pnl",
+          "survives"
+        ],
+        "title": "CryptoStressScenarioResult",
+        "type": "object"
+      },
+      "CryptoValidateJob": {
+        "properties": {
+          "kind": {
+            "const": "crypto_validate",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/CryptoValidateParams"
+          }
+        },
+        "required": [
+          "kind",
+          "params"
+        ],
+        "title": "CryptoValidateJob",
+        "type": "object"
+      },
+      "CryptoValidateJobResult": {
+        "properties": {
+          "bars_count": {
+            "title": "Bars Count",
+            "type": "integer"
+          },
+          "funding_count": {
+            "title": "Funding Count",
+            "type": "integer"
+          },
+          "gate_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gate Reasons",
+            "type": "array"
+          },
+          "kind": {
+            "const": "crypto_validate",
+            "default": "crypto_validate",
+            "title": "Kind",
+            "type": "string"
+          },
+          "promotion_gate_passed": {
+            "title": "Promotion Gate Passed",
+            "type": "boolean"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "stress_scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoStressScenarioResult"
+            },
+            "title": "Stress Scenarios",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "walk_forward": {
+            "$ref": "#/components/schemas/CryptoWalkForwardResult"
+          }
+        },
+        "required": [
+          "strategy",
+          "symbol",
+          "timeframe",
+          "bars_count",
+          "funding_count",
+          "walk_forward",
+          "stress_scenarios",
+          "promotion_gate_passed",
+          "gate_reasons"
+        ],
+        "title": "CryptoValidateJobResult",
+        "type": "object"
+      },
+      "CryptoValidateParams": {
+        "properties": {
+          "max_leverage": {
+            "default": 1.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 2.0,
+            "title": "Max Leverage",
+            "type": "number"
+          },
+          "n_folds": {
+            "default": 3,
+            "maximum": 6.0,
+            "minimum": 2.0,
+            "title": "N Folds",
+            "type": "integer"
+          },
+          "risk_pct": {
+            "default": 0.5,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Risk Pct",
+            "type": "number"
+          },
+          "spec": {
+            "minLength": 1,
+            "title": "Spec",
+            "type": "string"
+          },
+          "start_equity": {
+            "default": 10000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Start Equity",
+            "type": "number"
+          },
+          "symbol": {
+            "default": "BTCUSDT",
+            "enum": [
+              "BTCUSDT",
+              "ETHUSDT"
+            ],
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "title": "CryptoValidateParams",
+        "type": "object"
+      },
+      "CryptoWalkForwardFold": {
+        "additionalProperties": false,
+        "description": "Out-of-sample performance metrics for a single chronological walk-forward fold.",
+        "properties": {
+          "beats_benchmark": {
+            "title": "Beats Benchmark",
+            "type": "boolean"
+          },
+          "benchmark_return_pct": {
+            "title": "Benchmark Return Pct",
+            "type": "number"
+          },
+          "expectancy_r": {
+            "title": "Expectancy R",
+            "type": "number"
+          },
+          "fold_index": {
+            "minimum": 1.0,
+            "title": "Fold Index",
+            "type": "integer"
+          },
+          "max_drawdown_pct": {
+            "minimum": 0.0,
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "net_pnl": {
+            "title": "Net Pnl",
+            "type": "number"
+          },
+          "oos_bars": {
+            "minimum": 1.0,
+            "title": "Oos Bars",
+            "type": "integer"
+          },
+          "oos_end": {
+            "format": "date-time",
+            "title": "Oos End",
+            "type": "string"
+          },
+          "oos_start": {
+            "format": "date-time",
+            "title": "Oos Start",
+            "type": "string"
+          },
+          "return_pct": {
+            "title": "Return Pct",
+            "type": "number"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "total_fees": {
+            "minimum": 0.0,
+            "title": "Total Fees",
+            "type": "number"
+          },
+          "total_funding_pnl": {
+            "title": "Total Funding Pnl",
+            "type": "number"
+          },
+          "trades": {
+            "minimum": 0.0,
+            "title": "Trades",
+            "type": "integer"
+          },
+          "win_rate_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Win Rate Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "fold_index",
+          "oos_start",
+          "oos_end",
+          "oos_bars",
+          "trades",
+          "net_pnl",
+          "return_pct",
+          "sharpe",
+          "max_drawdown_pct",
+          "win_rate_pct",
+          "expectancy_r",
+          "total_fees",
+          "total_funding_pnl",
+          "benchmark_return_pct",
+          "beats_benchmark"
+        ],
+        "title": "CryptoWalkForwardFold",
+        "type": "object"
+      },
+      "CryptoWalkForwardResult": {
+        "additionalProperties": false,
+        "description": "Aggregated out-of-sample walk-forward results across all folds.",
+        "properties": {
+          "folds": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoWalkForwardFold"
+            },
+            "title": "Folds",
+            "type": "array"
+          },
+          "monte_carlo": {
+            "$ref": "#/components/schemas/CryptoMonteCarloBand"
+          },
+          "oos_expectancy_r": {
+            "title": "Oos Expectancy R",
+            "type": "number"
+          },
+          "oos_max_drawdown_pct": {
+            "minimum": 0.0,
+            "title": "Oos Max Drawdown Pct",
+            "type": "number"
+          },
+          "oos_net_pnl": {
+            "title": "Oos Net Pnl",
+            "type": "number"
+          },
+          "oos_return_pct": {
+            "title": "Oos Return Pct",
+            "type": "number"
+          },
+          "oos_win_rate_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Oos Win Rate Pct",
+            "type": "number"
+          },
+          "positive_folds": {
+            "minimum": 0.0,
+            "title": "Positive Folds",
+            "type": "integer"
+          },
+          "total_oos_trades": {
+            "minimum": 0.0,
+            "title": "Total Oos Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "folds",
+          "total_oos_trades",
+          "oos_net_pnl",
+          "oos_return_pct",
+          "oos_expectancy_r",
+          "oos_win_rate_pct",
+          "oos_max_drawdown_pct",
+          "positive_folds",
+          "monte_carlo"
+        ],
+        "title": "CryptoWalkForwardResult",
         "type": "object"
       },
       "DashboardPreferences": {
@@ -3395,7 +3917,8 @@
               "crypto_fetch",
               "crypto_backtest",
               "crypto_funding_capture",
-              "crypto_run_step"
+              "crypto_run_step",
+              "crypto_validate"
             ],
             "title": "Kind",
             "type": "string"
@@ -3435,6 +3958,7 @@
                     "crypto_fetch": "#/components/schemas/CryptoFetchResult",
                     "crypto_funding_capture": "#/components/schemas/CryptoFundingCaptureJobResult",
                     "crypto_run_step": "#/components/schemas/CryptoRunStepResult",
+                    "crypto_validate": "#/components/schemas/CryptoValidateJobResult",
                     "data_fetch": "#/components/schemas/DataFetchResult",
                     "data_import": "#/components/schemas/DataImportResult",
                     "intelligence_refresh": "#/components/schemas/IntelligenceRefreshResult",
@@ -3477,6 +4001,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/CryptoRunStepResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CryptoValidateJobResult"
                   }
                 ]
               },
@@ -7475,6 +8002,141 @@
         "summary": "Clear Crypto Kill Switch"
       }
     },
+    "/api/crypto/positions/flatten": {
+      "post": {
+        "description": "Cancel all open Gate.io testnet orders/stops and close all open futures positions.",
+        "operationId": "flatten_crypto_positions_api_crypto_positions_flatten_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoFlattenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Flatten Crypto Positions"
+      }
+    },
+    "/api/crypto/positions/{symbol}/close": {
+      "post": {
+        "description": "Cancel open orders/stops and close a single Gate.io testnet futures position.",
+        "operationId": "close_crypto_position_api_crypto_positions__symbol__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoClosePositionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Crypto Position"
+      }
+    },
     "/api/crypto/preflight": {
       "post": {
         "description": "Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions).",
@@ -7665,6 +8327,79 @@
           }
         },
         "summary": "Stream Crypto Ticks"
+      }
+    },
+    "/api/crypto/validate": {
+      "post": {
+        "description": "Queue a walk-forward, Monte Carlo, and red-team stress validation job.",
+        "operationId": "start_crypto_validate_api_crypto_validate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CryptoValidateParams"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Crypto Validate"
       }
     },
     "/api/ctrader/account": {
@@ -8563,6 +9298,7 @@
                     "crypto_fetch": "#/components/schemas/CryptoFetchJob",
                     "crypto_funding_capture": "#/components/schemas/CryptoFundingCaptureJob",
                     "crypto_run_step": "#/components/schemas/CryptoRunStepJob",
+                    "crypto_validate": "#/components/schemas/CryptoValidateJob",
                     "data_fetch": "#/components/schemas/DataFetchJob",
                     "data_import": "#/components/schemas/DataImportJob",
                     "intelligence_refresh": "#/components/schemas/IntelligenceRefreshJob",
@@ -8605,6 +9341,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/CryptoRunStepJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CryptoValidateJob"
                   }
                 ],
                 "title": "Body"

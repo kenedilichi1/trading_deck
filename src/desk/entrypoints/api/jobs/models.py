@@ -11,6 +11,10 @@ from pydantic import BaseModel, Field, JsonValue, model_validator
 from desk.entrypoints.api.spec_views import SpecFileView
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, INSTRUMENTS
 from desk.market_data.infrastructure.csv_source import CsvFormat
+from desk.research.domain.crypto_validation import (
+    CryptoStressScenarioResult,
+    CryptoWalkForwardResult,
+)
 from desk.research.domain.result import Metrics
 
 _SAFE_BATCH_ID: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -27,6 +31,7 @@ JobKind = Literal[
     "crypto_backtest",
     "crypto_funding_capture",
     "crypto_run_step",
+    "crypto_validate",
 ]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 
@@ -224,6 +229,20 @@ class CryptoRunStepJob(BaseModel):
     params: CryptoRunStepParams
 
 
+class CryptoValidateParams(BaseModel):
+    spec: str = Field(min_length=1)
+    symbol: Literal["BTCUSDT", "ETHUSDT"] = "BTCUSDT"
+    start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
+    risk_pct: float = Field(default=0.5, gt=0, le=1.0, allow_inf_nan=False)
+    max_leverage: float = Field(default=1.0, gt=0, le=2.0, allow_inf_nan=False)
+    n_folds: int = Field(default=3, ge=2, le=6)
+
+
+class CryptoValidateJob(BaseModel):
+    kind: Literal["crypto_validate"]
+    params: CryptoValidateParams
+
+
 JobRequest = Annotated[
     DataFetchJob
     | DataImportJob
@@ -235,7 +254,8 @@ JobRequest = Annotated[
     | CryptoFetchJob
     | CryptoBacktestJob
     | CryptoFundingCaptureJob
-    | CryptoRunStepJob,
+    | CryptoRunStepJob
+    | CryptoValidateJob,
     Field(discriminator="kind"),
 ]
 
@@ -397,6 +417,14 @@ class CryptoRunStepResult(BaseModel):
     halted: bool
     halt_reason: str | None
     warming_up: bool = False
+    position_action: Literal[
+        "none",
+        "hold",
+        "closed",
+        "dry_run_close",
+        "stop_tightened",
+        "dry_run_stop_tightened",
+    ] = "none"
     signal_found: bool
     signal_side: Literal["buy", "sell"] | None = None
     outcome: Literal["filled", "dry_run", "rejected", "emergency_closed"] | None = None
@@ -406,6 +434,19 @@ class CryptoRunStepResult(BaseModel):
     client_order_id: str | None = None
     reasons: list[str] = Field(default_factory=list)
     kill_switch_triggered: bool = False
+
+
+class CryptoValidateJobResult(BaseModel):
+    kind: Literal["crypto_validate"] = "crypto_validate"
+    strategy: str
+    symbol: str
+    timeframe: str
+    bars_count: int
+    funding_count: int
+    walk_forward: CryptoWalkForwardResult
+    stress_scenarios: list[CryptoStressScenarioResult]
+    promotion_gate_passed: bool
+    gate_reasons: list[str]
 
 
 JobResult = Annotated[
@@ -419,7 +460,8 @@ JobResult = Annotated[
     | CryptoFetchResult
     | CryptoBacktestJobResult
     | CryptoFundingCaptureJobResult
-    | CryptoRunStepResult,
+    | CryptoRunStepResult
+    | CryptoValidateJobResult,
     Field(discriminator="kind"),
 ]
 
@@ -438,6 +480,7 @@ class JobOutcome:
         | CryptoBacktestJobResult
         | CryptoFundingCaptureJobResult
         | CryptoRunStepResult
+        | CryptoValidateJobResult
     )
     failure: str | None  # the job ends `failed` with this reason, but keeps its result
 

@@ -4,15 +4,17 @@ import {
   Button,
   Card,
   Group,
+  List,
   SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
+  Table,
   Tabs,
   Text,
   Title,
 } from "@mantine/core";
-import { IconAlertTriangle, IconPlayerPlay } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconPlayerPlay } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { Stat } from "@/components/ui/Layout";
@@ -23,12 +25,23 @@ import type {
   CryptoFundingCaptureSymbol,
   CryptoFundingCaptureTimeframe,
   CryptoStrategyView,
+  CryptoValidateJobResult,
 } from "@/types/crypto";
 
 const PERP_SYMBOLS: readonly CryptoFundingCaptureSymbol[] = ["BTCUSDT", "ETHUSDT"];
 const FUNDING_TIMEFRAMES: readonly CryptoFundingCaptureTimeframe[] = ["H4", "H1"];
+const VALIDATION_FOLDS = ["2", "3", "4"] as const;
+type ValidationFoldOption = (typeof VALIDATION_FOLDS)[number];
 const POLL_INTERVAL_MS = 500;
 const MAX_POLL_ATTEMPTS = 60;
+
+function isPerpSymbol(value: string): value is CryptoFundingCaptureSymbol {
+  return value === "BTCUSDT" || value === "ETHUSDT";
+}
+
+function isValidationFold(value: string): value is ValidationFoldOption {
+  return value === "2" || value === "3" || value === "4";
+}
 
 function isTerminal(status: Job["status"]): boolean {
   return status === "done" || status === "failed" || status === "cancelled";
@@ -54,9 +67,27 @@ function isCryptoFundingCaptureResult(
   );
 }
 
+function isCryptoValidateResult(result: unknown): result is CryptoValidateJobResult {
+  return (
+    result !== null &&
+    typeof result === "object" &&
+    "kind" in result &&
+    (result as { kind?: unknown }).kind === "crypto_validate"
+  );
+}
+
 function formatSignedPct(value: number, decimals = 2): string {
   const sign = value > 0 ? "+" : "";
   return `${sign}${value.toFixed(decimals)}%`;
+}
+
+function formatSignedR(value: number, decimals = 2): string {
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(decimals)}R`;
+}
+
+function formatWindow(startIso: string, endIso: string): string {
+  return `${startIso.slice(0, 10)} → ${endIso.slice(0, 10)}`;
 }
 
 function formatPct(value: number, decimals = 1): string {
@@ -136,6 +167,21 @@ export function CryptoBacktestCard({
   const [fcError, setFcError] = useState<string | null>(null);
   const [fcResult, setFcResult] = useState<CryptoFundingCaptureJobResult | null>(null);
 
+  // Walk-Forward & Stress validation state
+  const [valSelectedSpec, setValSelectedSpec] = useState<string>(
+    () => validStrategies[0]?.path ?? "",
+  );
+  const valEffectiveSpec = validStrategies.some(
+    (s) => s.path === valSelectedSpec,
+  )
+    ? valSelectedSpec
+    : (validStrategies[0]?.path ?? "");
+  const [valSymbol, setValSymbol] = useState<CryptoFundingCaptureSymbol>("BTCUSDT");
+  const [valFolds, setValFolds] = useState<ValidationFoldOption>("3");
+  const [valRunning, setValRunning] = useState(false);
+  const [valError, setValError] = useState<string | null>(null);
+  const [valResult, setValResult] = useState<CryptoValidateJobResult | null>(null);
+
   const handleRunBacktest = async () => {
     if (!effectiveSpec) return;
     setBtRunning(true);
@@ -209,6 +255,44 @@ export function CryptoBacktestCard({
     }
   };
 
+  const handleRunValidate = async () => {
+    if (!valEffectiveSpec) return;
+    setValRunning(true);
+    setValError(null);
+    try {
+      const submitted = await api.runCryptoValidate({
+        spec: valEffectiveSpec,
+        symbol: valSymbol,
+        n_folds: Number(valFolds),
+      });
+      const finalJob = await pollUntilTerminal(
+        submitted,
+        () => mountedRef.current,
+      );
+      if (!mountedRef.current) return;
+      if (!isTerminal(finalJob.status)) {
+        setValResult(null);
+        setValError(
+          `Validation timed out while still ${finalJob.status} (job ${finalJob.id}). Check Results → Activity for progress.`,
+        );
+      } else if (finalJob.status === "failed" || finalJob.status === "cancelled") {
+        setValResult(null);
+        setValError(finalJob.error ?? `Validation ${finalJob.status}.`);
+      } else if (isCryptoValidateResult(finalJob.result)) {
+        setValResult(finalJob.result);
+      } else {
+        setValResult(null);
+        setValError("Validation finished without a crypto validation result.");
+      }
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setValResult(null);
+      setValError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mountedRef.current) setValRunning(false);
+    }
+  };
+
   return (
     <Card data-testid="crypto-backtest-card">
       <Stack gap="md">
@@ -224,6 +308,7 @@ export function CryptoBacktestCard({
           <Tabs.List>
             <Tabs.Tab value="directional">Strategies A &amp; C</Tabs.Tab>
             <Tabs.Tab value="funding">Strategy B (Funding Capture)</Tabs.Tab>
+            <Tabs.Tab value="validate">Walk-Forward &amp; Stress</Tabs.Tab>
           </Tabs.List>
 
           <Tabs.Panel value="directional" pt="md">
@@ -432,6 +517,265 @@ export function CryptoBacktestCard({
                       hint={`Sharpe ${fcResult.benchmark_sharpe.toFixed(2)}`}
                     />
                   </SimpleGrid>
+                </Stack>
+              )}
+            </Stack>
+          </Tabs.Panel>
+
+          <Tabs.Panel value="validate" pt="md">
+            <Stack gap="md">
+              <Group gap="sm" align="flex-end" wrap="wrap">
+                <Select
+                  label="Strategy"
+                  aria-label="Validation strategy"
+                  size="sm"
+                  w={240}
+                  value={valEffectiveSpec}
+                  onChange={(val) => {
+                    if (val !== null) setValSelectedSpec(val);
+                  }}
+                  data={validStrategies.map((s) => ({
+                    value: s.path,
+                    label: s.name,
+                  }))}
+                  disabled={validStrategies.length === 0}
+                />
+                <Stack gap={4}>
+                  <Text size="xs" fw={500}>
+                    Symbol
+                  </Text>
+                  <SegmentedControl
+                    size="xs"
+                    aria-label="Validation symbol"
+                    value={valSymbol}
+                    onChange={(v) => {
+                      if (isPerpSymbol(v)) setValSymbol(v);
+                    }}
+                    data={PERP_SYMBOLS.map((s) => ({ label: s, value: s }))}
+                  />
+                </Stack>
+                <Stack gap={4}>
+                  <Text size="xs" fw={500}>
+                    Folds
+                  </Text>
+                  <SegmentedControl
+                    size="xs"
+                    aria-label="Walk-forward folds"
+                    value={valFolds}
+                    onChange={(v) => {
+                      if (isValidationFold(v)) setValFolds(v);
+                    }}
+                    data={VALIDATION_FOLDS.map((f) => ({ label: f, value: f }))}
+                  />
+                </Stack>
+                <Button
+                  size="sm"
+                  leftSection={<IconPlayerPlay size={16} />}
+                  loading={valRunning}
+                  disabled={!hasSession || !valEffectiveSpec || valRunning}
+                  onClick={() => {
+                    void handleRunValidate();
+                  }}
+                >
+                  Run Walk-Forward &amp; Stress
+                </Button>
+              </Group>
+
+              {valError && (
+                <Alert
+                  color="red"
+                  variant="light"
+                  role="alert"
+                  icon={<IconAlertTriangle size={16} />}
+                >
+                  {valError}
+                </Alert>
+              )}
+
+              {valResult && (
+                <Stack gap="md" data-testid="crypto-validate-result">
+                  <Group justify="space-between" wrap="wrap" gap="xs">
+                    <Text size="sm" fw={600}>
+                      {valResult.strategy} · {valResult.symbol} (
+                      {valResult.timeframe})
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {valResult.bars_count} bars · {valResult.funding_count}{" "}
+                      funding intervals
+                    </Text>
+                  </Group>
+                  <Alert
+                    color={valResult.promotion_gate_passed ? "teal" : "red"}
+                    variant="light"
+                    icon={
+                      valResult.promotion_gate_passed ? (
+                        <IconCheck size={16} />
+                      ) : (
+                        <IconAlertTriangle size={16} />
+                      )
+                    }
+                    title={
+                      valResult.promotion_gate_passed
+                        ? "Promotion gate passed"
+                        : "Promotion gate failed"
+                    }
+                  >
+                    {valResult.gate_reasons.length > 0 && (
+                      <List size="sm" spacing={2}>
+                        {valResult.gate_reasons.map((reason, idx) => (
+                          <List.Item key={`${reason}-${idx}`}>
+                            {reason}
+                          </List.Item>
+                        ))}
+                      </List>
+                    )}
+                  </Alert>
+
+                  <SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="md">
+                    <Stat
+                      label="OOS Return"
+                      value={formatSignedPct(valResult.walk_forward.oos_return_pct)}
+                    />
+                    <Stat
+                      label="OOS Expectancy (R)"
+                      value={formatSignedR(valResult.walk_forward.oos_expectancy_r)}
+                    />
+                    <Stat
+                      label="Positive Folds"
+                      value={`${valResult.walk_forward.positive_folds}/${valResult.walk_forward.folds.length}`}
+                    />
+                    <Stat
+                      label="MC p05 Expectancy (R)"
+                      value={formatSignedR(
+                        valResult.walk_forward.monte_carlo.p05_expectancy_r,
+                      )}
+                    />
+                    <Stat
+                      label="MC p95 Drawdown"
+                      value={formatPct(
+                        valResult.walk_forward.monte_carlo.p95_max_drawdown_pct,
+                        2,
+                      )}
+                    />
+                    <Stat
+                      label="OOS Trades"
+                      value={String(valResult.walk_forward.total_oos_trades)}
+                    />
+                  </SimpleGrid>
+
+                  <Stack gap="xs">
+                    <Text size="sm" fw={600}>
+                      Walk-Forward Folds
+                    </Text>
+                    <Table.ScrollContainer minWidth={720}>
+                      <Table striped highlightOnHover verticalSpacing="xs">
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>Fold</Table.Th>
+                            <Table.Th>OOS Window</Table.Th>
+                            <Table.Th ta="right">Trades</Table.Th>
+                            <Table.Th ta="right">Return</Table.Th>
+                            <Table.Th ta="right">BTC Bench</Table.Th>
+                            <Table.Th ta="right">Expectancy R</Table.Th>
+                            <Table.Th ta="right">Max DD</Table.Th>
+                            <Table.Th ta="center">Beat BTC</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {valResult.walk_forward.folds.map((fold) => (
+                            <Table.Tr key={fold.fold_index}>
+                              <Table.Td fw={600}>#{fold.fold_index}</Table.Td>
+                              <Table.Td>
+                                {formatWindow(fold.oos_start, fold.oos_end)}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {fold.trades}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatSignedPct(fold.return_pct)}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatSignedPct(fold.benchmark_return_pct)}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatSignedR(fold.expectancy_r)}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatPct(fold.max_drawdown_pct, 2)}
+                              </Table.Td>
+                              <Table.Td ta="center">
+                                <Badge
+                                  size="sm"
+                                  variant="light"
+                                  color={fold.beats_benchmark ? "teal" : "gray"}
+                                >
+                                  {fold.beats_benchmark ? "Yes" : "No"}
+                                </Badge>
+                              </Table.Td>
+                            </Table.Tr>
+                          ))}
+                        </Table.Tbody>
+                      </Table>
+                    </Table.ScrollContainer>
+                  </Stack>
+
+                  <Stack gap="xs">
+                    <Text size="sm" fw={600}>
+                      Red-Team Stress Scenarios
+                    </Text>
+                    <Table.ScrollContainer minWidth={720}>
+                      <Table striped highlightOnHover verticalSpacing="xs">
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>Scenario</Table.Th>
+                            <Table.Th ta="right">Taker Fee</Table.Th>
+                            <Table.Th ta="right">Slippage</Table.Th>
+                            <Table.Th ta="right">Funding ×</Table.Th>
+                            <Table.Th ta="right">Net PnL</Table.Th>
+                            <Table.Th ta="right">Return</Table.Th>
+                            <Table.Th ta="right">Max DD</Table.Th>
+                            <Table.Th ta="center">Survives</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {valResult.stress_scenarios.map((scenario) => (
+                            <Table.Tr key={scenario.name}>
+                              <Table.Td fw={600}>
+                                {scenario.label || scenario.name}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {scenario.taker_fee_bps} bps
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {scenario.slippage_bps} bps
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {scenario.adverse_funding_multiplier}×
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatUsd(scenario.net_pnl, true)}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatSignedPct(scenario.return_pct)}
+                              </Table.Td>
+                              <Table.Td ta="right" className="num">
+                                {formatPct(scenario.max_drawdown_pct, 2)}
+                              </Table.Td>
+                              <Table.Td ta="center">
+                                <Badge
+                                  size="sm"
+                                  variant="light"
+                                  color={scenario.survives ? "teal" : "red"}
+                                >
+                                  {scenario.survives ? "PASS" : "FAIL"}
+                                </Badge>
+                              </Table.Td>
+                            </Table.Tr>
+                          ))}
+                        </Table.Tbody>
+                      </Table>
+                    </Table.ScrollContainer>
+                  </Stack>
                 </Stack>
               )}
             </Stack>

@@ -49,6 +49,19 @@ export function activitySentence(job: Job, mode: AccountMode | null): string {
     if (r.halted) {
       return `Crypto cycle (${r.symbol}) halted: ${r.halt_reason ?? "kill switch"}`;
     }
+    if (r.position_action !== "none") {
+      const positionActionLabels: Record<
+        Exclude<typeof r.position_action, "none">,
+        string
+      > = {
+        closed: "position closed",
+        dry_run_close: "dry-run close",
+        stop_tightened: "stop tightened",
+        dry_run_stop_tightened: "dry-run stop tightened",
+        hold: "position hold",
+      };
+      return `Crypto cycle (${r.strategy} · ${r.symbol}) finished: ${positionActionLabels[r.position_action]}`;
+    }
     if (r.warming_up) {
       return `Crypto cycle (${r.strategy} · ${r.symbol}) warming up (${r.bars_evaluated} bars)`;
     }
@@ -60,6 +73,17 @@ export function activitySentence(job: Job, mode: AccountMode | null): string {
       ? ` (${r.signal_side.toUpperCase()} ${r.qty})`
       : "";
     return `Crypto cycle (${r.strategy} · ${r.symbol}) finished: ${outcomeLabel}${orderPart}`;
+  }
+  if (
+    job.kind === "crypto_validate" &&
+    job.result?.kind === "crypto_validate"
+  ) {
+    const r = job.result;
+    const wf = r.walk_forward;
+    const sign = wf.oos_return_pct > 0 ? "+" : "";
+    const ret = `${sign}${wf.oos_return_pct.toFixed(2)}%`;
+    const gate = r.promotion_gate_passed ? "gate passed" : "gate failed";
+    return `Crypto validation of ${r.strategy} (${r.symbol} ${r.timeframe}) finished: OOS ${ret}, ${gate}`;
   }
   if (job.status === "running") return `${name} is running…`;
   if (job.status === "failed") return `${name} stopped with an error`;

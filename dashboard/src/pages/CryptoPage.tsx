@@ -84,7 +84,10 @@ export function CryptoPage() {
           return (
             <Stack gap="lg">
               <CryptoStatusCard status={currentStatus} />
-              <CryptoAccountCard refreshKey={cycleRefreshKey} />
+              <CryptoAccountCard
+                refreshKey={cycleRefreshKey}
+                hasSession={hasSession}
+              />
               <CryptoRunStepCard
                 strategies={currentStatus.strategies}
                 hasSession={hasSession}

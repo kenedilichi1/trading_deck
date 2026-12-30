@@ -70,12 +70,24 @@ export function jobSummaryText(job: Job): string | null {
   if (job.result?.kind === "crypto_run_step") {
     const r = job.result;
     const modeLabel = r.execution_mode === "testnet" ? "testnet" : "dry-run";
+    const positionActionLabels: Record<
+      Exclude<typeof r.position_action, "none">,
+      string
+    > = {
+      closed: "position closed",
+      dry_run_close: "dry-run close",
+      stop_tightened: "stop tightened",
+      dry_run_stop_tightened: "dry-run stop tightened",
+      hold: "position hold",
+    };
     let detail: string;
     if (r.outcome === "emergency_closed") {
       const sidePart = r.signal_side ? `${r.signal_side.toUpperCase()} ` : "";
       detail = `emergency closed ${sidePart}${r.qty}`.trim();
     } else if (r.halted) {
       detail = `halted (${r.halt_reason ?? "kill switch"})`;
+    } else if (r.position_action !== "none") {
+      detail = positionActionLabels[r.position_action];
     } else if (r.warming_up) {
       detail = `warming up (${r.bars_evaluated} bars)`;
     } else if (!r.signal_found) {
@@ -86,6 +98,15 @@ export function jobSummaryText(job: Job): string | null {
       detail = `${outcomeLabel} ${sidePart}${r.qty}`.trim();
     }
     return `${r.strategy} · ${r.symbol} ${r.timeframe} (${modeLabel}) · ${detail}`;
+  }
+  if (job.result?.kind === "crypto_validate") {
+    const r = job.result;
+    const wf = r.walk_forward;
+    const sign = wf.oos_return_pct > 0 ? "+" : "";
+    const ret = `${sign}${wf.oos_return_pct.toFixed(2)}%`;
+    const tradesLabel = `${wf.total_oos_trades} ${wf.total_oos_trades === 1 ? "trade" : "trades"}`;
+    const gate = r.promotion_gate_passed ? "PASS" : "FAIL";
+    return `${r.strategy} · ${r.symbol} ${r.timeframe} · OOS ${ret} (${tradesLabel}) · Gate ${gate}`;
   }
   return null;
 }

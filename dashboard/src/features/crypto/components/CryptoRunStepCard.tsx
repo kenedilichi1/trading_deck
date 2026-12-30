@@ -70,6 +70,21 @@ function outcomeBadge(result: CryptoRunStepResult): {
     return { label: "EMERGENCY CLOSED", color: "red" };
   }
   if (result.halted) return { label: "HALTED", color: "red" };
+  if (result.position_action === "closed") {
+    return { label: "POSITION CLOSED", color: "teal" };
+  }
+  if (result.position_action === "dry_run_close") {
+    return { label: "DRY RUN CLOSE", color: "cyan" };
+  }
+  if (result.position_action === "stop_tightened") {
+    return { label: "STOP TIGHTENED", color: "teal" };
+  }
+  if (result.position_action === "dry_run_stop_tightened") {
+    return { label: "DRY RUN STOP TIGHTENED", color: "cyan" };
+  }
+  if (result.position_action === "hold") {
+    return { label: "POSITION HELD", color: "gray" };
+  }
   if (result.outcome === "filled") return { label: "FILLED", color: "teal" };
   if (result.outcome === "dry_run") return { label: "DRY RUN", color: "cyan" };
   if (result.outcome === "rejected") {
