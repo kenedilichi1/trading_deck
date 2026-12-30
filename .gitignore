@@ -18,6 +18,7 @@ reports/
 # Secrets and local settings
 .env
 .env.*
+!.env.example
 .claude/settings.local.json
 
 # Frontend
