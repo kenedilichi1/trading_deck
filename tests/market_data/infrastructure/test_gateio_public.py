@@ -33,7 +33,7 @@ _T2 = 1767254400
 
 def test_base_urls() -> None:
     assert MAINNET_BASE_URL == "https://api.gateio.ws/api/v4"
-    assert TESTNET_BASE_URL == "https://fx-api-testnet.gateio.ws/api/v4"
+    assert TESTNET_BASE_URL == "https://api-testnet.gateapi.io/api/v4"
 
 
 def test_to_gate_symbol_maps_known_crypto_and_rejects_unknown() -> None:

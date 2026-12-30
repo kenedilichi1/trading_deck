@@ -1057,7 +1057,7 @@ def test_crypto_preflight_unconfigured_valid_withdrawal_and_live_mode(
         headers: dict[str, str],
         data: dict[str, Any] | None,
     ) -> dict[str, Any]:
-        assert url.startswith("https://fx-api-testnet.gateio.ws/api/v4")
+        assert url.startswith("https://api-testnet.gateapi.io/api/v4")
         return {
             "user": 123456,
             "currency": "USDT",

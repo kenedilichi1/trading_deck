@@ -22,7 +22,7 @@ from desk.market_data.domain.funding import FundingRate
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 
 MAINNET_BASE_URL: Final = "https://api.gateio.ws/api/v4"
-TESTNET_BASE_URL: Final = "https://fx-api-testnet.gateio.ws/api/v4"
+TESTNET_BASE_URL: Final = "https://api-testnet.gateapi.io/api/v4"
 _EPOCH_UTC: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _MAX_PAGE_LIMIT: Final = 200
 
