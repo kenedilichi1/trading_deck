@@ -32,6 +32,11 @@ from desk.entrypoints.runners.env import read_dotenv
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, MarketKind
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.market_data.infrastructure.gateio_public import (
+    GateCategory,
+    GateMarketDataError,
+    GatePublicMarketData,
+)
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.market_data.infrastructure.read_models import BarView
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
@@ -146,6 +151,8 @@ class CryptoBarsResponse(BaseModel):
     symbol: str
     timeframe: str
     digits: int
+    source: Literal["live", "stored"] = "stored"
+    warning: str | None = None
     count: int
     bars: list[BarView]
 
@@ -365,6 +372,7 @@ def crypto_router(
     jobs: JobManager,
     write: Callable[..., None],
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy,
+    gateio_factory: Callable[[], GatePublicMarketData] = GatePublicMarketData,
     gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None,
     env_path: Path = REPO_ROOT / ".env",
 ) -> APIRouter:
@@ -444,17 +452,40 @@ def crypto_router(
         symbol: str = "BTCUSDT",
         timeframe: Literal["M15", "H1", "H4", "D1"] = "H4",
         limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+        source: Literal["stored", "live"] = "stored",
     ) -> CryptoBarsResponse:
         sym = symbol.strip().upper()
         inst = CRYPTO_INSTRUMENTS.get(sym)
         if inst is None:
             raise HTTPException(status_code=422, detail=f"unknown crypto symbol {symbol!r}")
-        frame = bar_store.read(sym, Timeframe(timeframe)).tail(limit)
+
+        tf = Timeframe(timeframe)
+        actual_source: Literal["live", "stored"] = source
+        warning: str | None = None
+
+        if source == "live":
+            category: GateCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
+            try:
+                frame = gateio_factory().fetch_klines(
+                    sym, tf, limit=min(limit, 1000), category=category
+                )
+            except GateMarketDataError as exc:
+                actual_source = "stored"
+                frame = bar_store.read(sym, tf).tail(limit)
+                if frame.empty:
+                    warning = f"Live Gate.io feed unavailable ({exc})."
+                else:
+                    warning = f"Live Gate.io feed unavailable ({exc}); showing stored bars."
+        else:
+            frame = bar_store.read(sym, tf).tail(limit)
+
         if frame.empty:
             return CryptoBarsResponse(
                 symbol=sym,
                 timeframe=timeframe,
                 digits=inst.digits,
+                source=actual_source,
+                warning=warning,
                 count=0,
                 bars=[],
             )
@@ -482,6 +513,8 @@ def crypto_router(
             symbol=sym,
             timeframe=timeframe,
             digits=digits,
+            source=actual_source,
+            warning=warning,
             count=len(bars),
             bars=bars,
         )

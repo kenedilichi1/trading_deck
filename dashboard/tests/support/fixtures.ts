@@ -443,6 +443,8 @@ export const cryptoBarsBtc: CryptoBarsResponse = {
   timeframe: "H4",
   digits: 2,
   count: 3,
+  source: "live",
+  warning: null,
   bars: [
     {
       time: "2024-01-04T16:00:00Z",
@@ -476,6 +478,8 @@ export const cryptoBarsEth: CryptoBarsResponse = {
   timeframe: "H1",
   digits: 2,
   count: 2,
+  source: "live",
+  warning: null,
   bars: [
     {
       time: "2024-01-04T23:00:00Z",

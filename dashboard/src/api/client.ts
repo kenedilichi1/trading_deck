@@ -3,6 +3,7 @@ import type { ChartBarsQuery, LiveTimeframe, LiveChartView, ChartBarsView } from
 import type {
   CryptoBacktestParams,
   CryptoBarsResponse,
+  CryptoBarsSource,
   CryptoFetchParams,
   CryptoFetchTimeframe,
   CryptoFundingCaptureParams,
@@ -174,9 +175,14 @@ export const api = {
   cryptoStatus: () => request<CryptoStatusResponse>("/api/crypto/status"),
   cryptoFunding: (symbol: string, limit = 50) =>
     request<CryptoFundingResponse>(withQuery("/api/crypto/funding", { symbol, limit })),
-  cryptoBars: (symbol: string, timeframe: CryptoFetchTimeframe = "H4", limit = 500) =>
+  cryptoBars: (
+    symbol: string,
+    timeframe: CryptoFetchTimeframe = "H4",
+    limit = 500,
+    source: CryptoBarsSource = "stored",
+  ) =>
     request<CryptoBarsResponse>(
-      withQuery("/api/crypto/bars", { symbol, timeframe, limit }),
+      withQuery("/api/crypto/bars", { symbol, timeframe, limit, source }),
     ),
   cryptoJournal: (
     params: { limit?: number; outcome?: CryptoJournalOutcome; symbol?: string } = {},

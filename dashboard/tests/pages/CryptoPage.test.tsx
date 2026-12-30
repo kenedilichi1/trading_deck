@@ -28,10 +28,16 @@ function cryptoRoutes(overrides: Record<string, unknown> = {}) {
     "GET /api/crypto/bars": (call: { url: URL }) => {
       const sym = call.url.searchParams.get("symbol") ?? "BTCUSDT";
       const tf = call.url.searchParams.get("timeframe") ?? "H4";
+      const source =
+        call.url.searchParams.get("source") === "stored" ? "stored" : "live";
       if (sym === "ETHUSDT") {
-        return { body: { ...fx.cryptoBarsEth, symbol: sym, timeframe: tf } };
+        return {
+          body: { ...fx.cryptoBarsEth, symbol: sym, timeframe: tf, source },
+        };
       }
-      return { body: { ...fx.cryptoBarsBtc, symbol: sym, timeframe: tf } };
+      return {
+        body: { ...fx.cryptoBarsBtc, symbol: sym, timeframe: tf, source },
+      };
     },
     "GET /api/crypto/journal": (call: { url: URL }) => {
       const outcome = call.url.searchParams.get("outcome");
@@ -516,18 +522,35 @@ describe("CryptoPage", () => {
     expect(pollCount).toBeGreaterThanOrEqual(2);
   });
 
-  it("renders stored crypto candles and switches symbol and timeframe", async () => {
+  it("loads live crypto candles by default with LIVE badge and switches symbol and timeframe", async () => {
     const user = userEvent.setup();
     const calls = mockApi(cryptoRoutes());
     renderAt(<App />, "/crypto");
 
     const chartCard = await screen.findByTestId("crypto-bars-chart-card");
     expect(await within(chartCard).findByText("BTCUSDT · H4")).toBeInTheDocument();
-    expect(within(chartCard).getByText("3 bars")).toBeInTheDocument();
+    expect(
+      within(chartCard).getByText(
+        /Live Gate\.io candles \(auto-refreshing every 5s\) for perpetual and spot pairs\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(within(chartCard).getByText("LIVE · Gate.io")).toBeInTheDocument();
+    expect(within(chartCard).getByText(/3 bars/)).toBeInTheDocument();
+    expect(within(chartCard).getByText(/5 Jan 00:00 UTC/)).toBeInTheDocument();
     expect(
       within(chartCard).getByRole("img", { name: "BTCUSDT H4 candlestick chart" }),
     ).toBeInTheDocument();
     expect(drawn.series.some((s) => s.kind === "candlestick" && s.data.length === 3)).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "GET" &&
+          c.url.pathname === "/api/crypto/bars" &&
+          c.url.searchParams.get("symbol") === "BTCUSDT" &&
+          c.url.searchParams.get("timeframe") === "H4" &&
+          c.url.searchParams.get("source") === "live",
+      ),
+    ).toBe(true);
 
     await user.click(within(chartCard).getByText("ETHUSDT"));
     await user.click(within(chartCard).getByText("H1"));
@@ -539,37 +562,72 @@ describe("CryptoPage", () => {
             c.method === "GET" &&
             c.url.pathname === "/api/crypto/bars" &&
             c.url.searchParams.get("symbol") === "ETHUSDT" &&
-            c.url.searchParams.get("timeframe") === "H1",
+            c.url.searchParams.get("timeframe") === "H1" &&
+            c.url.searchParams.get("source") === "live",
         ),
       ).toBe(true);
     });
 
     expect(await within(chartCard).findByText("ETHUSDT · H1")).toBeInTheDocument();
-    expect(within(chartCard).getByText("2 bars")).toBeInTheDocument();
+    expect(within(chartCard).getByText(/2 bars/)).toBeInTheDocument();
     expect(
       within(chartCard).getByRole("img", { name: "ETHUSDT H1 candlestick chart" }),
     ).toBeInTheDocument();
   });
 
-  it("renders empty state when no crypto bars are stored and reloads after Gate.io fetch", async () => {
+  it("loads live M15 candles immediately when M15 timeframe is selected", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+    await within(chartCard).findByText("BTCUSDT · H4");
+
+    await user.click(within(chartCard).getByText("M15"));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "GET" &&
+            c.url.pathname === "/api/crypto/bars" &&
+            c.url.searchParams.get("symbol") === "BTCUSDT" &&
+            c.url.searchParams.get("timeframe") === "M15" &&
+            c.url.searchParams.get("source") === "live",
+        ),
+      ).toBe(true);
+    });
+
+    expect(await within(chartCard).findByText("BTCUSDT · M15")).toBeInTheDocument();
+    expect(within(chartCard).getByText("LIVE · Gate.io")).toBeInTheDocument();
+    expect(
+      within(chartCard).getByRole("img", { name: "BTCUSDT M15 candlestick chart" }),
+    ).toBeInTheDocument();
+  });
+
+  it("switches to Stored mode with STORED badge, empty download hint, and reload after Gate.io fetch", async () => {
     const user = userEvent.setup();
     let submitted = false;
     let fetched = false;
     const calls = mockApi(
       cryptoRoutes({
-        "GET /api/crypto/bars": () => {
-          if (!fetched) {
+        "GET /api/crypto/bars": (call: { url: URL }) => {
+          const source =
+            call.url.searchParams.get("source") === "stored" ? "stored" : "live";
+          if (source === "stored" && !fetched) {
             return {
               body: {
                 symbol: "BTCUSDT",
                 timeframe: "H4",
                 digits: 2,
                 count: 0,
+                source: "stored",
+                warning: null,
                 bars: [],
               },
             };
           }
-          return { body: fx.cryptoBarsBtc };
+          return { body: { ...fx.cryptoBarsBtc, source } };
         },
         "POST /api/crypto/fetch": () => {
           submitted = true;
@@ -625,6 +683,26 @@ describe("CryptoPage", () => {
     renderAt(<App />, "/crypto");
 
     const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+    await within(chartCard).findByText("LIVE · Gate.io");
+
+    await user.click(within(chartCard).getByText("Stored"));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "GET" &&
+            c.url.pathname === "/api/crypto/bars" &&
+            c.url.searchParams.get("source") === "stored",
+        ),
+      ).toBe(true);
+    });
+
+    expect(
+      within(chartCard).getByText(
+        /Stored local Gate\.io OHLCV bars used for backtesting\./i,
+      ),
+    ).toBeInTheDocument();
     expect(
       await within(chartCard).findByText(
         /Fetch Gate\.io data below to download BTCUSDT H4 bars\./i,
@@ -635,10 +713,78 @@ describe("CryptoPage", () => {
     await user.click(within(fundingPanel).getByRole("button", { name: /Fetch Gate\.io data/i }));
 
     expect(await within(chartCard).findByText("BTCUSDT · H4")).toBeInTheDocument();
-    expect(within(chartCard).getByText("3 bars")).toBeInTheDocument();
+    expect(within(chartCard).getByText("STORED")).toBeInTheDocument();
+    expect(within(chartCard).getByText(/3 bars/)).toBeInTheDocument();
     expect(
-      calls.filter((c) => c.method === "GET" && c.url.pathname === "/api/crypto/bars").length,
+      calls.filter(
+        (c) =>
+          c.method === "GET" &&
+          c.url.pathname === "/api/crypto/bars" &&
+          c.url.searchParams.get("source") === "stored",
+      ).length,
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("displays empty live state, warning banner, and triggers reload when Refresh is clicked", async () => {
+    const user = userEvent.setup();
+    let modeResponse: "empty" | "warning" = "empty";
+    const calls = mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/bars": () => {
+          if (modeResponse === "empty") {
+            return {
+              body: {
+                symbol: "BTCUSDT",
+                timeframe: "H4",
+                digits: 2,
+                count: 0,
+                source: "live",
+                warning: null,
+                bars: [],
+              },
+            };
+          }
+          return {
+            body: {
+              ...fx.cryptoBarsBtc,
+              source: "stored",
+              warning: "Gate.io live feed unavailable; showing stored bars.",
+            },
+          };
+        },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+    expect(
+      await within(chartCard).findByText(
+        /No live bars returned for BTCUSDT H4/i,
+      ),
+    ).toBeInTheDocument();
+
+    modeResponse = "warning";
+    const initialCalls = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/bars",
+    ).length;
+
+    await user.click(
+      within(chartCard).getByRole("button", { name: /Refresh chart/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/bars",
+        ).length,
+      ).toBeGreaterThan(initialCalls);
+    });
+
+    const warningAlert = await within(chartCard).findByRole("status");
+    expect(warningAlert).toHaveTextContent(
+      /Gate\.io live feed unavailable; showing stored bars\./i,
+    );
+    expect(within(chartCard).getByText("STORED")).toBeInTheDocument();
   });
 
   it("renders crypto journal entries including emergency_closed with KILL badge and reasons", async () => {

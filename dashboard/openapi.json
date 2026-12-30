@@ -943,6 +943,15 @@
             "title": "Digits",
             "type": "integer"
           },
+          "source": {
+            "default": "stored",
+            "enum": [
+              "live",
+              "stored"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"
@@ -950,6 +959,17 @@
           "timeframe": {
             "title": "Timeframe",
             "type": "string"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
           }
         },
         "required": [
@@ -6583,6 +6603,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "enum": [
+                "stored",
+                "live"
+              ],
+              "title": "Source",
+              "type": "string"
             }
           }
         ],

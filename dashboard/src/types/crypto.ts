@@ -1,4 +1,5 @@
-import type { BarsView, KillSwitchState } from "@/types/api";
+import type { components } from "@/api/schema";
+import type { KillSwitchState } from "@/types/api";
 
 export type MarketScope = "all" | "forex" | "crypto";
 export type CryptoMode = "paper" | "testnet" | "live";
@@ -160,13 +161,10 @@ export interface CryptoFundingCaptureJobResult {
   beats_benchmark: boolean;
 }
 
-export interface CryptoBarsResponse {
-  symbol: string;
-  timeframe: string;
-  digits: number;
-  count: number;
-  bars: BarsView["bars"];
-}
+export type CryptoBarsSource =
+  components["schemas"]["CryptoBarsResponse"]["source"];
+
+export type CryptoBarsResponse = components["schemas"]["CryptoBarsResponse"];
 
 export type CryptoJournalOutcome =
   | "filled"

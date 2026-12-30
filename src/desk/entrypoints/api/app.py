@@ -516,6 +516,7 @@ def _install_job_routers(
             jobs=jobs,
             write=write,
             crypto_policy_loader=cfg.crypto_policy_loader,
+            gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
             gateio_preflight_factory=cfg.gateio_preflight_factory,
             env_path=cfg.env_path,
         )
