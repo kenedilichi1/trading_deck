@@ -1,7 +1,10 @@
+import asyncio
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
+import httpx
 import pandas as pd
 import pytest
 
@@ -10,11 +13,15 @@ from desk.market_data.domain.bars import BAR_COLUMNS, validate_bars
 from desk.market_data.infrastructure.gateio_public import (
     MAINNET_BASE_URL,
     TESTNET_BASE_URL,
+    CryptoTick,
     GateMarketDataError,
     GatePublicMarketData,
     parse_gate_funding_history,
     parse_gate_futures_candlesticks,
+    parse_gate_futures_ticker,
     parse_gate_spot_candlesticks,
+    parse_gate_spot_ticker,
+    stream_gate_ticks,
     to_gate_symbol,
 )
 
@@ -345,3 +352,390 @@ def test_fetch_funding_range_paginates_filters_and_guards() -> None:
             start=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
             end=datetime(2026, 1, 1, 8, 0, tzinfo=UTC),
         )
+
+
+# ---------------------------------------------------------------------------
+# 7. Real-time ticker parsers & fetch_ticker
+# ---------------------------------------------------------------------------
+
+
+def test_parse_gate_futures_ticker_valid_cur_time_fallback_and_blank_bid_ask() -> None:
+    now = datetime(2026, 1, 1, 0, 0, 5, tzinfo=UTC)
+
+    # With integer cur_time in epoch milliseconds
+    payload = [
+        {
+            "contract": "BTC_USDT",
+            "last": "95123.45",
+            "highest_bid": "95123.40",
+            "lowest_ask": "95123.50",
+            "cur_time": _T0 * 1000 + 500,
+        }
+    ]
+    tick = parse_gate_futures_ticker(payload, now=now)
+    assert tick == CryptoTick(
+        time=datetime(2026, 1, 1, 0, 0, 0, 500_000, tzinfo=UTC),
+        last=Decimal("95123.45"),
+        bid=Decimal("95123.40"),
+        ask=Decimal("95123.50"),
+    )
+    with pytest.raises(FrozenInstanceError):
+        tick.last = Decimal("1")  # type: ignore[misc]
+
+    # String cur_time also supported
+    tick_str_ts = parse_gate_futures_ticker(
+        [{"last": "95000", "cur_time": str(_T0 * 1000)}],
+        now=now,
+    )
+    assert tick_str_ts.time == datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+    assert tick_str_ts.bid is None
+    assert tick_str_ts.ask is None
+
+    # Missing cur_time falls back to now (normalized to UTC); blank bid/ask -> None
+    plus2 = timezone(timedelta(hours=2))
+    now_plus2 = datetime(2026, 1, 1, 2, 0, 5, tzinfo=plus2)
+    tick_fallback = parse_gate_futures_ticker(
+        [{"last": "95200.1", "highest_bid": "", "lowest_ask": "   "}],
+        now=now_plus2,
+    )
+    assert tick_fallback == CryptoTick(
+        time=datetime(2026, 1, 1, 0, 0, 5, tzinfo=UTC),
+        last=Decimal("95200.1"),
+        bid=None,
+        ask=None,
+    )
+
+
+def test_parse_gate_futures_ticker_fails_closed() -> None:
+    now = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+
+    bad_payloads: tuple[Any, ...] = (
+        {"last": "95000"},
+        None,
+        "bad",
+        [],
+        ["not-a-dict"],
+        [{}],
+        [{"last": None}],
+        [{"last": ""}],
+        [{"last": "not-a-number"}],
+        [{"last": True}],
+        [{"last": False}],
+        [{"last": "0"}],
+        [{"last": "-10.5"}],
+        [{"last": "NaN"}],
+        [{"last": "Infinity"}],
+        [{"last": "95000", "highest_bid": True}],
+        [{"last": "95000", "highest_bid": "-1"}],
+        [{"last": "95000", "highest_bid": "0"}],
+        [{"last": "95000", "highest_bid": "NaN"}],
+        [{"last": "95000", "lowest_ask": "bad"}],
+        [{"last": "95000", "cur_time": True}],
+        [{"last": "95000", "cur_time": "bad-ts"}],
+        [{"last": "95000", "cur_time": 10**20}],
+    )
+    for bad_payload in bad_payloads:
+        with pytest.raises(GateMarketDataError):
+            parse_gate_futures_ticker(bad_payload, now=now)
+
+    naive = datetime(2026, 1, 1, 0, 0)  # noqa: DTZ001
+    with pytest.raises(ValueError, match="timezone-aware"):
+        parse_gate_futures_ticker([{"last": "95000"}], now=naive)
+
+
+def test_parse_gate_spot_ticker_valid_and_blank_bid_ask() -> None:
+    plus2 = timezone(timedelta(hours=2))
+    now_plus2 = datetime(2026, 1, 1, 2, 0, 10, tzinfo=plus2)
+    expected_utc = datetime(2026, 1, 1, 0, 0, 10, tzinfo=UTC)
+
+    tick = parse_gate_spot_ticker(
+        [
+            {
+                "currency_pair": "ETH_USDT",
+                "last": "2500.75",
+                "highest_bid": "2500.70",
+                "lowest_ask": "2500.80",
+            }
+        ],
+        now=now_plus2,
+    )
+    assert tick == CryptoTick(
+        time=expected_utc,
+        last=Decimal("2500.75"),
+        bid=Decimal("2500.70"),
+        ask=Decimal("2500.80"),
+    )
+
+    tick_blank = parse_gate_spot_ticker(
+        [{"currency_pair": "ETH_USDT", "last": "2500.75", "highest_bid": "", "lowest_ask": None}],
+        now=expected_utc,
+    )
+    assert tick_blank == CryptoTick(
+        time=expected_utc,
+        last=Decimal("2500.75"),
+        bid=None,
+        ask=None,
+    )
+
+
+def test_parse_gate_spot_ticker_fails_closed() -> None:
+    now = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+
+    bad_payloads: tuple[Any, ...] = (
+        {"last": "2500"},
+        [],
+        [123],
+        [{}],
+        [{"last": ""}],
+        [{"last": True}],
+        [{"last": "0"}],
+        [{"last": "-5"}],
+        [{"last": "NaN"}],
+        [{"last": "2500", "highest_bid": "0"}],
+        [{"last": "2500", "lowest_ask": False}],
+        [{"last": "2500", "lowest_ask": "Infinity"}],
+    )
+    for bad_payload in bad_payloads:
+        with pytest.raises(GateMarketDataError):
+            parse_gate_spot_ticker(bad_payload, now=now)
+
+    naive = datetime(2026, 1, 1, 0, 0)  # noqa: DTZ001
+    with pytest.raises(ValueError, match="timezone-aware"):
+        parse_gate_spot_ticker([{"last": "2500"}], now=naive)
+
+
+def test_client_fetch_ticker_linear_and_spot_endpoints_and_params() -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+
+    def fake_get(url: str, params: dict[str, str | int]) -> Any:
+        calls.append((url, dict(params)))
+        if "/futures/" in url:
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "last": "95000.25",
+                    "highest_bid": "95000.20",
+                    "lowest_ask": "95000.30",
+                    "cur_time": _T0 * 1000,
+                }
+            ]
+        return [
+            {
+                "currency_pair": "ETH_USDT",
+                "last": "2500.50",
+                "highest_bid": "2500.40",
+                "lowest_ask": "2500.60",
+            }
+        ]
+
+    client = GatePublicMarketData(testnet=True, http_get=fake_get)
+    now = datetime(2026, 1, 1, 0, 1, 0, tzinfo=UTC)
+
+    perp_tick = client.fetch_ticker("BTCUSDT", category="linear", now=now)
+    assert calls[0] == (f"{TESTNET_BASE_URL}/futures/usdt/tickers", {"contract": "BTC_USDT"})
+    assert perp_tick == CryptoTick(
+        time=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC),
+        last=Decimal("95000.25"),
+        bid=Decimal("95000.20"),
+        ask=Decimal("95000.30"),
+    )
+
+    spot_tick = client.fetch_ticker("ETHUSDT_SPOT", category="spot", now=now)
+    assert calls[1] == (f"{TESTNET_BASE_URL}/spot/tickers", {"currency_pair": "ETH_USDT"})
+    assert spot_tick == CryptoTick(
+        time=now,
+        last=Decimal("2500.50"),
+        bid=Decimal("2500.40"),
+        ask=Decimal("2500.60"),
+    )
+
+    with pytest.raises(GateMarketDataError, match="unknown crypto symbol"):
+        client.fetch_ticker("EURUSD")
+
+
+# ---------------------------------------------------------------------------
+# 8. Async streaming helper (stream_gate_ticks)
+# ---------------------------------------------------------------------------
+
+
+def test_stream_gate_ticks_yields_ticks_recovers_from_503_and_stops_on_disconnect() -> None:
+    requests_seen: list[httpx.URL] = []
+    disconnected = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(request.url)
+        n = len(requests_seen)
+        if n == 1:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "contract": "BTC_USDT",
+                        "last": "95000.50",
+                        "highest_bid": "95000.40",
+                        "lowest_ask": "95000.60",
+                        "cur_time": _T0 * 1000,
+                    }
+                ],
+            )
+        if n == 2:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "contract": "BTC_USDT",
+                    "last": "95010.25",
+                    "highest_bid": "95010.10",
+                    "lowest_ask": "95010.30",
+                    "cur_time": (_T0 + 1) * 1000,
+                }
+            ],
+        )
+
+    async def _is_disconnected() -> bool:
+        return disconnected
+
+    async def _run() -> list[CryptoTick | GateMarketDataError]:
+        nonlocal disconnected
+        items: list[CryptoTick | GateMarketDataError] = []
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            async for item in stream_gate_ticks(
+                "BTCUSDT",
+                category="linear",
+                interval_seconds=0.0,
+                is_disconnected=_is_disconnected,
+                http_client=http_client,
+            ):
+                items.append(item)
+                if len(items) == 3:
+                    disconnected = True
+        return items
+
+    items = asyncio.run(_run())
+    assert len(items) == 3
+    assert len(requests_seen) == 3
+    assert str(requests_seen[0]) == f"{MAINNET_BASE_URL}/futures/usdt/tickers?contract=BTC_USDT"
+
+    assert isinstance(items[0], CryptoTick)
+    assert items[0].last == Decimal("95000.50")
+    assert items[0].bid == Decimal("95000.40")
+    assert items[0].ask == Decimal("95000.60")
+    assert items[0].time == datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+
+    assert isinstance(items[1], GateMarketDataError)
+    assert "503" in str(items[1])
+
+    assert isinstance(items[2], CryptoTick)
+    assert items[2].last == Decimal("95010.25")
+    assert items[2].time == datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC)
+
+
+def test_stream_gate_ticks_spot_and_immediate_disconnect() -> None:
+    requests_seen: list[httpx.URL] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(request.url)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "currency_pair": "ETH_USDT",
+                    "last": "2500.12",
+                    "highest_bid": "2500.10",
+                    "lowest_ask": "2500.15",
+                }
+            ],
+        )
+
+    async def _run_spot() -> list[CryptoTick | GateMarketDataError]:
+        disconnected = False
+
+        async def _is_disconnected() -> bool:
+            return disconnected
+
+        items: list[CryptoTick | GateMarketDataError] = []
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            async for item in stream_gate_ticks(
+                "ETHUSDT_SPOT",
+                category="spot",
+                interval_seconds=0.0,
+                is_disconnected=_is_disconnected,
+                http_client=http_client,
+            ):
+                items.append(item)
+                disconnected = True
+        return items
+
+    items = asyncio.run(_run_spot())
+    assert len(items) == 1
+    assert isinstance(items[0], CryptoTick)
+    assert items[0].last == Decimal("2500.12")
+    assert items[0].time.tzinfo == UTC
+    assert str(requests_seen[0]) == f"{MAINNET_BASE_URL}/spot/tickers?currency_pair=ETH_USDT"
+
+    # Immediate disconnect yields nothing and makes zero HTTP calls
+    requests_seen.clear()
+
+    async def _already_disconnected() -> bool:
+        return True
+
+    async def _run_already_disconnected() -> list[CryptoTick | GateMarketDataError]:
+        out: list[CryptoTick | GateMarketDataError] = []
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            async for item in stream_gate_ticks(
+                "ETHUSDT_SPOT",
+                category="spot",
+                interval_seconds=0.0,
+                is_disconnected=_already_disconnected,
+                http_client=http_client,
+            ):
+                out.append(item)
+        return out
+
+    assert asyncio.run(_run_already_disconnected()) == []
+    assert requests_seen == []
+
+
+def test_stream_gate_ticks_closes_owned_async_client_on_aclose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created_clients: list[httpx.AsyncClient] = []
+    real_async_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "contract": "BTC_USDT",
+                    "last": "95000.0",
+                    "highest_bid": "94999.5",
+                    "lowest_ask": "95000.5",
+                    "cur_time": 1767225600000,
+                }
+            ],
+        )
+
+    def _patched_async_client(*, timeout: float = 5.0) -> httpx.AsyncClient:
+        client = real_async_client(transport=httpx.MockTransport(handler), timeout=timeout)
+        created_clients.append(client)
+        return client
+
+    monkeypatch.setattr(httpx, "AsyncClient", _patched_async_client)
+
+    async def _run() -> CryptoTick | GateMarketDataError:
+        gen = stream_gate_ticks("BTCUSDT", category="linear", interval_seconds=0.0)
+        try:
+            return await anext(gen)
+        finally:
+            await gen.aclose()
+
+    first = asyncio.run(_run())
+    assert isinstance(first, CryptoTick)
+    assert len(created_clients) == 1
+    assert created_clients[0].is_closed is True

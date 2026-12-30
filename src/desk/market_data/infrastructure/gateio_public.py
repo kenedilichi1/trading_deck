@@ -5,8 +5,10 @@ public `/futures/usdt/candlesticks`, `/spot/candlesticks`, and
 `/futures/usdt/funding_rate` endpoints.
 """
 
+import asyncio
 import math
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final, Literal
@@ -46,6 +48,16 @@ _TIMEFRAME_DURATION: Final[dict[Timeframe, timedelta]] = {
 
 class GateMarketDataError(RuntimeError):
     """Raised when Gate.io returns an error response or malformed market-data payload."""
+
+
+@dataclass(frozen=True)
+class CryptoTick:
+    """Single real-time crypto ticker snapshot (UTC time, Decimal prices)."""
+
+    time: datetime
+    last: Decimal
+    bid: Decimal | None
+    ask: Decimal | None
 
 
 def to_gate_symbol(symbol: str) -> str:
@@ -255,6 +267,79 @@ def _validate_time_bounds(
 
 def _to_epoch_sec(dt: datetime) -> int:
     return (dt - _EPOCH_UTC) // timedelta(seconds=1)
+
+
+def _parse_positive_decimal(raw: Any, field: str, endpoint: str) -> Decimal:
+    if isinstance(raw, bool):
+        raise GateMarketDataError(f"{endpoint}: invalid boolean {field} {raw!r}")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise GateMarketDataError(f"{endpoint}: missing or blank {field} {raw!r}")
+    text = raw.strip() if isinstance(raw, str) else str(raw)
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise GateMarketDataError(f"{endpoint}: invalid {field} {raw!r}") from exc
+    if not value.is_finite() or value <= 0:
+        raise GateMarketDataError(f"{endpoint}: non-positive or non-finite {field} {raw!r}")
+    return value
+
+
+def _parse_optional_positive_decimal(raw: Any, field: str, endpoint: str) -> Decimal | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return _parse_positive_decimal(raw, field, endpoint)
+
+
+def _parse_optional_epoch_ms(raw: Any, fallback: datetime, endpoint: str) -> datetime:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    if isinstance(raw, bool):
+        raise GateMarketDataError(f"{endpoint}: invalid boolean cur_time {raw!r}")
+    try:
+        ms = int(raw.strip() if isinstance(raw, str) else raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise GateMarketDataError(f"{endpoint}: invalid cur_time {raw!r}") from exc
+    if ms < 0:
+        raise GateMarketDataError(f"{endpoint}: negative cur_time {raw!r}")
+    try:
+        return _EPOCH_UTC + timedelta(milliseconds=ms)
+    except (ValueError, OverflowError) as exc:
+        raise GateMarketDataError(f"{endpoint}: out-of-range cur_time {raw!r}") from exc
+
+
+def parse_gate_futures_ticker(payload: Any, *, now: datetime) -> CryptoTick:
+    """Parse Gate.io `/futures/usdt/tickers` response into a `CryptoTick`."""
+    endpoint = "/futures/usdt/tickers"
+    now_utc = _require_utc(now, "now")
+    if not isinstance(payload, list) or not payload:
+        raise GateMarketDataError(f"{endpoint}: payload must be a non-empty JSON list")
+    item = payload[0]
+    if not isinstance(item, dict):
+        raise GateMarketDataError(f"{endpoint}: malformed entry {item!r}, expected object")
+    if "last" not in item:
+        raise GateMarketDataError(f"{endpoint}: missing 'last' field in {item!r}")
+    last = _parse_positive_decimal(item["last"], "last", endpoint)
+    bid = _parse_optional_positive_decimal(item.get("highest_bid"), "highest_bid", endpoint)
+    ask = _parse_optional_positive_decimal(item.get("lowest_ask"), "lowest_ask", endpoint)
+    tick_time = _parse_optional_epoch_ms(item.get("cur_time"), now_utc, endpoint)
+    return CryptoTick(time=tick_time, last=last, bid=bid, ask=ask)
+
+
+def parse_gate_spot_ticker(payload: Any, *, now: datetime) -> CryptoTick:
+    """Parse Gate.io `/spot/tickers` response into a `CryptoTick`."""
+    endpoint = "/spot/tickers"
+    now_utc = _require_utc(now, "now")
+    if not isinstance(payload, list) or not payload:
+        raise GateMarketDataError(f"{endpoint}: payload must be a non-empty JSON list")
+    item = payload[0]
+    if not isinstance(item, dict):
+        raise GateMarketDataError(f"{endpoint}: malformed entry {item!r}, expected object")
+    if "last" not in item:
+        raise GateMarketDataError(f"{endpoint}: missing 'last' field in {item!r}")
+    last = _parse_positive_decimal(item["last"], "last", endpoint)
+    bid = _parse_optional_positive_decimal(item.get("highest_bid"), "highest_bid", endpoint)
+    ask = _parse_optional_positive_decimal(item.get("lowest_ask"), "lowest_ask", endpoint)
+    return CryptoTick(time=now_utc, last=last, bid=bid, ask=ask)
 
 
 class GatePublicMarketData:
@@ -467,3 +552,90 @@ class GatePublicMarketData:
         filtered = [r for r in by_time.values() if start_utc <= r.funding_time < end_utc]
         filtered.sort(key=lambda r: r.funding_time)
         return tuple(filtered)
+
+    def fetch_ticker(
+        self,
+        symbol: str,
+        *,
+        category: GateCategory = "linear",
+        now: datetime | None = None,
+    ) -> CryptoTick:
+        """Fetch latest ticker snapshot from Gate.io public REST API."""
+        gate_symbol = to_gate_symbol(symbol)
+        now_utc = _require_utc(now, "now") if now is not None else datetime.now(UTC)
+
+        if category == "linear":
+            url = f"{self.base_url}/futures/usdt/tickers"
+            payload = self._http_get(url, {"contract": gate_symbol})
+            return parse_gate_futures_ticker(payload, now=now_utc)
+
+        if category == "spot":
+            url = f"{self.base_url}/spot/tickers"
+            payload = self._http_get(url, {"currency_pair": gate_symbol})
+            return parse_gate_spot_ticker(payload, now=now_utc)
+
+        raise GateMarketDataError(f"unsupported category {category!r}")
+
+
+async def stream_gate_ticks(
+    symbol: str,
+    *,
+    category: GateCategory = "linear",
+    base_url: str = MAINNET_BASE_URL,
+    interval_seconds: float = 1.0,
+    timeout: float = 5.0,
+    is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> AsyncGenerator[CryptoTick | GateMarketDataError, None]:
+    """Continuously poll Gate.io public ticker over a persistent keep-alive HTTP client.
+
+    Yields `CryptoTick` on success or `GateMarketDataError` on transient HTTP/parse errors
+    so callers (such as SSE routes) can report retrying status without terminating the stream.
+    """
+    gate_symbol = to_gate_symbol(symbol)
+    if category == "linear":
+        url = f"{base_url}/futures/usdt/tickers"
+        params: dict[str, str] = {"contract": gate_symbol}
+        parser = parse_gate_futures_ticker
+    elif category == "spot":
+        url = f"{base_url}/spot/tickers"
+        params = {"currency_pair": gate_symbol}
+        parser = parse_gate_spot_ticker
+    else:
+        raise GateMarketDataError(f"unsupported category {category!r}")
+
+    owns_client = http_client is None
+    client = http_client if http_client is not None else httpx.AsyncClient(timeout=timeout)
+    try:
+        while True:
+            if is_disconnected is not None and await is_disconnected():
+                break
+
+            had_error = False
+            item: CryptoTick | GateMarketDataError
+            try:
+                response = await client.get(url, params=params)
+                response.raise_for_status()
+                payload = response.json()
+                item = parser(payload, now=datetime.now(UTC))
+            except (httpx.HTTPError, ValueError) as exc:
+                had_error = True
+                item = GateMarketDataError(f"Gate.io request failed for {url}: {exc}")
+            except GateMarketDataError as exc:
+                had_error = True
+                item = exc
+
+            if is_disconnected is not None and await is_disconnected():
+                break
+
+            yield item
+
+            if is_disconnected is not None and await is_disconnected():
+                break
+
+            delay = min(interval_seconds * 2, 5.0) if had_error else interval_seconds
+            if delay > 0:
+                await asyncio.sleep(delay)
+    finally:
+        if owns_client:
+            await client.aclose()
