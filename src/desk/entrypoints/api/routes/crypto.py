@@ -28,10 +28,12 @@ from desk.entrypoints.api.jobs.models import (
     CryptoFetchParams,
     CryptoFundingCaptureJob,
     CryptoFundingCaptureParams,
+    CryptoRunStepJob,
+    CryptoRunStepParams,
     Job,
 )
 from desk.entrypoints.api.spec_views import display_path
-from desk.entrypoints.runners.env import read_dotenv
+from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, MarketKind
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
@@ -59,6 +61,7 @@ from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.spec import validate_spec
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.gateio_broker import (
+    CryptoOpenPosition,
     GateBroker,
     GateBrokerError,
     GateCredentials,
@@ -199,6 +202,32 @@ class CryptoJournalItem(BaseModel):
 class CryptoJournalResponse(BaseModel):
     count: int
     items: list[CryptoJournalItem]
+
+
+class CryptoOpenPositionView(BaseModel):
+    symbol: str
+    side: Literal["buy", "sell"]
+    qty: str
+    avg_price: str
+    stop_loss: str | None
+    unrealised_pnl: str
+    stop_loss_verified: bool
+
+
+class CryptoAccountResponse(BaseModel):
+    connected: bool
+    configured: bool
+    account_mode: str
+    currency: str = "USDT"
+    total: str | None = None
+    available: str | None = None
+    unrealised_pnl: str | None = None
+    equity: str | None = None
+    position_margin: str | None = None
+    order_margin: str | None = None
+    in_dual_mode: bool = False
+    open_positions: list[CryptoOpenPositionView] = Field(default_factory=list)
+    error: str | None = None
 
 
 class _KillSwitchRequest(BaseModel):
@@ -375,10 +404,13 @@ def _policy_summary(policy: CryptoRiskPolicy) -> CryptoPolicySummary:
     )
 
 
-def _scrub_secret(text: str, secret: str) -> str:
-    if not secret:
-        return text
-    return text.replace(secret, "[REDACTED]")
+def _stop_loss_verified(pos: CryptoOpenPosition) -> bool:
+    return (
+        pos.stop_loss is not None
+        and pos.stop_loss > 0
+        and pos.avg_price > 0
+        and pos.side.sign * (pos.avg_price - pos.stop_loss) > 0
+    )
 
 
 def crypto_router(
@@ -674,6 +706,97 @@ def crypto_router(
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    @router.get("/api/crypto/account")
+    def get_crypto_account() -> CryptoAccountResponse:
+        """Read-only Gate.io testnet balance and open positions with stop-loss status."""
+        try:
+            loaded = crypto_policy_loader()
+        except CryptoRiskPolicyError as exc:
+            return CryptoAccountResponse(
+                connected=False,
+                configured=False,
+                account_mode="paper",
+                error=str(exc),
+            )
+
+        if loaded.account_mode == "live":
+            return CryptoAccountResponse(
+                connected=False,
+                configured=False,
+                account_mode="live",
+                error="Testnet account view refuses live mode",
+            )
+
+        env = read_dotenv(env_path)
+        api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
+        api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
+        if not api_key or not api_secret:
+            return CryptoAccountResponse(
+                connected=False,
+                configured=False,
+                account_mode=loaded.account_mode,
+                error="Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env",
+            )
+
+        creds = GateCredentials(api_key=api_key, api_secret=api_secret)
+        broker = (
+            gateio_preflight_factory(creds)
+            if gateio_preflight_factory is not None
+            else GateBroker(account_mode="testnet", credentials=creds, timeout=10.0)
+        )
+        if broker.account_mode == "live":
+            return CryptoAccountResponse(
+                connected=False,
+                configured=True,
+                account_mode="live",
+                error="Testnet account view refuses live mode",
+            )
+        try:
+            snapshot = broker.account_snapshot()
+            positions = broker.open_positions("linear")
+        except GateBrokerError as exc:
+            return CryptoAccountResponse(
+                connected=False,
+                configured=True,
+                account_mode=loaded.account_mode,
+                error=scrub_credentials(str(exc), api_secret, api_key),
+            )
+
+        return CryptoAccountResponse(
+            connected=True,
+            configured=True,
+            account_mode=loaded.account_mode,
+            currency=snapshot.currency,
+            total=str(snapshot.total),
+            available=str(snapshot.available),
+            unrealised_pnl=str(snapshot.unrealised_pnl),
+            equity=str(snapshot.equity),
+            position_margin=str(snapshot.position_margin),
+            order_margin=str(snapshot.order_margin),
+            in_dual_mode=snapshot.in_dual_mode,
+            open_positions=[
+                CryptoOpenPositionView(
+                    symbol=pos.symbol,
+                    side="buy" if pos.side.value == "buy" else "sell",
+                    qty=str(pos.qty),
+                    avg_price=str(pos.avg_price),
+                    stop_loss=str(pos.stop_loss) if pos.stop_loss is not None else None,
+                    unrealised_pnl=str(pos.unrealised_pnl),
+                    stop_loss_verified=_stop_loss_verified(pos),
+                )
+                for pos in positions
+            ],
+            error=None,
+        )
+
+    @router.post("/api/crypto/run-step", dependencies=[Depends(write)])
+    def start_crypto_run_step(body: CryptoRunStepParams) -> Job:
+        """Queue one deterministic dry-run or testnet crypto execution cycle."""
+        try:
+            return jobs.submit(CryptoRunStepJob(kind="crypto_run_step", params=body))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
     @router.post("/api/crypto/preflight", dependencies=[Depends(write)])
     def run_crypto_preflight() -> CryptoPreflightResponse:
         """Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions)."""
@@ -736,7 +859,7 @@ def crypto_router(
         try:
             perms = broker.verify_api_key()
         except GatePermissionError as exc:
-            msg = _scrub_secret(str(exc), api_secret)
+            msg = scrub_credentials(str(exc), api_secret, api_key)
             has_withdrawal = "withdrawal" in msg.lower() or "transfer" in msg.lower()
             checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
             return CryptoPreflightResponse(
@@ -748,7 +871,7 @@ def crypto_router(
                 error=msg,
             )
         except GateBrokerError as exc:
-            msg = _scrub_secret(str(exc), api_secret)
+            msg = scrub_credentials(str(exc), api_secret, api_key)
             checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
             return CryptoPreflightResponse(
                 ok=False,

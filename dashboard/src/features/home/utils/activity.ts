@@ -38,6 +38,29 @@ export function activitySentence(job: Job, mode: AccountMode | null): string {
     const r = job.result;
     return `Funding capture (${r.perp_symbol} ${r.timeframe}) finished: ${outcome(r.net_pnl)}`;
   }
+  if (
+    job.kind === "crypto_run_step" &&
+    job.result?.kind === "crypto_run_step"
+  ) {
+    const r = job.result;
+    if (r.outcome === "emergency_closed") {
+      return `Crypto cycle (${r.strategy} · ${r.symbol}) emergency closed (${r.qty}) — kill switch engaged`;
+    }
+    if (r.halted) {
+      return `Crypto cycle (${r.symbol}) halted: ${r.halt_reason ?? "kill switch"}`;
+    }
+    if (r.warming_up) {
+      return `Crypto cycle (${r.strategy} · ${r.symbol}) warming up (${r.bars_evaluated} bars)`;
+    }
+    if (!r.signal_found) {
+      return `Crypto cycle (${r.strategy} · ${r.symbol}) finished: no signal`;
+    }
+    const outcomeLabel = (r.outcome ?? "evaluated").replace("_", " ");
+    const orderPart = r.signal_side
+      ? ` (${r.signal_side.toUpperCase()} ${r.qty})`
+      : "";
+    return `Crypto cycle (${r.strategy} · ${r.symbol}) finished: ${outcomeLabel}${orderPart}`;
+  }
   if (job.status === "running") return `${name} is running…`;
   if (job.status === "failed") return `${name} stopped with an error`;
   if (job.status === "done") return `${name} finished ✓`;

@@ -19,12 +19,27 @@ CryptoAccountMode = Literal["testnet", "live"]
 CryptoCategory = Literal["linear", "spot"]
 
 
+class CryptoUnprotectedPositionError(RuntimeError):
+    """Raised when an order filled without a stop-loss and rollback close failed."""
+
+
 class CryptoApiPermissions(Record):
     read_only: bool
     has_contract_trade: bool
     has_spot_trade: bool
     has_withdrawal_or_transfer: bool
     raw_permissions: dict[str, list[str]]
+
+
+class CryptoAccountSnapshot(Record):
+    currency: str = "USDT"
+    total: Decimal = Field(allow_inf_nan=False)
+    available: Decimal = Field(allow_inf_nan=False)
+    unrealised_pnl: Decimal = Field(allow_inf_nan=False)
+    equity: Decimal = Field(allow_inf_nan=False)
+    position_margin: Decimal = Field(default=Decimal(0), allow_inf_nan=False)
+    order_margin: Decimal = Field(default=Decimal(0), allow_inf_nan=False)
+    in_dual_mode: bool = False
 
 
 class CryptoOrderRequest(Record):

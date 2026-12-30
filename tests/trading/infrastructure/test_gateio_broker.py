@@ -13,17 +13,20 @@ from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import (
     CryptoOpenPosition,
     CryptoOrderRequest,
+    CryptoUnprotectedPositionError,
 )
 from desk.trading.infrastructure.gateio_broker import (
     DEFAULT_GATE_QUANTO_MULTIPLIERS,
     MAINNET_BASE_URL,
     TESTNET_BASE_URL,
+    CryptoAccountSnapshot,
     DryRunGateBroker,
     GateBroker,
     GateBrokerError,
     GateCredentials,
     GateOrderRejected,
     GatePermissionError,
+    GateUnprotectedPositionError,
     sign_gate_v4,
 )
 
@@ -513,8 +516,10 @@ def test_place_market_order_reports_rollback_failure_loudly_when_sl_and_rollback
         http_request=fake_http,
         kill_switch_check=lambda: False,
     )
-    with pytest.raises(GateOrderRejected, match="rollback close timed out"):
+    with pytest.raises(GateUnprotectedPositionError, match="rollback close timed out") as exc_info:
         broker.place_market_order(_valid_buy_request())
+    assert isinstance(exc_info.value, GateOrderRejected)
+    assert isinstance(exc_info.value, CryptoUnprotectedPositionError)
 
     assert len(calls) == 4
     close_method, close_url, close_body = calls[3]
@@ -524,6 +529,61 @@ def test_place_market_order_reports_rollback_failure_loudly_when_sl_and_rollback
     assert close_body["contract"] == "BTC_USDT"
     assert close_body["close"] is True
     assert close_body["reduce_only"] is True
+
+
+def test_place_market_order_raises_unprotected_error_when_rollback_rejected_with_label() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        calls.append((method, url, data))
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if url.endswith("/futures/usdt/orders") and len(calls) == 2:
+            return {"id": "ord-123"}
+        if url.endswith("/futures/usdt/price_orders"):
+            raise GateBrokerError("price_orders failed")
+        if url.endswith("/futures/usdt/orders") and len(calls) == 4:
+            return {"label": "ORDER_NOT_FILLED", "message": "close rejected"}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateUnprotectedPositionError, match="ORDER_NOT_FILLED"):
+        broker.place_market_order(_valid_buy_request())
+
+
+def test_place_market_order_raises_plain_rejected_when_sl_fails_but_rollback_succeeds() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        calls.append((method, url, data))
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if url.endswith("/futures/usdt/orders") and len(calls) == 2:
+            return {"id": "ord-123"}
+        if url.endswith("/futures/usdt/price_orders"):
+            raise GateBrokerError("price_orders failed")
+        if url.endswith("/futures/usdt/orders") and len(calls) == 4:
+            return {"id": "close-456", "status": "finished"}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateOrderRejected, match="rollback=succeeded") as exc_info:
+        broker.place_market_order(_valid_buy_request())
+    assert not isinstance(exc_info.value, GateUnprotectedPositionError)
 
 
 # ---------------------------------------------------------------------------
@@ -629,3 +689,117 @@ def test_dry_run_gate_broker_validates_and_never_sends_writes() -> None:
     with pytest.raises(GateOrderRejected, match="kill switch"):
         dry_killed.place_market_order(_valid_buy_request())
     assert json.dumps(writes) == "[]"
+
+
+# ---------------------------------------------------------------------------
+# 9. account_snapshot (M9h)
+# ---------------------------------------------------------------------------
+
+
+def test_account_snapshot_parses_balances_equity_margins_and_dual_mode() -> None:
+    captured: list[tuple[str, str]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        captured.append((method, url))
+        return {
+            "user": 123456,
+            "currency": "usdt",
+            "total": "12500.50",
+            "available": "10100.25",
+            "unrealised_pnl": "-150.75",
+            "position_margin": "2000.00",
+            "order_margin": "400.25",
+            "in_dual_mode": True,
+        }
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+        clock=lambda: FIXED_NOW,
+    )
+    snap = broker.account_snapshot()
+    assert isinstance(snap, CryptoAccountSnapshot)
+    assert captured == [("GET", f"{TESTNET_BASE_URL}/futures/usdt/accounts")]
+    assert snap.currency == "USDT"
+    assert snap.total == Decimal("12500.50")
+    assert snap.available == Decimal("10100.25")
+    assert snap.unrealised_pnl == Decimal("-150.75")
+    assert snap.equity == Decimal("12349.75")
+    assert snap.position_margin == Decimal("2000.00")
+    assert snap.order_margin == Decimal("400.25")
+    assert snap.in_dual_mode is True
+
+
+def test_account_snapshot_defaults_optional_margins_and_rejects_bad_payloads() -> None:
+    broker_min = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {"total": "5000", "available": "5000"},
+        kill_switch_check=lambda: False,
+    )
+    snap = broker_min.account_snapshot()
+    assert snap.currency == "USDT"
+    assert snap.total == Decimal("5000")
+    assert snap.available == Decimal("5000")
+    assert snap.unrealised_pnl == Decimal("0")
+    assert snap.equity == Decimal("5000")
+    assert snap.position_margin == Decimal("0")
+    assert snap.order_margin == Decimal("0")
+    assert snap.in_dual_mode is False
+
+    bad_payloads: tuple[Any, ...] = (
+        [],
+        {"label": "INVALID_KEY", "message": "bad key"},
+        {"currency": "USDT", "total": "1000"},  # missing available
+        {"currency": "USDT", "available": "1000"},  # missing total
+        {"total": "NaN", "available": "1000"},
+    )
+    for bad_payload in bad_payloads:
+
+        def _bad_http(
+            m: str,
+            u: str,
+            h: dict[str, str],
+            d: dict[str, Any] | None,
+            payload: Any = bad_payload,
+        ) -> Any:
+            del m, u, h, d
+            return payload
+
+        broker_bad = GateBroker(
+            credentials=_creds(),
+            http_request=_bad_http,
+            kill_switch_check=lambda: False,
+        )
+        with pytest.raises(GateBrokerError):
+            broker_bad.account_snapshot()
+
+
+def test_dry_run_gate_broker_account_snapshot_delegates_or_returns_paper_default() -> None:
+    standalone = DryRunGateBroker(kill_switch_check=lambda: False)
+    default_snap = standalone.account_snapshot()
+    assert default_snap.currency == "USDT"
+    assert default_snap.total == Decimal("10000")
+    assert default_snap.available == Decimal("10000")
+    assert default_snap.unrealised_pnl == Decimal("0")
+    assert default_snap.equity == Decimal("10000")
+    assert default_snap.in_dual_mode is False
+
+    inner = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {
+            "currency": "USDT",
+            "total": "8000",
+            "available": "7500",
+            "unrealised_pnl": "250",
+        },
+        kill_switch_check=lambda: False,
+    )
+    delegating = DryRunGateBroker(inner=inner, kill_switch_check=lambda: False)
+    snap = delegating.account_snapshot()
+    assert snap.total == Decimal("8000")
+    assert snap.available == Decimal("7500")
+    assert snap.equity == Decimal("8250")

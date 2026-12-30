@@ -29,6 +29,7 @@ from desk.trading.application.crypto_ports import (
     CryptoOpenPosition,
     CryptoOrderRequest,
     CryptoOrderResult,
+    CryptoUnprotectedPositionError,
     EmergencyCloseReport,
 )
 
@@ -786,3 +787,35 @@ def test_post_fill_stop_matches_gateio_underscore_contract_symbol() -> None:
     assert outcome.kill_switch_triggered is False
     assert broker.emergency_calls == 0
     assert kills == []
+
+
+def test_unprotected_position_error_engages_kill_switch_emergency_closes_and_journals() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        place_error=CryptoUnprotectedPositionError("SL failed and rollback timed out"),
+    )
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-unprotected")
+    assert outcome.outcome == "emergency_closed"
+    assert outcome.kill_switch_triggered is True
+    assert outcome.emergency_report is not None
+    assert outcome.emergency_report.cancelled_orders is True
+    assert outcome.qty > 0
+    assert broker.emergency_calls == 1
+    assert len(kills) == 1
+    assert "unprotected position" in kills[0][0].lower()
+    assert kills[0][1] == FIXED_NOW
+    assert len(journal.entries) == 1
+    assert journal.entries[0].outcome == "emergency_closed"
+    assert journal.entries[0].kill_switch_triggered is True
+    assert any("SL failed and rollback timed out" in r for r in journal.entries[0].reasons)

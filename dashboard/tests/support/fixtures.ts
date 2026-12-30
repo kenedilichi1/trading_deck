@@ -1,5 +1,6 @@
 import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
 import type {
+  CryptoAccountResponse,
   CryptoBacktestJobResult,
   CryptoBarsResponse,
   CryptoFundingCaptureJobResult,
@@ -7,6 +8,7 @@ import type {
   CryptoJournalResponse,
   CryptoPolicySummary,
   CryptoPreflightResponse,
+  CryptoRunStepResult,
   CryptoStatusResponse,
 } from "@/types/crypto";
 
@@ -549,4 +551,94 @@ export const cryptoJournal: CryptoJournalResponse = {
       kill_switch_triggered: true,
     },
   ],
+};
+
+export const cryptoAccount: CryptoAccountResponse = {
+  account_mode: "testnet",
+  configured: true,
+  connected: true,
+  currency: "USDT",
+  equity: "10245.50",
+  available: "8500.00",
+  total: "10100.00",
+  unrealised_pnl: "145.50",
+  position_margin: "1600.00",
+  order_margin: "0.00",
+  in_dual_mode: false,
+  open_positions: [
+    {
+      symbol: "BTCUSDT",
+      side: "buy",
+      qty: "0.05",
+      avg_price: "64000.00",
+      stop_loss: "62500.00",
+      stop_loss_verified: true,
+      unrealised_pnl: "175.00",
+    },
+    {
+      symbol: "ETHUSDT",
+      side: "sell",
+      qty: "0.40",
+      avg_price: "3200.00",
+      stop_loss: null,
+      stop_loss_verified: false,
+      unrealised_pnl: "-29.50",
+    },
+  ],
+  error: null,
+};
+
+export const cryptoAccountEmpty: CryptoAccountResponse = {
+  ...cryptoAccount,
+  unrealised_pnl: "0.00",
+  position_margin: "0.00",
+  open_positions: [],
+};
+
+export const cryptoAccountDisconnected: CryptoAccountResponse = {
+  account_mode: "testnet",
+  configured: false,
+  connected: false,
+  currency: "USDT",
+  equity: null,
+  available: null,
+  total: null,
+  unrealised_pnl: null,
+  position_margin: null,
+  order_margin: null,
+  in_dual_mode: false,
+  open_positions: [],
+  error: "Gate.io testnet API credentials not set in .env.",
+};
+
+export const cryptoRunStepDryRunResult: CryptoRunStepResult = {
+  kind: "crypto_run_step",
+  strategy: "crypto_trend_4h",
+  symbol: "BTCUSDT",
+  timeframe: "H4",
+  execution_mode: "dry_run",
+  bars_source: "live",
+  bars_evaluated: 250,
+  last_closed_bar_time: "2024-01-05T00:00:00Z",
+  equity_usdt: "10245.50",
+  warming_up: false,
+  halted: false,
+  halt_reason: null,
+  signal_found: true,
+  signal_side: "buy",
+  outcome: "dry_run",
+  qty: "0.025",
+  entry_price: "64500.00",
+  stop_loss: "63000.00",
+  client_order_id: "dry-btc-1",
+  reasons: ["within crypto risk limits"],
+  kill_switch_triggered: false,
+};
+
+export const cryptoRunStepFilledResult: CryptoRunStepResult = {
+  ...cryptoRunStepDryRunResult,
+  execution_mode: "testnet",
+  outcome: "filled",
+  client_order_id: "tn-btc-2",
+  reasons: ["order filled and stop-loss verified"],
 };

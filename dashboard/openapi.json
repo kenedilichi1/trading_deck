@@ -754,6 +754,123 @@
         "title": "ClearKillSwitchRequest",
         "type": "object"
       },
+      "CryptoAccountResponse": {
+        "properties": {
+          "account_mode": {
+            "title": "Account Mode",
+            "type": "string"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "currency": {
+            "default": "USDT",
+            "title": "Currency",
+            "type": "string"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "in_dual_mode": {
+            "default": false,
+            "title": "In Dual Mode",
+            "type": "boolean"
+          },
+          "open_positions": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoOpenPositionView"
+            },
+            "title": "Open Positions",
+            "type": "array"
+          },
+          "order_margin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Margin"
+          },
+          "position_margin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Margin"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "unrealised_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealised Pnl"
+          }
+        },
+        "required": [
+          "connected",
+          "configured",
+          "account_mode"
+        ],
+        "title": "CryptoAccountResponse",
+        "type": "object"
+      },
       "CryptoBacktestJob": {
         "properties": {
           "kind": {
@@ -1541,6 +1658,60 @@
         "title": "CryptoJournalResponse",
         "type": "object"
       },
+      "CryptoOpenPositionView": {
+        "properties": {
+          "avg_price": {
+            "title": "Avg Price",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss"
+          },
+          "stop_loss_verified": {
+            "title": "Stop Loss Verified",
+            "type": "boolean"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "unrealised_pnl": {
+            "title": "Unrealised Pnl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "side",
+          "qty",
+          "avg_price",
+          "stop_loss",
+          "unrealised_pnl",
+          "stop_loss_verified"
+        ],
+        "title": "CryptoOpenPositionView",
+        "type": "object"
+      },
       "CryptoPolicySummary": {
         "properties": {
           "account_mode": {
@@ -1690,6 +1861,244 @@
           "checks"
         ],
         "title": "CryptoPreflightResponse",
+        "type": "object"
+      },
+      "CryptoRunStepJob": {
+        "properties": {
+          "kind": {
+            "const": "crypto_run_step",
+            "title": "Kind",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/CryptoRunStepParams"
+          }
+        },
+        "required": [
+          "kind",
+          "params"
+        ],
+        "title": "CryptoRunStepJob",
+        "type": "object"
+      },
+      "CryptoRunStepParams": {
+        "properties": {
+          "bars_source": {
+            "default": "live",
+            "enum": [
+              "live",
+              "stored"
+            ],
+            "title": "Bars Source",
+            "type": "string"
+          },
+          "execution_mode": {
+            "default": "dry_run",
+            "enum": [
+              "dry_run",
+              "testnet"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "spec": {
+            "minLength": 1,
+            "title": "Spec",
+            "type": "string"
+          },
+          "symbol": {
+            "default": "BTCUSDT",
+            "enum": [
+              "BTCUSDT",
+              "ETHUSDT"
+            ],
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "title": "CryptoRunStepParams",
+        "type": "object"
+      },
+      "CryptoRunStepResult": {
+        "properties": {
+          "bars_evaluated": {
+            "title": "Bars Evaluated",
+            "type": "integer"
+          },
+          "bars_source": {
+            "enum": [
+              "live",
+              "stored"
+            ],
+            "title": "Bars Source",
+            "type": "string"
+          },
+          "client_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Order Id"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "equity_usdt": {
+            "title": "Equity Usdt",
+            "type": "string"
+          },
+          "execution_mode": {
+            "enum": [
+              "dry_run",
+              "testnet"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "halt_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halt Reason"
+          },
+          "halted": {
+            "title": "Halted",
+            "type": "boolean"
+          },
+          "kill_switch_triggered": {
+            "default": false,
+            "title": "Kill Switch Triggered",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "crypto_run_step",
+            "default": "crypto_run_step",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_closed_bar_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Closed Bar Time"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "filled",
+                  "dry_run",
+                  "rejected",
+                  "emergency_closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "qty": {
+            "default": "0",
+            "title": "Qty",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "signal_found": {
+            "title": "Signal Found",
+            "type": "boolean"
+          },
+          "signal_side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Side"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "warming_up": {
+            "default": false,
+            "title": "Warming Up",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "strategy",
+          "symbol",
+          "timeframe",
+          "execution_mode",
+          "bars_source",
+          "bars_evaluated",
+          "last_closed_bar_time",
+          "equity_usdt",
+          "halted",
+          "halt_reason",
+          "signal_found"
+        ],
+        "title": "CryptoRunStepResult",
         "type": "object"
       },
       "CryptoStatusResponse": {
@@ -2985,7 +3394,8 @@
               "intelligence_refresh",
               "crypto_fetch",
               "crypto_backtest",
-              "crypto_funding_capture"
+              "crypto_funding_capture",
+              "crypto_run_step"
             ],
             "title": "Kind",
             "type": "string"
@@ -3024,6 +3434,7 @@
                     "crypto_backtest": "#/components/schemas/CryptoBacktestJobResult",
                     "crypto_fetch": "#/components/schemas/CryptoFetchResult",
                     "crypto_funding_capture": "#/components/schemas/CryptoFundingCaptureJobResult",
+                    "crypto_run_step": "#/components/schemas/CryptoRunStepResult",
                     "data_fetch": "#/components/schemas/DataFetchResult",
                     "data_import": "#/components/schemas/DataImportResult",
                     "intelligence_refresh": "#/components/schemas/IntelligenceRefreshResult",
@@ -3063,6 +3474,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/CryptoFundingCaptureJobResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CryptoRunStepResult"
                   }
                 ]
               },
@@ -6490,6 +6904,25 @@
         "summary": "Stream Live Ticks"
       }
     },
+    "/api/crypto/account": {
+      "get": {
+        "description": "Read-only Gate.io testnet balance and open positions with stop-loss status.",
+        "operationId": "get_crypto_account_api_crypto_account_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Crypto Account"
+      }
+    },
     "/api/crypto/backtest": {
       "post": {
         "description": "Queue a crypto strategy backtest job (Strategies A & C).",
@@ -7103,6 +7536,79 @@
           }
         },
         "summary": "Run Crypto Preflight"
+      }
+    },
+    "/api/crypto/run-step": {
+      "post": {
+        "description": "Queue one deterministic dry-run or testnet crypto execution cycle.",
+        "operationId": "start_crypto_run_step_api_crypto_run_step_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CryptoRunStepParams"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Crypto Run Step"
       }
     },
     "/api/crypto/status": {
@@ -8056,6 +8562,7 @@
                     "crypto_backtest": "#/components/schemas/CryptoBacktestJob",
                     "crypto_fetch": "#/components/schemas/CryptoFetchJob",
                     "crypto_funding_capture": "#/components/schemas/CryptoFundingCaptureJob",
+                    "crypto_run_step": "#/components/schemas/CryptoRunStepJob",
                     "data_fetch": "#/components/schemas/DataFetchJob",
                     "data_import": "#/components/schemas/DataImportJob",
                     "intelligence_refresh": "#/components/schemas/IntelligenceRefreshJob",
@@ -8095,6 +8602,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/CryptoFundingCaptureJob"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CryptoRunStepJob"
                   }
                 ],
                 "title": "Body"

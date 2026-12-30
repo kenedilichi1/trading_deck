@@ -30,6 +30,7 @@ from desk.trading.application.crypto_ports import (
     CryptoOpenPosition,
     CryptoOrderRequest,
     CryptoOrderResult,
+    CryptoUnprotectedPositionError,
     EmergencyCloseReport,
 )
 
@@ -201,6 +202,45 @@ class CryptoExecutor:
 
         return None
 
+    def _emergency_close(
+        self,
+        *,
+        now: datetime,
+        signal: CryptoSignal,
+        client_order_id: str,
+        qty: Decimal,
+        full_reason: str,
+        order_result: CryptoOrderResult | None,
+    ) -> CryptoExecutionOutcome:
+        self._engage_crypto_kill(full_reason, now)
+        try:
+            report = self._broker.emergency_cancel_and_close_all()
+        except Exception as emg_exc:
+            report = EmergencyCloseReport(
+                cancelled_orders=False,
+                closed_positions=(),
+                errors=(f"emergency_cancel_and_close_all raised: {emg_exc}",),
+            )
+        emg_reasons: tuple[str, ...] = (full_reason, *report.errors)
+        self._record_decision(
+            now=now,
+            signal=signal,
+            client_order_id=client_order_id,
+            outcome="emergency_closed",
+            qty=qty,
+            reasons=emg_reasons,
+            kill_switch_triggered=True,
+        )
+        return CryptoExecutionOutcome(
+            outcome="emergency_closed",
+            client_order_id=client_order_id,
+            qty=qty,
+            reasons=emg_reasons,
+            order_result=order_result,
+            emergency_report=report,
+            kill_switch_triggered=True,
+        )
+
     def execute(
         self,
         signal: CryptoSignal,
@@ -260,6 +300,15 @@ class CryptoExecutor:
                 take_profit=signal.take_profit,
             )
             order_result = self._broker.place_market_order(req)
+        except CryptoUnprotectedPositionError as exc:
+            return self._emergency_close(
+                now=now,
+                signal=signal,
+                client_order_id=client_order_id,
+                qty=verdict.qty,
+                full_reason=f"unprotected position after stop-loss/rollback failure: {exc}",
+                order_result=None,
+            )
         except Exception as exc:
             reasons = (f"order submission failed: {exc}",)
             self._record_decision(
@@ -296,34 +345,13 @@ class CryptoExecutor:
 
         failure_reason = self._verify_post_fill_stop(signal)
         if failure_reason is not None:
-            full_reason = f"post-fill stop verification failed: {failure_reason}"
-            self._engage_crypto_kill(full_reason, now)
-            try:
-                report = self._broker.emergency_cancel_and_close_all()
-            except Exception as exc:
-                report = EmergencyCloseReport(
-                    cancelled_orders=False,
-                    closed_positions=(),
-                    errors=(f"emergency_cancel_and_close_all raised: {exc}",),
-                )
-            emg_reasons: tuple[str, ...] = (full_reason, *report.errors)
-            self._record_decision(
+            return self._emergency_close(
                 now=now,
                 signal=signal,
                 client_order_id=client_order_id,
-                outcome="emergency_closed",
                 qty=order_result.qty,
-                reasons=emg_reasons,
-                kill_switch_triggered=True,
-            )
-            return CryptoExecutionOutcome(
-                outcome="emergency_closed",
-                client_order_id=client_order_id,
-                qty=order_result.qty,
-                reasons=emg_reasons,
+                full_reason=f"post-fill stop verification failed: {failure_reason}",
                 order_result=order_result,
-                emergency_report=report,
-                kill_switch_triggered=True,
             )
 
         self._record_decision(

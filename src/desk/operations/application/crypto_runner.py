@@ -81,7 +81,14 @@ class CryptoLiveRunner:
         book: CryptoRiskBook,
         *,
         run_prefix: str = "crypto",
+        id_time: datetime | None = None,
+        client_order_ids: Sequence[str] | None = None,
     ) -> CryptoRunnerStepResult:
+        if client_order_ids is not None and len(client_order_ids) != len(signals):
+            raise ValueError(
+                f"client_order_ids length ({len(client_order_ids)}) must match "
+                f"signals length ({len(signals)})"
+            )
         now = self._clock()
         crypto_killed = bool(self._crypto_kill_check())
         global_killed = bool(self._global_kill_check())
@@ -121,9 +128,14 @@ class CryptoLiveRunner:
         self._flattened_while_halted = False
         rolled_book = book.roll_utc(now, book.equity.amount)
 
+        cid_time = id_time if id_time is not None else now
         outcomes: list[CryptoExecutionOutcome] = []
         for idx, signal in enumerate(signals):
-            cid = _make_client_order_id(run_prefix, now, idx)
+            cid = (
+                client_order_ids[idx]
+                if client_order_ids is not None
+                else _make_client_order_id(run_prefix, cid_time, idx)
+            )
             outcome = self._executor.execute(signal, rolled_book, client_order_id=cid)
             outcomes.append(outcome)
             if outcome.kill_switch_triggered:
