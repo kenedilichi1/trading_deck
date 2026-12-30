@@ -7,6 +7,7 @@ import { api } from "@/api/client";
 import type { AccountMode, Job } from "@/types/api";
 import { useApi } from "@/hooks/useApi";
 import { jobName, isJobActive } from "@/utils/jobNames";
+import { jobSummaryText } from "@/features/results/utils/resultSummaries";
 
 function jobStatusText(job: Job): string {
   switch (job.status) {
@@ -100,37 +101,45 @@ export function ActivityBadge({ mode }: { mode: AccountMode | null }) {
               No background tasks yet.
             </Text>
           ) : (
-            jobs.slice(0, 4).map((job) => (
-              <Stack key={job.id} gap={4}>
-                <Group justify="space-between" wrap="nowrap">
-                  <Text size="xs" fw={500} truncate>
-                    {jobName(job.kind, mode)}
-                  </Text>
-                  <Badge
-                    size="xs"
-                    variant="light"
-                    color={
-                      job.status === "done"
-                        ? "teal"
-                        : job.status === "failed"
-                          ? "red"
-                          : isJobActive(job)
-                            ? "indigo"
-                            : "gray"
-                    }
-                  >
-                    {jobStatusText(job)}
-                  </Badge>
-                </Group>
-                {isJobActive(job) && (
-                  <Progress
-                    value={job.progress !== null && job.progress !== undefined ? job.progress * 100 : 100}
-                    animated={job.progress === null || job.progress === undefined}
-                    size="xs"
-                  />
-                )}
-              </Stack>
-            ))
+            jobs.slice(0, 4).map((job) => {
+              const summary = jobSummaryText(job);
+              return (
+                <Stack key={job.id} gap={2}>
+                  <Group justify="space-between" wrap="nowrap">
+                    <Text size="xs" fw={500} truncate>
+                      {jobName(job.kind, mode)}
+                    </Text>
+                    <Badge
+                      size="xs"
+                      variant="light"
+                      color={
+                        job.status === "done"
+                          ? "teal"
+                          : job.status === "failed"
+                            ? "red"
+                            : isJobActive(job)
+                              ? "indigo"
+                              : "gray"
+                      }
+                    >
+                      {jobStatusText(job)}
+                    </Badge>
+                  </Group>
+                  {summary && (
+                    <Text size="xs" c="dimmed" truncate>
+                      {summary}
+                    </Text>
+                  )}
+                  {isJobActive(job) && (
+                    <Progress
+                      value={job.progress !== null && job.progress !== undefined ? job.progress * 100 : 100}
+                      animated={job.progress === null || job.progress === undefined}
+                      size="xs"
+                    />
+                  )}
+                </Stack>
+              );
+            })
           )}
         </Stack>
       </Popover.Dropdown>

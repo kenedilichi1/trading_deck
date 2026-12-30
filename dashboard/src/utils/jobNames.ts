@@ -8,6 +8,9 @@ export const JOB_NAMES: Record<Exclude<Job["kind"], "replay">, string> = {
   strategy_validate: "Strategy check",
   backtest: "History test",
   intelligence_refresh: "News & macro refresh",
+  crypto_fetch: "Crypto data download",
+  crypto_backtest: "Crypto strategy test",
+  crypto_funding_capture: "Funding capture test",
 };
 
 /** What a job is called on screen. A replay is a "practice run" on demo and a "simulation" when Live. */

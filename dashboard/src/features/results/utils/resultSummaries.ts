@@ -53,5 +53,19 @@ export function jobSummaryText(job: Job): string | null {
     if (r.errors.length > 0) parts.push(`${r.errors.length} feed errors`);
     return parts.join(" · ");
   }
+  if (job.result?.kind === "crypto_fetch") {
+    const r = job.result;
+    return `${r.symbol} ${r.timeframe} · ${r.bars_fetched} bars · ${r.funding_fetched} funding`;
+  }
+  if (job.result?.kind === "crypto_backtest") {
+    const r = job.result;
+    const pnl = formatDollars(r.net_pnl, { signed: true, exact: true });
+    return `${r.strategy} · ${r.symbol} ${r.timeframe} · ${pnl} (${r.trades} ${r.trades === 1 ? "trade" : "trades"})`;
+  }
+  if (job.result?.kind === "crypto_funding_capture") {
+    const r = job.result;
+    const pnl = formatDollars(r.net_pnl, { signed: true, exact: true });
+    return `Strategy B · ${r.perp_symbol} ${r.timeframe} · ${pnl} (${r.trades} ${r.trades === 1 ? "trade" : "trades"})`;
+  }
   return null;
 }

@@ -23,6 +23,21 @@ export function activitySentence(job: Job, mode: AccountMode | null): string {
   if (job.kind === "replay" && job.result?.kind === "replay") {
     return `${runWords(mode).title} of ${strategyMeta(job.result.strategy).title} finished: ${outcome(Number(job.result.net_pnl))}`;
   }
+  if (job.kind === "crypto_fetch" && job.result?.kind === "crypto_fetch") {
+    const r = job.result;
+    return `Downloaded ${r.symbol} ${r.timeframe} (${r.bars_fetched} bars, ${r.funding_fetched} funding) ✓`;
+  }
+  if (job.kind === "crypto_backtest" && job.result?.kind === "crypto_backtest") {
+    const r = job.result;
+    return `Crypto test of ${r.strategy} (${r.symbol}) finished: ${outcome(r.net_pnl)}`;
+  }
+  if (
+    job.kind === "crypto_funding_capture" &&
+    job.result?.kind === "crypto_funding_capture"
+  ) {
+    const r = job.result;
+    return `Funding capture (${r.perp_symbol} ${r.timeframe}) finished: ${outcome(r.net_pnl)}`;
+  }
   if (job.status === "running") return `${name} is running…`;
   if (job.status === "failed") return `${name} stopped with an error`;
   if (job.status === "done") return `${name} finished ✓`;
