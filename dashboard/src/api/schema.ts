@@ -129,6 +129,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/deposits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Deposits
+         * @description Return crypto deposits/withdrawals (newest first) and Time-Weighted Return summary.
+         */
+        get: operations["get_crypto_deposits_api_crypto_deposits_get"];
+        put?: never;
+        /**
+         * Record Crypto Deposit
+         * @description Record a crypto deposit or withdrawal and return the updated TWR summary.
+         */
+        post: operations["record_crypto_deposit_api_crypto_deposits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/fetch": {
         parameters: {
             query?: never;
@@ -243,6 +267,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Paper
+         * @description Return Spot paper broker balance, positions (best-effort live mark), trades & limits.
+         */
+        get: operations["get_crypto_paper_api_crypto_paper_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/paper/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Crypto Paper
+         * @description Reset the Spot paper broker to a fresh starting USDT balance.
+         */
+        post: operations["reset_crypto_paper_api_crypto_paper_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/positions/flatten": {
         parameters: {
             query?: never;
@@ -317,6 +381,26 @@ export interface paths {
          * @description Queue one deterministic dry-run or testnet crypto execution cycle.
          */
         post: operations["start_crypto_run_step_api_crypto_run_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/spot-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Spot Rules
+         * @description Fetch live Gate.io spot fee and minimum order rules with safe offline fallback.
+         */
+        get: operations["get_crypto_spot_rules_api_crypto_spot_rules_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1436,6 +1520,79 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** CryptoDepositCreateRequest */
+        CryptoDepositCreateRequest: {
+            /** Amount Usdt */
+            amount_usdt: number | string;
+            /**
+             * Kind
+             * @default deposit
+             * @enum {string}
+             */
+            kind: "deposit" | "withdrawal";
+            /** Ngn Amount */
+            ngn_amount?: number | string | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** CryptoDepositCreateResponse */
+        CryptoDepositCreateResponse: {
+            entry: components["schemas"]["CryptoDepositItemView"];
+            summary: components["schemas"]["CryptoReturnSummaryView"];
+        };
+        /** CryptoDepositItemView */
+        CryptoDepositItemView: {
+            /** Amount Usdt */
+            amount_usdt: string;
+            /** Effective Ngn Rate */
+            effective_ngn_rate: string | null;
+            /** Equity Before Usdt */
+            equity_before_usdt: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "deposit" | "withdrawal";
+            /** Ngn Amount */
+            ngn_amount: string | null;
+            /** Note */
+            note: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+        };
+        /** CryptoDepositsResponse */
+        CryptoDepositsResponse: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["CryptoDepositItemView"][];
+            summary: components["schemas"]["CryptoReturnSummaryView"];
+        };
+        /** CryptoEffectiveLimitsView */
+        CryptoEffectiveLimitsView: {
+            /** Anti Martingale Halved */
+            anti_martingale_halved: boolean;
+            /** Daily Loss Pct */
+            daily_loss_pct: string;
+            /** Is Micro Active */
+            is_micro_active: boolean;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: string;
+            /** Max Group Risk Pct */
+            max_group_risk_pct: string;
+            /** Max Risk Pct */
+            max_risk_pct: string;
+            /** Risk Pct */
+            risk_pct: string;
+            /** Weekly Loss Pct */
+            weekly_loss_pct: string;
+        };
         /** CryptoFetchJob */
         CryptoFetchJob: {
             /**
@@ -1574,7 +1731,7 @@ export interface components {
              * @default BTCUSDT
              * @enum {string}
              */
-            perp_symbol: "BTCUSDT" | "ETHUSDT";
+            perp_symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT";
             /**
              * Start Equity
              * @default 10000
@@ -1730,6 +1887,119 @@ export interface components {
             /** Unrealised Pnl */
             unrealised_pnl: string;
         };
+        /** CryptoPaperClosedTradeView */
+        CryptoPaperClosedTradeView: {
+            /**
+             * Closed At
+             * Format: date-time
+             */
+            closed_at: string;
+            /** Entry Price */
+            entry_price: string;
+            /** Exit Price */
+            exit_price: string;
+            /** Exit Reason */
+            exit_reason: string;
+            /** Fees Usdt */
+            fees_usdt: string;
+            /** Gross Pnl Usdt */
+            gross_pnl_usdt: string;
+            /** Holding Seconds */
+            holding_seconds: number;
+            /** Is Explore */
+            is_explore: boolean;
+            /** Mae R */
+            mae_r: string;
+            /** Mfe R */
+            mfe_r: string;
+            /** Net Pnl Usdt */
+            net_pnl_usdt: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Position Id */
+            position_id: string;
+            /** Qty */
+            qty: string;
+            /** R Multiple */
+            r_multiple: string;
+            /** Stop Loss */
+            stop_loss: string;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Take Profit */
+            take_profit: string | null;
+        };
+        /** CryptoPaperPositionView */
+        CryptoPaperPositionView: {
+            /** Entry Fee Usdt */
+            entry_fee_usdt: string;
+            /** Entry Price */
+            entry_price: string;
+            /** Is Explore */
+            is_explore: boolean;
+            /** Mae Price */
+            mae_price: string;
+            /** Mfe Price */
+            mfe_price: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Position Id */
+            position_id: string;
+            /** Qty */
+            qty: string;
+            /** Stop Loss */
+            stop_loss: string;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Take Profit */
+            take_profit: string | null;
+        };
+        /** CryptoPaperResetRequest */
+        CryptoPaperResetRequest: {
+            /**
+             * Start Equity Usdt
+             * @default 20
+             */
+            start_equity_usdt: number | string;
+        };
+        /** CryptoPaperResponse */
+        CryptoPaperResponse: {
+            /** Avg R */
+            avg_r: number | null;
+            /** Cash Usdt */
+            cash_usdt: string;
+            /** Closed Trades */
+            closed_trades: components["schemas"]["CryptoPaperClosedTradeView"][];
+            effective_limits?: components["schemas"]["CryptoEffectiveLimitsView"] | null;
+            /** Equity Usdt */
+            equity_usdt: string;
+            /** Positions */
+            positions: components["schemas"]["CryptoPaperPositionView"][];
+            /** Realised Pnl Usdt */
+            realised_pnl_usdt: string;
+            /** Start Equity Usdt */
+            start_equity_usdt: string;
+            /** Total Fees Usdt */
+            total_fees_usdt: string;
+            /** Trade Count */
+            trade_count: number;
+            /** Unrealised Pnl Usdt */
+            unrealised_pnl_usdt: string;
+            /** Warning */
+            warning?: string | null;
+            /** Win Rate Pct */
+            win_rate_pct: number | null;
+        };
         /** CryptoPolicySummary */
         CryptoPolicySummary: {
             /**
@@ -1753,6 +2023,63 @@ export interface components {
             max_open_positions: number;
             /** Max Risk Pct */
             max_risk_pct: number;
+            /**
+             * Micro Anti Martingale Dd Pct
+             * @default 10
+             */
+            micro_anti_martingale_dd_pct: number;
+            /**
+             * Micro Base Risk Pct
+             * @default 1.5
+             */
+            micro_base_risk_pct: number;
+            /** Micro Capital Cap Usdt */
+            micro_capital_cap_usdt?: number | null;
+            /**
+             * Micro Daily Loss Pct
+             * @default 6
+             */
+            micro_daily_loss_pct: number;
+            /**
+             * Micro Equity Threshold Usdt
+             * @default 100
+             */
+            micro_equity_threshold_usdt: number;
+            /**
+             * Micro Max Drawdown Pct
+             * @default 30
+             */
+            micro_max_drawdown_pct: number;
+            /**
+             * Micro Max Group Risk Pct
+             * @default 4
+             */
+            micro_max_group_risk_pct: number;
+            /**
+             * Micro Max Risk Pct
+             * @default 3
+             */
+            micro_max_risk_pct: number;
+            /**
+             * Micro Min Fee Multiple
+             * @default 8
+             */
+            micro_min_fee_multiple: number;
+            /**
+             * Micro Min Reward Risk
+             * @default 1.5
+             */
+            micro_min_reward_risk: number;
+            /**
+             * Micro Mode Enabled
+             * @default false
+             */
+            micro_mode_enabled: boolean;
+            /**
+             * Micro Weekly Loss Pct
+             * @default 12
+             */
+            micro_weekly_loss_pct: number;
             /** Risk Pct */
             risk_pct: number;
             /** Weekly Loss Pct */
@@ -1795,6 +2122,25 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** CryptoReturnSummaryView */
+        CryptoReturnSummaryView: {
+            /** Avg Ngn Rate */
+            avg_ngn_rate: string | null;
+            /** Current Equity Usdt */
+            current_equity_usdt: string;
+            /** Initial Equity Usdt */
+            initial_equity_usdt: string;
+            /** Net Deposits Usdt */
+            net_deposits_usdt: string;
+            /** Total Deposited Usdt */
+            total_deposited_usdt: string;
+            /** Total Withdrawn Usdt */
+            total_withdrawn_usdt: string;
+            /** Trading Pnl Usdt */
+            trading_pnl_usdt: string;
+            /** Twr Pct */
+            twr_pct: string;
+        };
         /** CryptoRunStepJob */
         CryptoRunStepJob: {
             /**
@@ -1825,7 +2171,7 @@ export interface components {
              * @default BTCUSDT
              * @enum {string}
              */
-            symbol: "BTCUSDT" | "ETHUSDT";
+            symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT";
         };
         /** CryptoRunStepResult */
         CryptoRunStepResult: {
@@ -1895,6 +2241,37 @@ export interface components {
              * @default false
              */
             warming_up: boolean;
+        };
+        /** CryptoSpotPairRuleView */
+        CryptoSpotPairRuleView: {
+            /** Amount Precision */
+            amount_precision: number;
+            /** Fee Rate */
+            fee_rate: string;
+            /** Gate Pair */
+            gate_pair: string;
+            /** Min Base Amount */
+            min_base_amount: string;
+            /** Min Quote Amount */
+            min_quote_amount: string;
+            /** Price Precision */
+            price_precision: number;
+            /** Symbol */
+            symbol: string;
+            /** Tradable */
+            tradable: boolean;
+        };
+        /** CryptoSpotRulesResponse */
+        CryptoSpotRulesResponse: {
+            /** Rules */
+            rules: components["schemas"]["CryptoSpotPairRuleView"][];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "live" | "fallback";
+            /** Warning */
+            warning?: string | null;
         };
         /** CryptoStatusResponse */
         CryptoStatusResponse: {
@@ -2037,7 +2414,7 @@ export interface components {
              * @default BTCUSDT
              * @enum {string}
              */
-            symbol: "BTCUSDT" | "ETHUSDT";
+            symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT";
         };
         /**
          * CryptoWalkForwardFold
@@ -3881,6 +4258,74 @@ export interface operations {
             };
         };
     };
+    get_crypto_deposits_api_crypto_deposits_get: {
+        parameters: {
+            query?: {
+                current_equity_usdt?: number | string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoDepositsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_crypto_deposit_api_crypto_deposits_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CryptoDepositCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoDepositCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     start_crypto_fetch_api_crypto_fetch_post: {
         parameters: {
             query?: never;
@@ -4090,6 +4535,63 @@ export interface operations {
             };
         };
     };
+    get_crypto_paper_api_crypto_paper_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoPaperResponse"];
+                };
+            };
+        };
+    };
+    reset_crypto_paper_api_crypto_paper_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CryptoPaperResetRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoPaperResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     flatten_crypto_positions_api_crypto_positions_flatten_post: {
         parameters: {
             query?: never;
@@ -4224,6 +4726,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_spot_rules_api_crypto_spot_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoSpotRulesResponse"];
                 };
             };
         };

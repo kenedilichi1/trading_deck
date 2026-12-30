@@ -60,6 +60,33 @@ class CryptoTick:
     ask: Decimal | None
 
 
+@dataclass(frozen=True)
+class SpotPairRules:
+    """Live Gate.io spot currency-pair fee and order-size rules."""
+
+    symbol: str
+    gate_pair: str
+    fee_rate: Decimal
+    min_base_amount: Decimal
+    min_quote_amount: Decimal
+    amount_precision: int
+    price_precision: int
+    tradable: bool
+
+
+@dataclass(frozen=True)
+class OpenInterestPoint:
+    """Single Gate.io futures contract_stats open-interest / LSR observation (UTC)."""
+
+    symbol: str
+    time: datetime
+    open_interest: Decimal
+    open_interest_usd: Decimal
+    lsr_taker: Decimal | None
+    lsr_account: Decimal | None
+    mark_price: Decimal | None
+
+
 def to_gate_symbol(symbol: str) -> str:
     """Map an internal crypto symbol (e.g. BTCUSDT, BTCUSDT_SPOT) to Gate.io wire format."""
     instrument = CRYPTO_INSTRUMENTS.get(symbol)
@@ -342,6 +369,130 @@ def parse_gate_spot_ticker(payload: Any, *, now: datetime) -> CryptoTick:
     return CryptoTick(time=now_utc, last=last, bid=bid, ask=ask)
 
 
+def _parse_non_negative_decimal(raw: Any, field: str, endpoint: str) -> Decimal:
+    if isinstance(raw, bool):
+        raise GateMarketDataError(f"{endpoint}: invalid boolean {field} {raw!r}")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise GateMarketDataError(f"{endpoint}: missing or blank {field} {raw!r}")
+    text = raw.strip() if isinstance(raw, str) else str(raw)
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise GateMarketDataError(f"{endpoint}: invalid {field} {raw!r}") from exc
+    if not value.is_finite() or value < 0:
+        raise GateMarketDataError(f"{endpoint}: negative or non-finite {field} {raw!r}")
+    return value
+
+
+def _parse_optional_non_negative_decimal(raw: Any, field: str, endpoint: str) -> Decimal | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return _parse_non_negative_decimal(raw, field, endpoint)
+
+
+def _parse_non_negative_int(raw: Any, field: str, endpoint: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise GateMarketDataError(f"{endpoint}: invalid integer {field} {raw!r}")
+    if raw < 0:
+        raise GateMarketDataError(f"{endpoint}: negative {field} {raw!r}")
+    return raw
+
+
+def parse_gate_spot_pair_rules(payload: Any, *, symbol: str) -> SpotPairRules:
+    """Parse Gate.io `GET /spot/currency_pairs/{pair}` payload into `SpotPairRules`."""
+    endpoint = "/spot/currency_pairs"
+    if not isinstance(payload, dict):
+        raise GateMarketDataError(f"{endpoint}: payload must be a JSON object")
+    if "label" in payload:
+        label = payload.get("label")
+        message = payload.get("message", "unknown error")
+        raise GateMarketDataError(f"{endpoint}: Gate.io error {label} ({message})")
+
+    gate_pair = payload.get("id")
+    if not isinstance(gate_pair, str) or not gate_pair.strip():
+        raise GateMarketDataError(f"{endpoint}: missing or blank 'id' in {payload!r}")
+
+    fee_pct = _parse_non_negative_decimal(payload.get("fee"), "fee", endpoint)
+    fee_rate = fee_pct / Decimal("100")
+    min_base_amount = _parse_positive_decimal(
+        payload.get("min_base_amount"), "min_base_amount", endpoint
+    )
+    min_quote_amount = _parse_positive_decimal(
+        payload.get("min_quote_amount"), "min_quote_amount", endpoint
+    )
+    amount_precision = _parse_non_negative_int(
+        payload.get("amount_precision"), "amount_precision", endpoint
+    )
+    price_precision = _parse_non_negative_int(payload.get("precision"), "precision", endpoint)
+    trade_status = payload.get("trade_status")
+    if not isinstance(trade_status, str) or not trade_status.strip():
+        raise GateMarketDataError(f"{endpoint}: missing or invalid 'trade_status' in {payload!r}")
+
+    return SpotPairRules(
+        symbol=symbol,
+        gate_pair=gate_pair.strip(),
+        fee_rate=fee_rate,
+        min_base_amount=min_base_amount,
+        min_quote_amount=min_quote_amount,
+        amount_precision=amount_precision,
+        price_precision=price_precision,
+        tradable=trade_status.strip() == "tradable",
+    )
+
+
+def parse_gate_contract_stats(payload: Any, *, symbol: str) -> tuple[OpenInterestPoint, ...]:
+    """Parse Gate.io `GET /futures/usdt/contract_stats` payload sorted ascending by UTC time."""
+    endpoint = "/futures/usdt/contract_stats"
+    if not isinstance(payload, list):
+        raise GateMarketDataError(f"{endpoint}: payload must be a JSON list")
+
+    points: list[OpenInterestPoint] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            raise GateMarketDataError(f"{endpoint}: malformed entry {item!r}, expected object")
+        for key in ("time", "open_interest", "open_interest_usd"):
+            if key not in item:
+                raise GateMarketDataError(f"{endpoint}: missing field {key!r} in {item!r}")
+        ts_sec = _parse_epoch_sec(item["time"], endpoint)
+        try:
+            obs_time = datetime.fromtimestamp(ts_sec, tz=UTC)
+        except (ValueError, OverflowError, OSError) as exc:
+            raise GateMarketDataError(f"{endpoint}: out-of-range timestamp {ts_sec!r}") from exc
+
+        oi = _parse_non_negative_decimal(item["open_interest"], "open_interest", endpoint)
+        oi_usd = _parse_non_negative_decimal(
+            item["open_interest_usd"], "open_interest_usd", endpoint
+        )
+        lsr_taker = _parse_optional_non_negative_decimal(
+            item.get("lsr_taker"), "lsr_taker", endpoint
+        )
+        lsr_account = _parse_optional_non_negative_decimal(
+            item.get("lsr_account"), "lsr_account", endpoint
+        )
+        mark_price = _parse_optional_positive_decimal(
+            item.get("mark_price"), "mark_price", endpoint
+        )
+        points.append(
+            OpenInterestPoint(
+                symbol=symbol,
+                time=obs_time,
+                open_interest=oi,
+                open_interest_usd=oi_usd,
+                lsr_taker=lsr_taker,
+                lsr_account=lsr_account,
+                mark_price=mark_price,
+            )
+        )
+
+    points.sort(key=lambda p: p.time)
+    seen_times: set[datetime] = set()
+    for pt in points:
+        if pt.time in seen_times:
+            raise GateMarketDataError(f"{endpoint}: duplicate time {pt.time.isoformat()}")
+        seen_times.add(pt.time)
+    return tuple(points)
+
+
 class GatePublicMarketData:
     """Thin client for Gate.io API v4 public market-data endpoints (no API keys required)."""
 
@@ -575,6 +726,35 @@ class GatePublicMarketData:
             return parse_gate_spot_ticker(payload, now=now_utc)
 
         raise GateMarketDataError(f"unsupported category {category!r}")
+
+    def fetch_spot_pair_rules(self, symbol: str) -> SpotPairRules:
+        """Fetch live spot fee and order-size rules from `GET /spot/currency_pairs/{pair}`."""
+        gate_pair = to_gate_symbol(symbol)
+        url = f"{self.base_url}/spot/currency_pairs/{gate_pair}"
+        payload = self._http_get(url, {})
+        return parse_gate_spot_pair_rules(payload, symbol=symbol)
+
+    def fetch_open_interest(
+        self,
+        symbol: str,
+        *,
+        interval: Literal["5m", "15m", "30m", "1h", "4h", "1d"] = "1h",
+        limit: int = 100,
+    ) -> tuple[OpenInterestPoint, ...]:
+        """Fetch open-interest and LSR history from `GET /futures/usdt/contract_stats`."""
+        gate_symbol = to_gate_symbol(symbol)
+        if interval not in ("5m", "15m", "30m", "1h", "4h", "1d"):
+            raise GateMarketDataError(f"unsupported contract_stats interval {interval!r}")
+        if limit < 1:
+            raise ValueError(f"limit must be >= 1, got {limit}")
+        url = f"{self.base_url}/futures/usdt/contract_stats"
+        params: dict[str, str | int] = {
+            "contract": gate_symbol,
+            "interval": interval,
+            "limit": limit,
+        }
+        payload = self._http_get(url, params)
+        return parse_gate_contract_stats(payload, symbol=symbol)
 
 
 async def stream_gate_ticks(

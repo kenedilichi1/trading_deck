@@ -192,3 +192,91 @@ def test_corrupt_or_invalid_json_fails_closed(tmp_path: Path, label: str, raw_co
 
     with pytest.raises(CryptoRiskBookStoreError):
         store.load_and_roll(equity=_usdt("10000"), now=now, open_positions=())
+
+
+def test_load_and_roll_capped_anchors_offset_and_tracks_virtual_drawdown(tmp_path: Path) -> None:
+    path = tmp_path / "capped_book.json"
+    store = JsonCryptoRiskBookStore(path)
+    t1 = datetime(2026, 6, 3, 10, 0, tzinfo=UTC)
+
+    # Cycle 1: exchange balance $1000 with capital_cap_usdt=$20 -> offset=$980, virtual equity=$20
+    loaded1 = store.load_and_roll_capped(
+        exchange_equity=_usdt("1000"),
+        now=t1,
+        open_positions=(),
+        capital_cap_usdt=Decimal("20"),
+    )
+    assert loaded1.exchange_offset_usdt == Decimal("980")
+    assert loaded1.virtual_equity_exhausted is False
+    assert loaded1.book.equity == _usdt("20")
+    assert loaded1.book.peak_equity == Decimal("20")
+    assert loaded1.book.day_start_equity == Decimal("20")
+    store.save(loaded1.book, exchange_offset_usdt=loaded1.exchange_offset_usdt)
+
+    # Cycle 2: exchange loses $6 ($994) -> virtual equity is $14 (30% drawdown vs $20 peak!)
+    t2 = datetime(2026, 6, 3, 14, 0, tzinfo=UTC)
+    store2 = JsonCryptoRiskBookStore(path)
+    loaded2 = store2.load_and_roll_capped(
+        exchange_equity=_usdt("994"),
+        now=t2,
+        open_positions=(),
+        capital_cap_usdt=Decimal("20"),
+    )
+    assert loaded2.exchange_offset_usdt == Decimal("980")
+    assert loaded2.virtual_equity_exhausted is False
+    assert loaded2.book.equity == _usdt("14")
+    assert loaded2.book.peak_equity == Decimal("20")
+    assert loaded2.book.day_start_equity == Decimal("20")
+    store2.save(loaded2.book, exchange_offset_usdt=loaded2.exchange_offset_usdt)
+
+    # Cycle 3: exchange drops to $980 (or below) -> virtual equity exhausted (<= 0), fail closed!
+    t3 = datetime(2026, 6, 4, 1, 0, tzinfo=UTC)  # Next UTC day
+    store3 = JsonCryptoRiskBookStore(path)
+    loaded3 = store3.load_and_roll_capped(
+        exchange_equity=_usdt("979"),
+        now=t3,
+        open_positions=(),
+        capital_cap_usdt=Decimal("20"),
+    )
+    assert loaded3.virtual_equity_exhausted is True
+    assert loaded3.book.equity.amount <= Decimal("0")
+    assert loaded3.book.peak_equity == Decimal("20")
+    # Saving after exhaustion keeps valid positive baselines on disk for future loads
+    store3.save(loaded3.book, exchange_offset_usdt=loaded3.exchange_offset_usdt)
+    reloaded = JsonCryptoRiskBookStore(path).load_and_roll_capped(
+        exchange_equity=_usdt("979"),
+        now=t3,
+        open_positions=(),
+        capital_cap_usdt=Decimal("20"),
+    )
+    assert reloaded.virtual_equity_exhausted is True
+
+
+@pytest.mark.parametrize("bad_offset", ["-1", "NaN", "Infinity", True, "abc"])
+def test_load_and_roll_capped_rejects_invalid_stored_exchange_offset(
+    tmp_path: Path, bad_offset: object
+) -> None:
+    path = tmp_path / "bad_offset.json"
+    path.write_text(
+        json.dumps(
+            {
+                "currency": "USDT",
+                "day_start_equity": "20",
+                "week_start_equity": "20",
+                "peak_equity": "20",
+                "utc_day": "2026-06-03",
+                "utc_week_start": "2026-06-01",
+                "exchange_offset_usdt": bad_offset,
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = JsonCryptoRiskBookStore(path)
+    now = datetime(2026, 6, 3, 12, 0, tzinfo=UTC)
+    with pytest.raises(CryptoRiskBookStoreError):
+        store.load_and_roll_capped(
+            exchange_equity=_usdt("1000"),
+            now=now,
+            open_positions=(),
+            capital_cap_usdt=Decimal("20"),
+        )

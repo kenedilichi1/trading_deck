@@ -139,7 +139,7 @@ def test_crypto_order_request_rejects_invalid_boundaries() -> None:
             client_order_id="cid-qty",
             symbol="BTCUSDT",
             side=Side.BUY,
-            qty=Decimal("0.0005"),
+            qty=Decimal("0.00005"),
             entry_price_hint=Decimal("60000"),
             stop_loss=Decimal("59000"),
         )

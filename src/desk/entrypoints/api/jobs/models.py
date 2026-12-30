@@ -198,7 +198,7 @@ class CryptoBacktestJob(BaseModel):
 
 
 class CryptoFundingCaptureParams(BaseModel):
-    perp_symbol: Literal["BTCUSDT", "ETHUSDT"] = "BTCUSDT"
+    perp_symbol: Literal["BTCUSDT", "ETHUSDT", "SOLUSDT"] = "BTCUSDT"
     timeframe: Literal["H1", "H4"] = "H4"
     start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
     allocation_pct: float = Field(default=80.0, gt=0, le=100.0, allow_inf_nan=False)
@@ -219,7 +219,7 @@ class CryptoFundingCaptureJob(BaseModel):
 
 class CryptoRunStepParams(BaseModel):
     spec: str = Field(min_length=1)
-    symbol: Literal["BTCUSDT", "ETHUSDT"] = "BTCUSDT"
+    symbol: Literal["BTCUSDT", "ETHUSDT", "SOLUSDT"] = "BTCUSDT"
     execution_mode: Literal["dry_run", "testnet"] = "dry_run"
     bars_source: Literal["live", "stored"] = "live"
 
@@ -231,7 +231,7 @@ class CryptoRunStepJob(BaseModel):
 
 class CryptoValidateParams(BaseModel):
     spec: str = Field(min_length=1)
-    symbol: Literal["BTCUSDT", "ETHUSDT"] = "BTCUSDT"
+    symbol: Literal["BTCUSDT", "ETHUSDT", "SOLUSDT"] = "BTCUSDT"
     start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
     risk_pct: float = Field(default=0.5, gt=0, le=1.0, allow_inf_nan=False)
     max_leverage: float = Field(default=1.0, gt=0, le=2.0, allow_inf_nan=False)

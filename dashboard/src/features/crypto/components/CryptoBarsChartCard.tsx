@@ -28,8 +28,10 @@ import { utcLabel } from "@/utils/utcLabel";
 const CHART_SYMBOLS = [
   "BTCUSDT",
   "ETHUSDT",
+  "SOLUSDT",
   "BTCUSDT_SPOT",
   "ETHUSDT_SPOT",
+  "SOLUSDT_SPOT",
 ] as const;
 const CHART_TIMEFRAMES: readonly CryptoFetchTimeframe[] = [
   "M15",

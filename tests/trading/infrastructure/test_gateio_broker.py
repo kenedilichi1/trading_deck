@@ -314,6 +314,7 @@ def test_verify_api_key_fails_closed_when_permissions_missing_or_unsafe() -> Non
 def test_open_positions_converts_quanto_and_attaches_active_price_order_sl() -> None:
     assert DEFAULT_GATE_QUANTO_MULTIPLIERS["BTC_USDT"] == Decimal("0.0001")
     assert DEFAULT_GATE_QUANTO_MULTIPLIERS["ETH_USDT"] == Decimal("0.01")
+    assert DEFAULT_GATE_QUANTO_MULTIPLIERS["SOL_USDT"] == Decimal("1")
 
     def fake_http(
         method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
@@ -645,9 +646,9 @@ def test_emergency_cancel_and_close_all_passes_contract_and_closes_resiliently()
         for m, u, d in calls
         if m == "DELETE" and u.endswith("/futures/usdt/price_orders") and d is not None
     ]
-    assert set(delete_orders_contracts) == {"BTC_USDT", "ETH_USDT"}
-    # Failed close on BTC_USDT MUST preserve its stop-loss; only closed ETH_USDT deleted.
-    assert set(delete_price_contracts) == {"ETH_USDT"}
+    assert set(delete_orders_contracts) == {"BTC_USDT", "ETH_USDT", "SOL_USDT"}
+    # Failed close on BTC_USDT MUST preserve its stop-loss; closed ETH_USDT & flat SOL_USDT deleted.
+    assert set(delete_price_contracts) == {"ETH_USDT", "SOL_USDT"}
 
 
 # ---------------------------------------------------------------------------

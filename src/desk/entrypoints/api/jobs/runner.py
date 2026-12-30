@@ -862,15 +862,24 @@ class DeskJobRunner:
         risk_book_store = JsonCryptoRiskBookStore(
             self._crypto_journal_path.parent / f"crypto_risk_book_{p.execution_mode}.json"
         )
+        capital_cap = policy.micro_mode.capital_cap_usdt if policy.micro_mode.enabled else None
         try:
-            book = risk_book_store.load_and_roll(
-                equity=Money(amount=equity_dec, currency="USDT"),
+            loaded = risk_book_store.load_and_roll_capped(
+                exchange_equity=Money(amount=equity_dec, currency="USDT"),
                 now=now,
                 open_positions=risk_positions,
+                capital_cap_usdt=capital_cap,
             )
-            risk_book_store.save(book)
+            book = loaded.book
+            risk_book_store.save(book, exchange_offset_usdt=loaded.exchange_offset_usdt)
         except CryptoRiskBookStoreError as exc:
             raise RunFailed(str(exc)) from exc
+
+        if loaded.virtual_equity_exhausted:
+            engage_crypto_kill("crypto virtual capital cap exhausted", now)
+            raise RunFailed("Crypto virtual capital cap exhausted; KILL_CRYPTO engaged")
+
+        equity_dec = book.equity.amount
 
         raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
         scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)

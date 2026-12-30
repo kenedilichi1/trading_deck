@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -25,15 +26,25 @@ def committed_text() -> str:
 def test_committed_crypto_policy_loads_in_testnet_mode() -> None:
     policy = load_crypto_risk_policy()
     assert policy.account_mode == "testnet"
-    assert policy.allowed_pairs == ("BTCUSDT", "ETHUSDT")
+    assert policy.allowed_pairs == (
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "BTCUSDT_SPOT",
+        "ETHUSDT_SPOT",
+        "SOLUSDT_SPOT",
+    )
     assert set(policy.allowed_pairs) <= set(CRYPTO_INSTRUMENTS)
+    assert policy.micro_mode.enabled is True
+    assert policy.micro_mode.capital_cap_usdt == Decimal("20")
+    assert policy.micro_mode.equity_threshold_usdt == Decimal("100")
     assert policy.kill_switch.flag_file == Path("runtime/KILL_CRYPTO")
     assert policy.kill_switch.global_flag_file == Path("runtime/KILL")
 
 
 def test_duplicate_key_is_rejected(tmp_path: Path) -> None:
-    text = committed_text().replace("per_trade:\n", "per_trade:\n  max_risk_pct: 1.0\n", 1)
-    assert text.count("max_risk_pct:") == 2
+    text = committed_text().replace("per_trade:\n", "per_trade:\n  min_stop_pct: 0.1\n", 1)
+    assert text.count("min_stop_pct:") == 2
     with pytest.raises(CryptoRiskPolicyError, match="duplicate"):
         load_crypto_risk_policy(write_policy(tmp_path, text))
 
@@ -120,8 +131,8 @@ def test_duplicate_top_level_and_nested_yaml_keys_rejected(tmp_path: Path) -> No
         load_crypto_risk_policy(write_policy(tmp_path, dup_top))
 
     dup_nested = committed_text().replace(
-        "    btc_eth:\n",
-        "    btc_eth:\n      - BTCUSDT\n    btc_eth:\n",
+        "    btc_eth_sol:\n",
+        "    btc_eth_sol:\n      - BTCUSDT\n    btc_eth_sol:\n",
         1,
     )
     with pytest.raises(CryptoRiskPolicyError, match="duplicate"):

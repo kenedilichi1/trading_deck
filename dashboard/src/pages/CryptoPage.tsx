@@ -8,6 +8,7 @@ import { CryptoAccountCard } from "@/features/crypto/components/CryptoAccountCar
 import { CryptoBacktestCard } from "@/features/crypto/components/CryptoBacktestCard";
 import { CryptoBarsChartCard } from "@/features/crypto/components/CryptoBarsChartCard";
 import { CryptoJournalCard } from "@/features/crypto/components/CryptoJournalCard";
+import { CryptoMicroPaperCard } from "@/features/crypto/components/CryptoMicroPaperCard";
 import { CryptoRiskPreflightCard } from "@/features/crypto/components/CryptoRiskPreflightCard";
 import { CryptoRunStepCard } from "@/features/crypto/components/CryptoRunStepCard";
 import { CryptoStatusCard } from "@/features/crypto/components/CryptoStatusCard";
@@ -102,6 +103,7 @@ export function CryptoPage() {
         }}
       </Loaded>
 
+      <CryptoMicroPaperCard hasSession={hasSession} />
       <CryptoBarsChartCard refreshKey={refreshKey} />
       <FundingPanel hasSession={hasSession} onFetched={handleFetched} />
       <CryptoJournalCard refreshKey={cycleRefreshKey} />

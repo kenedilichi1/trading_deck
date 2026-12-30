@@ -10,7 +10,7 @@ import asyncio
 import json
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -44,18 +44,32 @@ from desk.market_data.infrastructure.gateio_public import (
     GateCategory,
     GateMarketDataError,
     GatePublicMarketData,
+    SpotPairRules,
+    to_gate_symbol,
 )
 from desk.market_data.infrastructure.gateio_ws import stream_gate_ws_ticks
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.market_data.infrastructure.read_models import BarView
+from desk.operations.infrastructure.crypto_deposits import (
+    CryptoDepositEntry,
+    CryptoReturnSummary,
+    JsonlCryptoDepositsLedger,
+    compute_twr,
+)
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
-from desk.risk.domain.crypto_policy import CryptoRiskPolicy
+from desk.risk.domain.crypto_policy import (
+    CryptoRiskBook,
+    CryptoRiskPolicy,
+    EffectiveCryptoLimits,
+    effective_crypto_limits,
+)
 from desk.risk.infrastructure.crypto_policy_file import (
     CryptoRiskPolicyError,
     load_crypto_risk_policy,
 )
 from desk.risk.infrastructure.kill_switch import flag_engaged, write_flag
 from desk.risk.infrastructure.read_models import KillSwitchState, kill_switch_state
+from desk.shared.domain.money import Money
 from desk.shared.domain.time import iso_utc
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
@@ -69,8 +83,20 @@ from desk.trading.infrastructure.gateio_broker import (
     GateCredentials,
     GatePermissionError,
 )
+from desk.trading.infrastructure.spot_paper_broker import (
+    SpotPaperBroker,
+    SpotPaperError,
+    SpotPaperSnapshot,
+)
 
 _DEFAULT_REASON: Final = "engaged from the dashboard"
+_SPOT_RULE_SYMBOLS: Final[tuple[str, ...]] = (
+    "BTCUSDT_SPOT",
+    "ETHUSDT_SPOT",
+    "SOLUSDT_SPOT",
+)
+_DEFAULT_SPOT_FEE_RATE: Final = Decimal("0.002")
+_DEFAULT_SPOT_MIN_QUOTE: Final = Decimal("3")
 
 CryptoTickStreamFactory = Callable[
     [str, GateCategory, Callable[[], Awaitable[bool]]],
@@ -128,6 +154,144 @@ class CryptoPolicySummary(BaseModel):
     max_drawdown_pct: float
     max_open_positions: int
     max_group_risk_pct: float
+    micro_mode_enabled: bool = False
+    micro_equity_threshold_usdt: float = 100.0
+    micro_capital_cap_usdt: float | None = None
+    micro_base_risk_pct: float = 1.5
+    micro_max_risk_pct: float = 3.0
+    micro_daily_loss_pct: float = 6.0
+    micro_weekly_loss_pct: float = 12.0
+    micro_max_drawdown_pct: float = 30.0
+    micro_max_group_risk_pct: float = 4.0
+    micro_anti_martingale_dd_pct: float = 10.0
+    micro_min_fee_multiple: float = 8.0
+    micro_min_reward_risk: float = 1.5
+
+
+class CryptoSpotPairRuleView(BaseModel):
+    symbol: str
+    gate_pair: str
+    fee_rate: str
+    min_base_amount: str
+    min_quote_amount: str
+    amount_precision: int
+    price_precision: int
+    tradable: bool
+
+
+class CryptoSpotRulesResponse(BaseModel):
+    source: Literal["live", "fallback"]
+    warning: str | None = None
+    rules: list[CryptoSpotPairRuleView]
+
+
+class CryptoPaperPositionView(BaseModel):
+    position_id: str
+    symbol: str
+    strategy: str
+    opened_at: datetime
+    qty: str
+    entry_price: str
+    stop_loss: str
+    take_profit: str | None
+    entry_fee_usdt: str
+    mfe_price: str
+    mae_price: str
+    is_explore: bool
+
+
+class CryptoPaperClosedTradeView(BaseModel):
+    position_id: str
+    symbol: str
+    strategy: str
+    opened_at: datetime
+    closed_at: datetime
+    qty: str
+    entry_price: str
+    exit_price: str
+    stop_loss: str
+    take_profit: str | None
+    gross_pnl_usdt: str
+    fees_usdt: str
+    net_pnl_usdt: str
+    r_multiple: str
+    mfe_r: str
+    mae_r: str
+    holding_seconds: int
+    exit_reason: str
+    is_explore: bool
+
+
+class CryptoEffectiveLimitsView(BaseModel):
+    is_micro_active: bool
+    anti_martingale_halved: bool
+    risk_pct: str
+    max_risk_pct: str
+    daily_loss_pct: str
+    weekly_loss_pct: str
+    max_drawdown_pct: str
+    max_group_risk_pct: str
+
+
+class CryptoPaperResponse(BaseModel):
+    start_equity_usdt: str
+    cash_usdt: str
+    equity_usdt: str
+    realised_pnl_usdt: str
+    unrealised_pnl_usdt: str
+    total_fees_usdt: str
+    positions: list[CryptoPaperPositionView]
+    closed_trades: list[CryptoPaperClosedTradeView]
+    trade_count: int
+    win_rate_pct: float | None
+    avg_r: float | None
+    effective_limits: CryptoEffectiveLimitsView | None = None
+    warning: str | None = None
+
+
+class CryptoPaperResetRequest(BaseModel):
+    start_equity_usdt: Decimal = Field(
+        default=Decimal("20"), ge=Decimal("5"), le=Decimal("10000"), allow_inf_nan=False
+    )
+
+
+class CryptoDepositItemView(BaseModel):
+    time: datetime
+    kind: Literal["deposit", "withdrawal"]
+    amount_usdt: str
+    ngn_amount: str | None
+    effective_ngn_rate: str | None
+    equity_before_usdt: str
+    note: str
+
+
+class CryptoReturnSummaryView(BaseModel):
+    initial_equity_usdt: str
+    current_equity_usdt: str
+    total_deposited_usdt: str
+    total_withdrawn_usdt: str
+    net_deposits_usdt: str
+    trading_pnl_usdt: str
+    twr_pct: str
+    avg_ngn_rate: str | None
+
+
+class CryptoDepositsResponse(BaseModel):
+    count: int
+    items: list[CryptoDepositItemView]
+    summary: CryptoReturnSummaryView
+
+
+class CryptoDepositCreateRequest(BaseModel):
+    kind: Literal["deposit", "withdrawal"] = "deposit"
+    amount_usdt: Decimal = Field(gt=0, allow_inf_nan=False)
+    ngn_amount: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
+    note: str = Field(default="", max_length=300)
+
+
+class CryptoDepositCreateResponse(BaseModel):
+    entry: CryptoDepositItemView
+    summary: CryptoReturnSummaryView
 
 
 class CryptoStatusResponse(BaseModel):
@@ -405,6 +569,7 @@ def _clear_flag(
 
 
 def _policy_summary(policy: CryptoRiskPolicy) -> CryptoPolicySummary:
+    mm = policy.micro_mode
     return CryptoPolicySummary(
         account_mode=policy.account_mode,
         allowed_pairs=list(policy.allowed_pairs),
@@ -417,6 +582,163 @@ def _policy_summary(policy: CryptoRiskPolicy) -> CryptoPolicySummary:
         max_drawdown_pct=float(policy.loss_limits.max_drawdown_pct),
         max_open_positions=policy.exposure.max_open_positions,
         max_group_risk_pct=float(policy.exposure.max_group_risk_pct),
+        micro_mode_enabled=mm.enabled,
+        micro_equity_threshold_usdt=float(mm.equity_threshold_usdt),
+        micro_capital_cap_usdt=(
+            float(mm.capital_cap_usdt) if mm.capital_cap_usdt is not None else None
+        ),
+        micro_base_risk_pct=float(mm.base_risk_pct),
+        micro_max_risk_pct=float(mm.max_risk_pct),
+        micro_daily_loss_pct=float(mm.daily_loss_pct),
+        micro_weekly_loss_pct=float(mm.weekly_loss_pct),
+        micro_max_drawdown_pct=float(mm.max_drawdown_pct),
+        micro_max_group_risk_pct=float(mm.max_group_risk_pct),
+        micro_anti_martingale_dd_pct=float(mm.anti_martingale_dd_pct),
+        micro_min_fee_multiple=float(mm.min_fee_multiple),
+        micro_min_reward_risk=float(mm.min_reward_risk),
+    )
+
+
+def _fallback_spot_rule(symbol: str) -> SpotPairRules:
+    inst = CRYPTO_INSTRUMENTS[symbol]
+    step = inst.qty_step or Decimal("0.001")
+    step_exp = step.as_tuple().exponent
+    amt_prec = max(0, -step_exp) if isinstance(step_exp, int) else 3
+    return SpotPairRules(
+        symbol=symbol,
+        gate_pair=to_gate_symbol(symbol),
+        fee_rate=_DEFAULT_SPOT_FEE_RATE,
+        min_base_amount=inst.min_qty or Decimal("0.001"),
+        min_quote_amount=_DEFAULT_SPOT_MIN_QUOTE,
+        amount_precision=amt_prec,
+        price_precision=inst.digits,
+        tradable=True,
+    )
+
+
+def _spot_rule_view(rule: SpotPairRules) -> CryptoSpotPairRuleView:
+    return CryptoSpotPairRuleView(
+        symbol=rule.symbol,
+        gate_pair=rule.gate_pair,
+        fee_rate=str(rule.fee_rate),
+        min_base_amount=str(rule.min_base_amount),
+        min_quote_amount=str(rule.min_quote_amount),
+        amount_precision=rule.amount_precision,
+        price_precision=rule.price_precision,
+        tradable=rule.tradable,
+    )
+
+
+def _limits_view(limits: EffectiveCryptoLimits) -> CryptoEffectiveLimitsView:
+    return CryptoEffectiveLimitsView(
+        is_micro_active=limits.is_micro_active,
+        anti_martingale_halved=limits.anti_martingale_halved,
+        risk_pct=str(limits.risk_pct),
+        max_risk_pct=str(limits.max_risk_pct),
+        daily_loss_pct=str(limits.daily_loss_pct),
+        weekly_loss_pct=str(limits.weekly_loss_pct),
+        max_drawdown_pct=str(limits.max_drawdown_pct),
+        max_group_risk_pct=str(limits.max_group_risk_pct),
+    )
+
+
+def _paper_response(
+    snap: SpotPaperSnapshot,
+    *,
+    effective_limits: EffectiveCryptoLimits | None,
+    warning: str | None = None,
+) -> CryptoPaperResponse:
+    trade_count = len(snap.closed_trades)
+    if trade_count > 0:
+        winners = sum(1 for t in snap.closed_trades if t.net_pnl_usdt > Decimal(0))
+        win_rate_pct: float | None = round(winners / trade_count * 100.0, 2)
+        avg_r_dec = sum((t.r_multiple for t in snap.closed_trades), Decimal(0)) / Decimal(
+            trade_count
+        )
+        avg_r: float | None = round(float(avg_r_dec), 4)
+    else:
+        win_rate_pct = None
+        avg_r = None
+    return CryptoPaperResponse(
+        start_equity_usdt=str(snap.start_equity_usdt),
+        cash_usdt=str(snap.cash_usdt),
+        equity_usdt=str(snap.equity_usdt),
+        realised_pnl_usdt=str(snap.realised_pnl_usdt),
+        unrealised_pnl_usdt=str(snap.unrealised_pnl_usdt),
+        total_fees_usdt=str(snap.total_fees_usdt),
+        positions=[
+            CryptoPaperPositionView(
+                position_id=p.position_id,
+                symbol=p.symbol,
+                strategy=p.strategy,
+                opened_at=p.opened_at,
+                qty=str(p.qty),
+                entry_price=str(p.entry_price),
+                stop_loss=str(p.stop_loss),
+                take_profit=str(p.take_profit) if p.take_profit is not None else None,
+                entry_fee_usdt=str(p.entry_fee_usdt),
+                mfe_price=str(p.mfe_price),
+                mae_price=str(p.mae_price),
+                is_explore=p.is_explore,
+            )
+            for p in snap.positions
+        ],
+        closed_trades=[
+            CryptoPaperClosedTradeView(
+                position_id=t.position_id,
+                symbol=t.symbol,
+                strategy=t.strategy,
+                opened_at=t.opened_at,
+                closed_at=t.closed_at,
+                qty=str(t.qty),
+                entry_price=str(t.entry_price),
+                exit_price=str(t.exit_price),
+                stop_loss=str(t.stop_loss),
+                take_profit=str(t.take_profit) if t.take_profit is not None else None,
+                gross_pnl_usdt=str(t.gross_pnl_usdt),
+                fees_usdt=str(t.fees_usdt),
+                net_pnl_usdt=str(t.net_pnl_usdt),
+                r_multiple=str(t.r_multiple),
+                mfe_r=str(t.mfe_r),
+                mae_r=str(t.mae_r),
+                holding_seconds=t.holding_seconds,
+                exit_reason=t.exit_reason,
+                is_explore=t.is_explore,
+            )
+            for t in reversed(snap.closed_trades)
+        ],
+        trade_count=trade_count,
+        win_rate_pct=win_rate_pct,
+        avg_r=avg_r,
+        effective_limits=_limits_view(effective_limits) if effective_limits is not None else None,
+        warning=warning,
+    )
+
+
+def _deposit_item_view(entry: CryptoDepositEntry) -> CryptoDepositItemView:
+    return CryptoDepositItemView(
+        time=entry.time,
+        kind=entry.kind,
+        amount_usdt=str(entry.amount_usdt),
+        ngn_amount=str(entry.ngn_amount) if entry.ngn_amount is not None else None,
+        effective_ngn_rate=(
+            str(entry.effective_ngn_rate) if entry.effective_ngn_rate is not None else None
+        ),
+        equity_before_usdt=str(entry.equity_before_usdt),
+        note=entry.note,
+    )
+
+
+def _return_summary_view(summary: CryptoReturnSummary) -> CryptoReturnSummaryView:
+    return CryptoReturnSummaryView(
+        initial_equity_usdt=str(summary.initial_equity_usdt),
+        current_equity_usdt=str(summary.current_equity_usdt),
+        total_deposited_usdt=str(summary.total_deposited_usdt),
+        total_withdrawn_usdt=str(summary.total_withdrawn_usdt),
+        net_deposits_usdt=str(summary.net_deposits_usdt),
+        trading_pnl_usdt=str(summary.trading_pnl_usdt),
+        twr_pct=str(summary.twr_pct),
+        avg_ngn_rate=str(summary.avg_ngn_rate) if summary.avg_ngn_rate is not None else None,
     )
 
 
@@ -442,6 +764,7 @@ def crypto_router(
     clock: Callable[[], datetime],
     jobs: JobManager,
     write: Callable[..., None],
+    runtime_dir: Path | None = None,
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy,
     gateio_factory: Callable[[], GatePublicMarketData] = GatePublicMarketData,
     crypto_stream_factory: CryptoTickStreamFactory | None = None,
@@ -452,7 +775,36 @@ def crypto_router(
     funding_store = ParquetFundingStore(data_root)
     bar_store = ParquetBarStore(data_root)
     decision_journal = JsonlCryptoDecisionJournal(crypto_journal_path)
+    resolved_runtime_dir = runtime_dir or crypto_journal_path.parent
+    paper_state_path = resolved_runtime_dir / "spot_paper_state.json"
+    deposits_ledger = JsonlCryptoDepositsLedger(resolved_runtime_dir / "crypto_deposits.jsonl")
     stream_fn: CryptoTickStreamFactory = crypto_stream_factory or _default_crypto_stream
+
+    def _paper_broker() -> SpotPaperBroker:
+        return SpotPaperBroker(
+            paper_state_path,
+            kill_switch_check=lambda: flag_engaged(crypto_flag) or flag_engaged(global_flag()),
+        )
+
+    def _active_limits_for(snap: SpotPaperSnapshot) -> EffectiveCryptoLimits | None:
+        try:
+            loaded = crypto_policy_loader()
+        except CryptoRiskPolicyError:
+            return None
+        now_utc = clock().astimezone(UTC)
+        today = now_utc.date()
+        week_start = today - timedelta(days=today.weekday())
+        peak = max(snap.peak_equity_usdt, snap.equity_usdt)
+        book = CryptoRiskBook(
+            equity=Money(amount=snap.equity_usdt, currency="USDT"),
+            day_start_equity=snap.equity_usdt,
+            week_start_equity=snap.equity_usdt,
+            peak_equity=peak,
+            utc_day=today,
+            utc_week_start=week_start,
+            open_positions=(),
+        )
+        return effective_crypto_limits(loaded, book)
 
     @router.get("/api/crypto/status")
     def get_crypto_status() -> CryptoStatusResponse:
@@ -891,7 +1243,7 @@ def crypto_router(
     def close_crypto_position(symbol: str) -> CryptoClosePositionResponse:
         """Cancel open orders/stops and close a single Gate.io testnet futures position."""
         sym = symbol.strip().upper()
-        if sym not in ("BTCUSDT", "ETHUSDT"):
+        if sym not in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
             raise HTTPException(
                 status_code=422,
                 detail=f"unsupported crypto futures symbol {symbol!r}",
@@ -1062,6 +1414,152 @@ def crypto_router(
             has_withdrawal_permission=False,
             checks=checks,
             error=None,
+        )
+
+    @router.get("/api/crypto/spot-rules")
+    def get_crypto_spot_rules() -> CryptoSpotRulesResponse:
+        """Fetch live Gate.io spot fee and minimum order rules with safe offline fallback."""
+        client = gateio_factory()
+        rules: list[CryptoSpotPairRuleView] = []
+        warnings: list[str] = []
+        had_fallback = False
+        for sym in _SPOT_RULE_SYMBOLS:
+            try:
+                live_rule = client.fetch_spot_pair_rules(sym)
+                rules.append(_spot_rule_view(live_rule))
+            except Exception as exc:
+                had_fallback = True
+                warnings.append(f"{sym}: {exc}")
+                rules.append(_spot_rule_view(_fallback_spot_rule(sym)))
+        return CryptoSpotRulesResponse(
+            source="fallback" if had_fallback else "live",
+            warning=(
+                f"Gate.io spot rules unavailable ({'; '.join(warnings)}); "
+                "using conservative defaults."
+                if had_fallback
+                else None
+            ),
+            rules=rules,
+        )
+
+    @router.get("/api/crypto/paper")
+    def get_crypto_paper() -> CryptoPaperResponse:
+        """Return Spot paper broker balance, positions (best-effort live mark), trades & limits."""
+        broker = _paper_broker()
+        try:
+            base_snap = broker.snapshot()
+        except SpotPaperError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        prices: dict[str, Decimal] = {}
+        warning_parts: list[str] = []
+        if base_snap.positions:
+            client = gateio_factory()
+            for pos in base_snap.positions:
+                if pos.symbol in prices:
+                    continue
+                try:
+                    tick = client.fetch_ticker(pos.symbol, category="spot", now=clock())
+                    prices[pos.symbol] = tick.last
+                except Exception as exc:
+                    warning_parts.append(f"{pos.symbol}: {exc}")
+
+        try:
+            snap = broker.snapshot(prices) if prices else base_snap
+        except SpotPaperError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        warning = (
+            f"Live spot price fetch failed ({'; '.join(warning_parts)}); "
+            "marked open positions at entry price."
+            if warning_parts
+            else None
+        )
+        return _paper_response(
+            snap,
+            effective_limits=_active_limits_for(snap),
+            warning=warning,
+        )
+
+    @router.post("/api/crypto/paper/reset", dependencies=[Depends(write)])
+    def reset_crypto_paper(
+        body: CryptoPaperResetRequest | None = None,
+    ) -> CryptoPaperResponse:
+        """Reset the Spot paper broker to a fresh starting USDT balance."""
+        start_eq = body.start_equity_usdt if body is not None else Decimal("20")
+        broker = _paper_broker()
+        try:
+            snap = broker.reset(start_eq)
+        except SpotPaperError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        deposits_ledger.path.unlink(missing_ok=True)
+        return _paper_response(snap, effective_limits=_active_limits_for(snap))
+
+    @router.get("/api/crypto/deposits")
+    def get_crypto_deposits(
+        current_equity_usdt: Annotated[Decimal | None, Query(ge=0, allow_inf_nan=False)] = None,
+    ) -> CryptoDepositsResponse:
+        """Return crypto deposits/withdrawals (newest first) and Time-Weighted Return summary."""
+        broker = _paper_broker()
+        try:
+            snap = broker.snapshot()
+        except SpotPaperError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        entries = deposits_ledger.read_all()
+        cur_eq = current_equity_usdt if current_equity_usdt is not None else snap.equity_usdt
+        summary = compute_twr(
+            initial_equity_usdt=snap.start_equity_usdt,
+            current_equity_usdt=cur_eq,
+            cashflows=entries,
+        )
+        return CryptoDepositsResponse(
+            count=len(entries),
+            items=[_deposit_item_view(e) for e in entries],
+            summary=_return_summary_view(summary),
+        )
+
+    @router.post("/api/crypto/deposits", dependencies=[Depends(write)])
+    def record_crypto_deposit(body: CryptoDepositCreateRequest) -> CryptoDepositCreateResponse:
+        """Record a crypto deposit or withdrawal and return the updated TWR summary."""
+        effective_rate = (
+            (body.ngn_amount / body.amount_usdt).quantize(Decimal("0.01"))
+            if body.ngn_amount is not None
+            else None
+        )
+        if effective_rate is not None and effective_rate <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="ngn_amount / amount_usdt must be at least 0.01 NGN/USDT",
+            )
+
+        broker = _paper_broker()
+        try:
+            equity_before, new_snap = broker.apply_cashflow(
+                kind=body.kind,
+                amount_usdt=body.amount_usdt,
+            )
+        except SpotPaperError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        entry = CryptoDepositEntry(
+            time=clock(),
+            kind=body.kind,
+            amount_usdt=body.amount_usdt,
+            ngn_amount=body.ngn_amount,
+            effective_ngn_rate=effective_rate,
+            equity_before_usdt=equity_before,
+            note=body.note.strip(),
+        )
+        deposits_ledger.record(entry)
+        all_entries = deposits_ledger.read_all()
+        summary = compute_twr(
+            initial_equity_usdt=new_snap.start_equity_usdt,
+            current_equity_usdt=new_snap.equity_usdt,
+            cashflows=all_entries,
+        )
+        return CryptoDepositCreateResponse(
+            entry=_deposit_item_view(entry),
+            summary=_return_summary_view(summary),
         )
 
     @router.post("/api/forex/kill-switch")

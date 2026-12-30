@@ -237,9 +237,9 @@ def test_positive_funding_regime_entry_accrual_exit_and_exact_math() -> None:
     perp_exit = (50_210.0 + 10.0) * (1.0 + slip)
 
     # Leg notional = 10_000 * 0.80 / 2 = 4_000
-    # Coarser qty_step between BTC_SPOT (0.0001) and BTC_PERP (0.001) is 0.001
-    # 4000 / max(spot_entry, perp_entry) = 4000 / 50035.005 = 0.07994... -> floored to 0.079
-    expected_qty = Decimal("0.079")
+    # Coarser qty_step between BTC_SPOT (0.000001) and BTC_PERP (0.0001) is 0.0001
+    # 4000 / max(spot_entry, perp_entry) = 4000 / 50035.005 = 0.07994... -> floored to 0.0799
+    expected_qty = Decimal("0.0799")
     assert trade.qty == expected_qty
     assert trade.spot_entry_price == pytest.approx(spot_entry)
     assert trade.perp_entry_price == pytest.approx(perp_entry)

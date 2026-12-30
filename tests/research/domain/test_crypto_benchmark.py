@@ -131,10 +131,10 @@ def test_buy_and_hold_refuses_invalid_inputs() -> None:
 
 
 def test_buy_and_hold_refuses_equity_below_min_qty() -> None:
-    # BTCUSDT min_qty is 0.001 -> at $50,000, needs > $50.
+    # BTCUSDT min_qty is 0.0001 -> at $50,000, needs > $5.
     bars = bars_from_ohlc([(50_000.0, 51_000.0, 49_000.0, 50_500.0)], spread=10.0, freq="1D")
     with pytest.raises(ValueError, match="min_qty"):
-        run_buy_and_hold_benchmark(bars, BTCUSDT, start_equity=10.0)
+        run_buy_and_hold_benchmark(bars, BTCUSDT, start_equity=1.0)
 
 
 def test_buy_and_hold_exact_accounting_and_metrics() -> None:
@@ -165,11 +165,11 @@ def test_buy_and_hold_exact_accounting_and_metrics() -> None:
     # Hand calculation:
     # ask_open[0] = 50_010.0
     # entry_price = 50_010 * 1.0005 = 50_035.005
-    # raw_qty = 10_000 / (50_035.005 * 1.001) = 0.1996605... -> floored to 0.001 = 0.199
+    # raw_qty = 10_000 / (50_035.005 * 1.001) = 0.1996605... -> floored to 0.0001 = 0.1996
     entry_price = Decimal("50010") * (Decimal(1) + slippage_bps / Decimal(10_000))
-    step = Decimal("0.001")
+    step = Decimal("0.0001")
     qty = (Decimal("10000") / (entry_price * (Decimal(1) + fee_rate))) // step * step
-    assert qty == Decimal("0.199")
+    assert qty == Decimal("0.1996")
     entry_notional = qty * entry_price
     entry_fee = entry_notional * fee_rate
     remaining_cash = Decimal("10000") - entry_notional - entry_fee

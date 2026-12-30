@@ -74,8 +74,9 @@ _EPOCH_UTC: Final = datetime(1970, 1, 1, tzinfo=UTC)
 DEFAULT_GATE_QUANTO_MULTIPLIERS: Final[dict[str, Decimal]] = {
     "BTC_USDT": Decimal("0.0001"),
     "ETH_USDT": Decimal("0.01"),
+    "SOL_USDT": Decimal("1"),
 }
-_DEFAULT_LINEAR_CONTRACTS: Final[tuple[str, ...]] = ("BTC_USDT", "ETH_USDT")
+_DEFAULT_LINEAR_CONTRACTS: Final[tuple[str, ...]] = ("BTC_USDT", "ETH_USDT", "SOL_USDT")
 _FORBIDDEN_PERMISSION_TOKENS: Final[tuple[str, ...]] = (
     "withdraw",
     "transfer",

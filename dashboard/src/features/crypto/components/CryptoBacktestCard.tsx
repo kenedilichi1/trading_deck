@@ -28,7 +28,11 @@ import type {
   CryptoValidateJobResult,
 } from "@/types/crypto";
 
-const PERP_SYMBOLS: readonly CryptoFundingCaptureSymbol[] = ["BTCUSDT", "ETHUSDT"];
+const PERP_SYMBOLS: readonly CryptoFundingCaptureSymbol[] = [
+  "BTCUSDT",
+  "ETHUSDT",
+  "SOLUSDT",
+];
 const FUNDING_TIMEFRAMES: readonly CryptoFundingCaptureTimeframe[] = ["H4", "H1"];
 const VALIDATION_FOLDS = ["2", "3", "4"] as const;
 type ValidationFoldOption = (typeof VALIDATION_FOLDS)[number];
@@ -36,7 +40,7 @@ const POLL_INTERVAL_MS = 500;
 const MAX_POLL_ATTEMPTS = 60;
 
 function isPerpSymbol(value: string): value is CryptoFundingCaptureSymbol {
-  return value === "BTCUSDT" || value === "ETHUSDT";
+  return value === "BTCUSDT" || value === "ETHUSDT" || value === "SOLUSDT";
 }
 
 function isValidationFold(value: string): value is ValidationFoldOption {
@@ -338,7 +342,7 @@ export function CryptoBacktestCard({
                     aria-label="Backtest symbol"
                     value={btSymbol}
                     onChange={(v) => {
-                      setBtSymbol(v);
+                      if (isPerpSymbol(v)) setBtSymbol(v);
                     }}
                     data={PERP_SYMBOLS.map((s) => ({ label: s, value: s }))}
                   />
@@ -429,7 +433,7 @@ export function CryptoBacktestCard({
                     aria-label="Strategy B symbol"
                     value={fcSymbol}
                     onChange={(v) => {
-                      setFcSymbol(v);
+                      if (isPerpSymbol(v)) setFcSymbol(v);
                     }}
                     data={PERP_SYMBOLS.map((s) => ({ label: s, value: s }))}
                   />

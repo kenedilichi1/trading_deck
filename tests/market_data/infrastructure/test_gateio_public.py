@@ -16,10 +16,14 @@ from desk.market_data.infrastructure.gateio_public import (
     CryptoTick,
     GateMarketDataError,
     GatePublicMarketData,
+    OpenInterestPoint,
+    SpotPairRules,
+    parse_gate_contract_stats,
     parse_gate_funding_history,
     parse_gate_futures_candlesticks,
     parse_gate_futures_ticker,
     parse_gate_spot_candlesticks,
+    parse_gate_spot_pair_rules,
     parse_gate_spot_ticker,
     stream_gate_ticks,
     to_gate_symbol,
@@ -48,6 +52,8 @@ def test_to_gate_symbol_maps_known_crypto_and_rejects_unknown() -> None:
     assert to_gate_symbol("BTCUSDT_SPOT") == "BTC_USDT"
     assert to_gate_symbol("ETHUSDT") == "ETH_USDT"
     assert to_gate_symbol("ETHUSDT_SPOT") == "ETH_USDT"
+    assert to_gate_symbol("SOLUSDT") == "SOL_USDT"
+    assert to_gate_symbol("SOLUSDT_SPOT") == "SOL_USDT"
 
     for bad in ("EURUSD", "", "DOGEUSDT", "BTC_USDT"):
         with pytest.raises(GateMarketDataError, match="unknown crypto symbol"):
@@ -739,3 +745,190 @@ def test_stream_gate_ticks_closes_owned_async_client_on_aclose(
     assert isinstance(first, CryptoTick)
     assert len(created_clients) == 1
     assert created_clients[0].is_closed is True
+
+
+# ---------------------------------------------------------------------------
+# 9. Spot pair rules & open interest parsers / client methods
+# ---------------------------------------------------------------------------
+
+
+def test_parse_gate_spot_pair_rules_parses_live_gate_payload() -> None:
+    payload = {
+        "id": "BTC_USDT",
+        "base": "BTC",
+        "quote": "USDT",
+        "fee": "0.2",
+        "min_base_amount": "0.000001",
+        "min_quote_amount": "3",
+        "amount_precision": 6,
+        "precision": 1,
+        "trade_status": "tradable",
+    }
+    rules = parse_gate_spot_pair_rules(payload, symbol="BTCUSDT_SPOT")
+    assert rules == SpotPairRules(
+        symbol="BTCUSDT_SPOT",
+        gate_pair="BTC_USDT",
+        fee_rate=Decimal("0.002"),
+        min_base_amount=Decimal("0.000001"),
+        min_quote_amount=Decimal("3"),
+        amount_precision=6,
+        price_precision=1,
+        tradable=True,
+    )
+    with pytest.raises(FrozenInstanceError):
+        rules.fee_rate = Decimal("0")  # type: ignore[misc]
+
+    untradable = parse_gate_spot_pair_rules(
+        {**payload, "trade_status": "untradable", "fee": "0"},
+        symbol="BTCUSDT_SPOT",
+    )
+    assert untradable.tradable is False
+    assert untradable.fee_rate == Decimal("0")
+
+
+def test_parse_gate_spot_pair_rules_fails_closed_on_malformed_payloads() -> None:
+    valid = {
+        "id": "SOL_USDT",
+        "fee": "0.2",
+        "min_base_amount": "0.001",
+        "min_quote_amount": "3",
+        "amount_precision": 3,
+        "precision": 2,
+        "trade_status": "tradable",
+    }
+    bad_payloads: tuple[Any, ...] = (
+        [],
+        None,
+        {"label": "INVALID_CURRENCY_PAIR", "message": "not found"},
+        {**valid, "id": ""},
+        {**valid, "fee": "-0.1"},
+        {**valid, "fee": "NaN"},
+        {**valid, "fee": True},
+        {**valid, "min_base_amount": "0"},
+        {**valid, "min_quote_amount": "-3"},
+        {**valid, "amount_precision": -1},
+        {**valid, "amount_precision": True},
+        {**valid, "precision": "bad"},
+        {**valid, "trade_status": None},
+        {k: v for k, v in valid.items() if k != "min_quote_amount"},
+    )
+    for bad in bad_payloads:
+        with pytest.raises(GateMarketDataError):
+            parse_gate_spot_pair_rules(bad, symbol="SOLUSDT_SPOT")
+
+
+def test_client_fetch_spot_pair_rules_hits_spot_currency_pairs_endpoint() -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+
+    def fake_get(url: str, params: dict[str, str | int]) -> Any:
+        calls.append((url, dict(params)))
+        return {
+            "id": "SOL_USDT",
+            "fee": "0.2",
+            "min_base_amount": "0.001",
+            "min_quote_amount": "3",
+            "amount_precision": 3,
+            "precision": 2,
+            "trade_status": "tradable",
+        }
+
+    client = GatePublicMarketData(http_get=fake_get)
+    rules = client.fetch_spot_pair_rules("SOLUSDT_SPOT")
+    assert calls == [(f"{MAINNET_BASE_URL}/spot/currency_pairs/SOL_USDT", {})]
+    assert rules.symbol == "SOLUSDT_SPOT"
+    assert rules.gate_pair == "SOL_USDT"
+    assert rules.fee_rate == Decimal("0.002")
+    assert rules.min_quote_amount == Decimal("3")
+    assert rules.tradable is True
+
+
+def test_parse_gate_contract_stats_sorts_ascending_and_parses_optional_fields() -> None:
+    payload = [
+        {
+            "time": _T1,
+            "open_interest": "125000",
+            "open_interest_usd": "12000000.50",
+            "lsr_taker": "1.15",
+            "lsr_account": "1.42",
+            "mark_price": "95200.25",
+        },
+        {
+            "time": _T0,
+            "open_interest": "120000",
+            "open_interest_usd": "11400000.00",
+            "lsr_taker": "",
+            "lsr_account": None,
+            "mark_price": None,
+        },
+    ]
+    pts = parse_gate_contract_stats(payload, symbol="BTCUSDT")
+    assert len(pts) == 2
+    assert pts[0] == OpenInterestPoint(
+        symbol="BTCUSDT",
+        time=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+        open_interest=Decimal("120000"),
+        open_interest_usd=Decimal("11400000.00"),
+        lsr_taker=None,
+        lsr_account=None,
+        mark_price=None,
+    )
+    assert pts[1] == OpenInterestPoint(
+        symbol="BTCUSDT",
+        time=datetime(2026, 1, 1, 4, 0, tzinfo=UTC),
+        open_interest=Decimal("125000"),
+        open_interest_usd=Decimal("12000000.50"),
+        lsr_taker=Decimal("1.15"),
+        lsr_account=Decimal("1.42"),
+        mark_price=Decimal("95200.25"),
+    )
+    assert parse_gate_contract_stats([], symbol="SOLUSDT") == ()
+
+
+def test_parse_gate_contract_stats_fails_closed() -> None:
+    bad_payloads: tuple[Any, ...] = (
+        {"label": "ERR"},
+        ["not-a-dict"],
+        [{"time": _T0, "open_interest": "100"}],  # missing open_interest_usd
+        [{"time": _T0, "open_interest": "-1", "open_interest_usd": "100"}],
+        [{"time": _T0, "open_interest": "NaN", "open_interest_usd": "100"}],
+        [{"time": _T0, "open_interest": True, "open_interest_usd": "100"}],
+        [{"time": _T0, "open_interest": "100", "open_interest_usd": "100", "lsr_taker": "NaN"}],
+        [{"time": _T0, "open_interest": "100", "open_interest_usd": "100", "mark_price": "0"}],
+        [
+            {"time": _T0, "open_interest": "100", "open_interest_usd": "100"},
+            {"time": _T0, "open_interest": "101", "open_interest_usd": "101"},
+        ],
+    )
+    for bad in bad_payloads:
+        with pytest.raises(GateMarketDataError):
+            parse_gate_contract_stats(bad, symbol="SOLUSDT")
+
+
+def test_client_fetch_open_interest_hits_contract_stats_endpoint() -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+
+    def fake_get(url: str, params: dict[str, str | int]) -> Any:
+        calls.append((url, dict(params)))
+        return [
+            {
+                "time": _T0,
+                "open_interest": "50000",
+                "open_interest_usd": "7500000",
+                "lsr_taker": "0.95",
+                "lsr_account": "1.10",
+                "mark_price": "150.25",
+            }
+        ]
+
+    client = GatePublicMarketData(http_get=fake_get)
+    pts = client.fetch_open_interest("SOLUSDT", interval="4h", limit=50)
+    assert calls == [
+        (
+            f"{MAINNET_BASE_URL}/futures/usdt/contract_stats",
+            {"contract": "SOL_USDT", "interval": "4h", "limit": 50},
+        )
+    ]
+    assert len(pts) == 1
+    assert pts[0].symbol == "SOLUSDT"
+    assert pts[0].open_interest == Decimal("50000")
+    assert pts[0].lsr_taker == Decimal("0.95")

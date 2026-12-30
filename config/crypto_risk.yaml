@@ -4,9 +4,13 @@
 
 account_mode: testnet          # paper | testnet | live. Default is testnet.
 
-allowed_pairs:                 # BTC and ETH first; no meme coins
+allowed_pairs:                 # BTC, ETH, SOL (futures + spot); no meme coins
   - BTCUSDT
   - ETHUSDT
+  - SOLUSDT
+  - BTCUSDT_SPOT
+  - ETHUSDT_SPOT
+  - SOLUSDT_SPOT
 
 per_trade:
   risk_pct: 0.5                # % of crypto equity risked per trade
@@ -26,9 +30,27 @@ exposure:
   max_open_positions: 2        # max concurrent crypto positions
   max_group_risk_pct: 1.5      # combined open risk across any correlated group
   correlated_groups:
-    btc_eth:
+    btc_eth_sol:
       - BTCUSDT
       - ETHUSDT
+      - SOLUSDT
+      - BTCUSDT_SPOT
+      - ETHUSDT_SPOT
+      - SOLUSDT_SPOT
+
+micro_mode:
+  enabled: true
+  equity_threshold_usdt: 100
+  capital_cap_usdt: 20
+  base_risk_pct: 1.5
+  max_risk_pct: 3.0
+  daily_loss_pct: 6.0
+  weekly_loss_pct: 12.0
+  max_drawdown_pct: 30.0
+  max_group_risk_pct: 4.0
+  anti_martingale_dd_pct: 10.0
+  min_fee_multiple: 8
+  min_reward_risk: 1.5
 
 kill_switch:
   flag_file: runtime/KILL_CRYPTO   # halts crypto only

@@ -153,10 +153,10 @@ def test_stop_out_loss_rejects_non_positive_exit_price() -> None:
 
 def test_size_crypto_position_snaps_to_qty_step_and_respects_budget() -> None:
     # budget = 10000 * 1 / 100 * 1 = 100 USDT
-    # loss_per_unit = 2157.87305 -> 100 / 2157.87305 = 0.0463419... -> floor to 0.001 = 0.046
+    # loss_per_unit = 2157.87305 -> 100 / 2157.87305 = 0.0463419... -> floor to 0.0001 = 0.0463
     sizing = size_btc()
     assert sizing.rejection is None
-    assert sizing.qty == D("0.046")
+    assert sizing.qty == D("0.0463")
     assert sizing.loss_per_unit == D("2157.87305")
     assert sizing.budget == D("100")
     assert not sizing.capped_by_leverage
@@ -203,7 +203,7 @@ def test_size_crypto_position_multiplier_shrinks_budget() -> None:
     full = size_btc(multiplier="1")
     half = size_btc(multiplier="0.5")
     assert half.budget == D("50")
-    assert half.qty == D("0.023")
+    assert half.qty == D("0.0231")
     assert half.qty < full.qty
 
 
@@ -247,8 +247,8 @@ def test_size_crypto_position_rejects_non_positive_equity_or_zero_budget() -> No
 
 
 def test_size_crypto_position_rejects_qty_below_min_qty() -> None:
-    # budget = 100 * 1% = 1 USDT; loss_per_unit ~ 2157.87 -> qty = 0 < min_qty 0.001
-    sizing = size_btc(equity="100", risk_pct="1")
+    # budget = 10 * 1% = 0.1 USDT; loss_per_unit ~ 2157.87 -> qty = 0 < min_qty 0.0001
+    sizing = size_btc(equity="10", risk_pct="1")
     assert sizing.qty == D(0)
     assert sizing.rejection is not None
     assert "min_qty" in sizing.rejection
@@ -428,12 +428,12 @@ def test_slippage_above_10000_bps_rejected_for_long_but_valid_for_short() -> Non
 
 def test_tiny_equity_just_below_min_qty_boundary_is_rejected() -> None:
     # With zero fees/slippage, entry=100000, stop=90000 -> loss_per_unit = 10000.
-    # min_qty = 0.001 -> minimum required budget = 10 USDT.
-    # At risk_pct = 1%, equity = 999.99 -> budget = 9.9999 -> qty = 0 < min_qty.
+    # min_qty = 0.0001 -> minimum required budget = 1 USDT.
+    # At risk_pct = 1%, equity = 99.99 -> budget = 0.9999 -> qty = 0 < min_qty.
     below = size_btc(
         entry="100000",
         stop="90000",
-        equity="999.99",
+        equity="99.99",
         risk_pct="1",
         slippage_bps="0",
         entry_fee_rate="0",
@@ -446,14 +446,14 @@ def test_tiny_equity_just_below_min_qty_boundary_is_rejected() -> None:
     at_boundary = size_btc(
         entry="100000",
         stop="90000",
-        equity="1000.00",
+        equity="100.00",
         risk_pct="1",
         slippage_bps="0",
         entry_fee_rate="0",
         exit_fee_rate="0",
     )
     assert at_boundary.rejection is None
-    assert at_boundary.qty == D("0.001")
+    assert at_boundary.qty == D("0.0001")
 
 
 def test_repeating_decimals_preserve_budget_and_leverage_invariants() -> None:

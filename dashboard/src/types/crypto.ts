@@ -32,19 +32,8 @@ export interface CryptoStrategyView {
   path: string;
 }
 
-export interface CryptoPolicySummary {
-  account_mode: CryptoMode;
-  allowed_pairs: string[];
-  risk_pct: number;
-  max_risk_pct: number;
-  default_leverage: number;
-  max_leverage: number;
-  daily_loss_pct: number;
-  weekly_loss_pct: number;
-  max_drawdown_pct: number;
-  max_open_positions: number;
-  max_group_risk_pct: number;
-}
+export type CryptoPolicySummary =
+  components["schemas"]["CryptoPolicySummary"];
 
 export interface CryptoStatusResponse {
   mode: CryptoMode;
@@ -129,7 +118,8 @@ export interface CryptoBacktestJobResult {
   beats_benchmark: boolean;
 }
 
-export type CryptoFundingCaptureSymbol = "BTCUSDT" | "ETHUSDT";
+export type CryptoFundingCaptureSymbol =
+  components["schemas"]["CryptoFundingCaptureParams"]["perp_symbol"];
 export type CryptoFundingCaptureTimeframe = "H1" | "H4";
 
 export interface CryptoFundingCaptureParams {
@@ -222,3 +212,39 @@ export type CryptoClosePositionResponse =
 
 export type CryptoFlattenResponse =
   components["schemas"]["CryptoFlattenResponse"];
+
+export type CryptoSpotRulesResponse =
+  components["schemas"]["CryptoSpotRulesResponse"];
+
+export type CryptoSpotRuleItem =
+  components["schemas"]["CryptoSpotPairRuleView"];
+
+export type CryptoEffectiveLimitsView =
+  components["schemas"]["CryptoEffectiveLimitsView"];
+
+export type CryptoPaperPositionView =
+  components["schemas"]["CryptoPaperPositionView"];
+
+export type CryptoPaperClosedTradeView =
+  components["schemas"]["CryptoPaperClosedTradeView"];
+
+export type CryptoPaperResponse =
+  components["schemas"]["CryptoPaperResponse"];
+
+export type CryptoPaperResetRequest =
+  components["schemas"]["CryptoPaperResetRequest"];
+
+export type CryptoDepositItemView =
+  components["schemas"]["CryptoDepositItemView"];
+
+export type CryptoReturnSummaryView =
+  components["schemas"]["CryptoReturnSummaryView"];
+
+export type CryptoDepositsResponse =
+  components["schemas"]["CryptoDepositsResponse"];
+
+export type CryptoDepositCreateRequest =
+  components["schemas"]["CryptoDepositCreateRequest"];
+
+export type CryptoDepositCreateResponse =
+  components["schemas"]["CryptoDepositCreateResponse"];

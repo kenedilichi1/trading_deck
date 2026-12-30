@@ -12,11 +12,15 @@ from desk.risk.domain.crypto_policy import (
     CryptoKillSwitch,
     CryptoLeverage,
     CryptoLossLimits,
+    CryptoMicroMode,
     CryptoOpenPosition,
     CryptoPerTrade,
     CryptoRiskBook,
     CryptoRiskPolicy,
+    EffectiveCryptoLimits,
+    effective_crypto_limits,
     evaluate_crypto_risk,
+    passes_fee_and_rr_gate,
 )
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
@@ -196,7 +200,7 @@ def test_loss_limits_ordering_enforced(daily: str, weekly: str, dd: str) -> None
         )
 
 
-@pytest.mark.parametrize("bad_symbol", ["EURUSD", "DOGEUSDT", "SOLUSDT"])
+@pytest.mark.parametrize("bad_symbol", ["EURUSD", "DOGEUSDT", "PEPEUSDT"])
 def test_correlated_groups_rejects_non_crypto_or_unknown_symbols(bad_symbol: str) -> None:
     with pytest.raises(ValidationError):
         CryptoExposure(
@@ -628,3 +632,340 @@ def test_both_kill_switches_engaged_reports_both_reasons() -> None:
     assert verdict.qty == Decimal(0)
     assert verdict.reasons == ("global_kill_switch", "crypto_kill_switch")
     assert verdict.triggers_kill_switch is False
+
+
+# --- Micro-Mode Policy, Anti-Martingale, Fee/R:R Gate, Cash Cap & Min Quote ---
+
+
+def _micro_policy(**micro_overrides: Any) -> CryptoRiskPolicy:
+    raw = valid_raw_policy()
+    raw["allowed_pairs"] = [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "BTCUSDT_SPOT",
+        "ETHUSDT_SPOT",
+        "SOLUSDT_SPOT",
+    ]
+    raw["exposure"]["correlated_groups"] = {
+        "btc_eth_sol": [
+            "BTCUSDT",
+            "ETHUSDT",
+            "SOLUSDT",
+            "BTCUSDT_SPOT",
+            "ETHUSDT_SPOT",
+            "SOLUSDT_SPOT",
+        ]
+    }
+    micro: dict[str, Any] = {
+        "enabled": True,
+        "equity_threshold_usdt": "100",
+        "capital_cap_usdt": "20",
+        "base_risk_pct": "1.5",
+        "max_risk_pct": "3.0",
+        "daily_loss_pct": "6.0",
+        "weekly_loss_pct": "12.0",
+        "max_drawdown_pct": "30.0",
+        "max_group_risk_pct": "4.0",
+        "anti_martingale_dd_pct": "10.0",
+        "min_fee_multiple": "8",
+        "min_reward_risk": "1.5",
+    }
+    micro.update(micro_overrides)
+    raw["micro_mode"] = micro
+    return CryptoRiskPolicy.model_validate(raw)
+
+
+def test_micro_mode_validation_rejects_inverted_bounds() -> None:
+    with pytest.raises(ValidationError):
+        CryptoMicroMode(base_risk_pct=Decimal("3.0"), max_risk_pct=Decimal("2.0"))
+    with pytest.raises(ValidationError):
+        CryptoMicroMode(
+            daily_loss_pct=Decimal("6.0"),
+            weekly_loss_pct=Decimal("5.0"),
+            max_drawdown_pct=Decimal("30.0"),
+        )
+    with pytest.raises(ValidationError):
+        CryptoMicroMode(max_risk_pct=Decimal("3.5"))
+
+
+def test_effective_crypto_limits_micro_active_below_threshold_and_tightens_above() -> None:
+    pol = _micro_policy()
+
+    # At $20 (<= $100): micro mode active
+    lim_20 = effective_crypto_limits(pol, make_book(equity="20", peak="20"))
+    assert lim_20 == EffectiveCryptoLimits(
+        is_micro_active=True,
+        anti_martingale_halved=False,
+        risk_pct=Decimal("1.5"),
+        max_risk_pct=Decimal("3.0"),
+        daily_loss_pct=Decimal("6.0"),
+        weekly_loss_pct=Decimal("12.0"),
+        max_drawdown_pct=Decimal("30.0"),
+        max_group_risk_pct=Decimal("4.0"),
+    )
+
+    # At exact threshold $100: still active
+    lim_100 = effective_crypto_limits(pol, make_book(equity="100", peak="100"))
+    assert lim_100.is_micro_active is True
+
+    # Above $100 ($100.01): auto-tightens back to normal bounds
+    lim_above = effective_crypto_limits(pol, make_book(equity="100.01", peak="100.01"))
+    assert lim_above == EffectiveCryptoLimits(
+        is_micro_active=False,
+        anti_martingale_halved=False,
+        risk_pct=Decimal("0.5"),
+        max_risk_pct=Decimal("1.0"),
+        daily_loss_pct=Decimal("3.0"),
+        weekly_loss_pct=Decimal("6.0"),
+        max_drawdown_pct=Decimal("15.0"),
+        max_group_risk_pct=Decimal("1.5"),
+    )
+
+    # Disabled micro mode always returns normal bounds even at $20
+    lim_off = effective_crypto_limits(
+        _micro_policy(enabled=False), make_book(equity="20", peak="20")
+    )
+    assert lim_off.is_micro_active is False
+    assert lim_off.risk_pct == Decimal("0.5")
+
+
+def test_anti_martingale_halves_risk_at_10pct_dd_and_recovers_at_new_peak() -> None:
+    pol = _micro_policy()
+
+    # 9.5% drawdown from $20 -> $18.10: not halved yet
+    lim_below = effective_crypto_limits(pol, make_book(equity="18.10", peak="20"))
+    assert lim_below.is_micro_active is True
+    assert lim_below.anti_martingale_halved is False
+    assert lim_below.risk_pct == Decimal("1.5")
+
+    # 10% drawdown from $20 -> $18.00: halved to 0.75%
+    lim_halved = effective_crypto_limits(pol, make_book(equity="18.00", peak="20"))
+    assert lim_halved.is_micro_active is True
+    assert lim_halved.anti_martingale_halved is True
+    assert lim_halved.risk_pct == Decimal("0.75")
+
+    # New peak at $21.00: recovers full 1.5%
+    lim_recovered = effective_crypto_limits(pol, make_book(equity="21.00", peak="21.00"))
+    assert lim_recovered.is_micro_active is True
+    assert lim_recovered.anti_martingale_halved is False
+    assert lim_recovered.risk_pct == Decimal("1.5")
+
+
+def test_passes_fee_and_rr_gate_enforces_8x_fee_and_1_5_rr() -> None:
+    # Spot round-trip fee = 0.004 (0.4%); 8x fee = 3.2% expected target move.
+    # Entry 100, stop 98 (2% risk), target 103.5 (3.5% move >= 3.2%, R:R = 1.75 >= 1.5) -> PASS
+    ok, reasons = passes_fee_and_rr_gate(
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("98"),
+        target=Decimal("103.5"),
+        round_trip_fee_rate=Decimal("0.004"),
+    )
+    assert ok is True
+    assert reasons == ()
+
+    # Target move 2.5% < 3.2% (8x 0.4% fee), even though R:R = 2.5 -> FAIL fee gate
+    ok_fee, reasons_fee = passes_fee_and_rr_gate(
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("99"),
+        target=Decimal("102.5"),
+        round_trip_fee_rate=Decimal("0.004"),
+    )
+    assert ok_fee is False
+    assert any("fee" in r for r in reasons_fee)
+
+    # Target move 4.0% >= 3.2%, but stop 97 (3% risk) -> R:R = 1.33 < 1.5 -> FAIL R:R gate
+    ok_rr, reasons_rr = passes_fee_and_rr_gate(
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("97"),
+        target=Decimal("104"),
+        round_trip_fee_rate=Decimal("0.004"),
+    )
+    assert ok_rr is False
+    assert any("reward_risk" in r for r in reasons_rr)
+
+    # Short trade passes when target < entry < stop
+    ok_short, reasons_short = passes_fee_and_rr_gate(
+        side=Side.SELL,
+        entry=Decimal("100"),
+        stop=Decimal("102"),
+        target=Decimal("96"),
+        round_trip_fee_rate=Decimal("0.004"),
+    )
+    assert ok_short is True
+    assert reasons_short == ()
+
+
+def test_evaluate_crypto_risk_uses_micro_limits_cash_cap_and_min_quote_amount() -> None:
+    pol = _micro_policy()
+
+    # In micro mode ($20 equity), 4% daily loss ($19.20 vs $20) is allowed (< 6% micro limit),
+    # whereas normal mode (3%) would reject!
+    book_micro = make_book(equity="19.20", day_start="20", week_start="20", peak="20")
+    verdict = evaluate_crypto_risk(
+        pol,
+        book_micro,
+        symbol="SOLUSDT_SPOT",
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("97"),
+        multiplier=Decimal("1"),
+        crypto_killed=False,
+        global_killed=False,
+        slippage_bps=Decimal("5"),
+        entry_fee_rate=Decimal("0.002"),
+        exit_fee_rate=Decimal("0.002"),
+        cash_cap_usdt=Decimal("8"),
+        min_quote_amount=Decimal("3"),
+    )
+    assert verdict.approved is True
+    assert verdict.qty > Decimal(0)
+    assert verdict.qty * Decimal("100") <= Decimal("8")
+    assert verdict.qty * Decimal("100") >= Decimal("3")
+
+    # Rejects with exact "below_min_quote_amount" when cash_cap_usdt < min_quote_amount
+    verdict_tiny = evaluate_crypto_risk(
+        pol,
+        book_micro,
+        symbol="SOLUSDT_SPOT",
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("97"),
+        multiplier=Decimal("1"),
+        crypto_killed=False,
+        global_killed=False,
+        slippage_bps=Decimal("5"),
+        entry_fee_rate=Decimal("0.002"),
+        exit_fee_rate=Decimal("0.002"),
+        cash_cap_usdt=Decimal("2.50"),
+        min_quote_amount=Decimal("3"),
+    )
+    assert verdict_tiny.approved is False
+    assert verdict_tiny.qty == Decimal(0)
+    assert verdict_tiny.reasons == ("below_min_quote_amount",)
+
+    # Rule 4 still enforced in micro mode: multiplier > 1 raises ValueError
+    with pytest.raises(ValueError, match="multiplier"):
+        evaluate_crypto_risk(
+            pol,
+            book_micro,
+            symbol="SOLUSDT_SPOT",
+            side=Side.BUY,
+            entry=Decimal("100"),
+            stop=Decimal("97"),
+            multiplier=Decimal("1.5"),
+            crypto_killed=False,
+            global_killed=False,
+            slippage_bps=Decimal("5"),
+            entry_fee_rate=Decimal("0.002"),
+            exit_fee_rate=Decimal("0.002"),
+        )
+
+
+def test_graduated_account_never_reenters_micro_mode_on_drawdown_below_threshold() -> None:
+    pol = _micro_policy()
+
+    # Case 1: Account graduated to $105, then drew down 5.71% in a day to $99.
+    # MUST stay in Normal Mode: daily_loss_pct=3% breaches, risk_pct stays 0.5% (NOT 1.5%)!
+    book_105_to_99 = make_book(equity="99", day_start="105", week_start="105", peak="105")
+    limits_105 = effective_crypto_limits(pol, book_105_to_99)
+    assert limits_105.is_micro_active is False
+    assert limits_105.risk_pct == Decimal("0.5")
+    assert limits_105.daily_loss_pct == Decimal("3.0")
+
+    verdict_daily = evaluate_crypto_risk(
+        pol,
+        book_105_to_99,
+        symbol="SOLUSDT_SPOT",
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("97"),
+        multiplier=Decimal("1"),
+        crypto_killed=False,
+        global_killed=False,
+        slippage_bps=Decimal("5"),
+        entry_fee_rate=Decimal("0.002"),
+        exit_fee_rate=Decimal("0.002"),
+    )
+    assert verdict_daily.approved is False
+    assert any("daily_loss" in r for r in verdict_daily.reasons)
+
+    # Case 2: Account graduated to $120, then drew down 17.5% to $99 across days.
+    # MUST stay in Normal Mode: max_drawdown_pct=15% breaches and triggers kill switch!
+    book_120_to_99 = make_book(equity="99", day_start="100", week_start="100", peak="120")
+    limits_120 = effective_crypto_limits(pol, book_120_to_99)
+    assert limits_120.is_micro_active is False
+    assert limits_120.max_drawdown_pct == Decimal("15.0")
+
+    verdict_dd = evaluate_crypto_risk(
+        pol,
+        book_120_to_99,
+        symbol="SOLUSDT_SPOT",
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("97"),
+        multiplier=Decimal("1"),
+        crypto_killed=False,
+        global_killed=False,
+        slippage_bps=Decimal("5"),
+        entry_fee_rate=Decimal("0.002"),
+        exit_fee_rate=Decimal("0.002"),
+    )
+    assert verdict_dd.approved is False
+    assert verdict_dd.triggers_kill_switch is True
+    assert any("max_drawdown" in r for r in verdict_dd.reasons)
+
+
+def test_spot_enforces_1x_leverage_ceiling_and_fee_slippage_aware_cash_cap() -> None:
+    pol = _micro_policy()  # policy.leverage.max_leverage == 2
+
+    # 1. Spot 1x ceiling even when cash_cap_usdt is omitted:
+    # Tight stop (0.5%) on $20 equity with 1.5% risk ($0.30 budget) wants ~0.50 SOL ($50 = 2.5x).
+    # Spot MUST cap at <= 1x equity ($20 -> qty <= 0.200 SOL), NEVER 2x ($40 -> 0.400 SOL).
+    book_20 = make_book(equity="20", peak="20")
+    verdict_no_cap = evaluate_crypto_risk(
+        pol,
+        book_20,
+        symbol="SOLUSDT_SPOT",
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("99.5"),
+        multiplier=Decimal("1"),
+        crypto_killed=False,
+        global_killed=False,
+        slippage_bps=Decimal("0"),
+        entry_fee_rate=Decimal("0"),
+        exit_fee_rate=Decimal("0"),
+        cash_cap_usdt=None,
+    )
+    assert verdict_no_cap.approved is True
+    assert verdict_no_cap.capped_by_leverage is True
+    assert verdict_no_cap.qty * Decimal("100") <= Decimal("20")
+
+    # 2. When cash_cap_usdt binds ($20, entry=$100, 0.2% fee, 5 bps slippage):
+    # Gross fill cost qty * fill_price * (1 + entry_fee_rate) MUST be <= $20.
+    fee_rate = Decimal("0.002")
+    slippage_bps = Decimal("5")
+    verdict_capped = evaluate_crypto_risk(
+        pol,
+        book_20,
+        symbol="SOLUSDT_SPOT",
+        side=Side.BUY,
+        entry=Decimal("100"),
+        stop=Decimal("99.5"),
+        multiplier=Decimal("1"),
+        crypto_killed=False,
+        global_killed=False,
+        slippage_bps=slippage_bps,
+        entry_fee_rate=fee_rate,
+        exit_fee_rate=fee_rate,
+        cash_cap_usdt=Decimal("20"),
+    )
+    assert verdict_capped.approved is True
+    fill_price = Decimal("100") * (Decimal(1) + slippage_bps / Decimal(10_000))
+    gross_cost = verdict_capped.qty * fill_price * (Decimal(1) + fee_rate)
+    assert gross_cost <= Decimal("20")
+    assert verdict_capped.qty == Decimal("0.199")
