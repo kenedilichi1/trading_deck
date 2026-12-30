@@ -26,7 +26,7 @@ export function CryptoPage() {
     <Stack gap="lg">
       <PageHeader
         title="Crypto & Funding"
-        description="Bybit perpetual funding rates, supported crypto pairs, and starter crypto strategies."
+        description="Gate.io perpetual funding rates, supported crypto pairs, and starter crypto strategies."
       />
 
       <SessionNotice />

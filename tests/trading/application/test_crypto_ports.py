@@ -6,42 +6,42 @@ from pydantic import ValidationError
 
 from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import (
-    BybitAccountMode,
-    BybitApiPermissions,
-    BybitCategory,
-    BybitOpenPosition,
-    BybitOrderRequest,
-    BybitOrderResult,
+    CryptoAccountMode,
+    CryptoApiPermissions,
     CryptoBrokerPort,
+    CryptoCategory,
+    CryptoOpenPosition,
+    CryptoOrderRequest,
+    CryptoOrderResult,
     EmergencyCloseReport,
 )
-from desk.trading.infrastructure import bybit_broker
+from desk.trading.infrastructure import gateio_broker
 
 
-def _accepts_port(broker: CryptoBrokerPort) -> BybitAccountMode:
+def _accepts_port(broker: CryptoBrokerPort) -> CryptoAccountMode:
     return broker.account_mode
 
 
-def test_bybit_broker_reexports_exact_port_types() -> None:
-    assert bybit_broker.BybitAccountMode is BybitAccountMode
-    assert bybit_broker.BybitCategory is BybitCategory
-    assert bybit_broker.BybitApiPermissions is BybitApiPermissions
-    assert bybit_broker.BybitOrderRequest is BybitOrderRequest
-    assert bybit_broker.BybitOrderResult is BybitOrderResult
-    assert bybit_broker.BybitOpenPosition is BybitOpenPosition
-    assert bybit_broker.EmergencyCloseReport is EmergencyCloseReport
+def test_gateio_broker_reexports_exact_port_types() -> None:
+    assert gateio_broker.CryptoAccountMode is CryptoAccountMode
+    assert gateio_broker.CryptoCategory is CryptoCategory
+    assert gateio_broker.CryptoApiPermissions is CryptoApiPermissions
+    assert gateio_broker.CryptoOrderRequest is CryptoOrderRequest
+    assert gateio_broker.CryptoOrderResult is CryptoOrderResult
+    assert gateio_broker.CryptoOpenPosition is CryptoOpenPosition
+    assert gateio_broker.EmergencyCloseReport is EmergencyCloseReport
 
 
-def test_bybit_broker_satisfies_crypto_broker_port() -> None:
+def test_gate_broker_satisfies_crypto_broker_port() -> None:
     def _dummy_http(
         method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
-    ) -> dict[str, Any]:
+    ) -> Any:
         del method, url, headers, data
-        return {"retCode": 0, "result": {}}
+        return {}
 
-    broker = bybit_broker.BybitBroker(
+    broker = gateio_broker.GateBroker(
         account_mode="testnet",
-        credentials=bybit_broker.BybitCredentials(api_key="k", api_secret="s"),
+        credentials=gateio_broker.GateCredentials(api_key="k", api_secret="s"),
         http_request=_dummy_http,
         kill_switch_check=lambda: False,
     )
@@ -49,16 +49,16 @@ def test_bybit_broker_satisfies_crypto_broker_port() -> None:
     assert broker.is_kill_switch_engaged() is False
 
 
-def test_dry_run_bybit_broker_satisfies_crypto_broker_port() -> None:
+def test_dry_run_gate_broker_satisfies_crypto_broker_port() -> None:
     killed = False
-    dry = bybit_broker.DryRunBybitBroker(kill_switch_check=lambda: killed)
+    dry = gateio_broker.DryRunGateBroker(kill_switch_check=lambda: killed)
     assert _accepts_port(dry) == "testnet"
     assert dry.is_kill_switch_engaged() is False
 
     killed = True
     assert dry.is_kill_switch_engaged() is True
 
-    req = BybitOrderRequest(
+    req = CryptoOrderRequest(
         client_order_id="cid-port-1",
         symbol="BTCUSDT",
         side=Side.BUY,
@@ -69,27 +69,27 @@ def test_dry_run_bybit_broker_satisfies_crypto_broker_port() -> None:
     assert req.symbol == "BTCUSDT"
 
 
-def test_dry_run_bybit_broker_delegates_account_mode_and_kill_switch_to_inner() -> None:
+def test_dry_run_gate_broker_delegates_account_mode_and_kill_switch_to_inner() -> None:
     def _dummy_http(
         method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
-    ) -> dict[str, Any]:
+    ) -> Any:
         del method, url, headers, data
-        return {"retCode": 0, "result": {}}
+        return {}
 
-    inner = bybit_broker.BybitBroker(
+    inner = gateio_broker.GateBroker(
         account_mode="live",
-        credentials=bybit_broker.BybitCredentials(api_key="k", api_secret="s"),
+        credentials=gateio_broker.GateCredentials(api_key="k", api_secret="s"),
         http_request=_dummy_http,
         kill_switch_check=lambda: True,
     )
-    dry = bybit_broker.DryRunBybitBroker(inner=inner)
+    dry = gateio_broker.DryRunGateBroker(inner=inner)
     assert _accepts_port(dry) == "live"
     assert dry.is_kill_switch_engaged() is True
 
 
-def test_bybit_order_request_rejects_invalid_boundaries() -> None:
+def test_crypto_order_request_rejects_invalid_boundaries() -> None:
     # Exact 36-char client_order_id is allowed
-    ok = BybitOrderRequest(
+    ok = CryptoOrderRequest(
         client_order_id="c" * 36,
         symbol="BTCUSDT",
         side=Side.BUY,
@@ -102,7 +102,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
 
     # 37-char client_order_id rejected
     with pytest.raises((ValueError, ValidationError), match="max length 36"):
-        BybitOrderRequest(
+        CryptoOrderRequest(
             client_order_id="c" * 37,
             symbol="BTCUSDT",
             side=Side.BUY,
@@ -113,7 +113,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
 
     # Whitespace-only client_order_id rejected
     with pytest.raises((ValueError, ValidationError), match="empty or whitespace"):
-        BybitOrderRequest(
+        CryptoOrderRequest(
             client_order_id="   ",
             symbol="BTCUSDT",
             side=Side.BUY,
@@ -124,7 +124,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
 
     # Non-crypto symbol rejected
     with pytest.raises((ValueError, ValidationError), match="unknown crypto instrument"):
-        BybitOrderRequest(
+        CryptoOrderRequest(
             client_order_id="cid-fx",
             symbol="EURUSD",
             side=Side.BUY,
@@ -135,7 +135,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
 
     # Qty below min_qty or off qty_step rejected
     with pytest.raises((ValueError, ValidationError), match="invalid qty"):
-        BybitOrderRequest(
+        CryptoOrderRequest(
             client_order_id="cid-qty",
             symbol="BTCUSDT",
             side=Side.BUY,
@@ -147,7 +147,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
     # Stop equal to entry rejected for both BUY and SELL
     for side in (Side.BUY, Side.SELL):
         with pytest.raises((ValueError, ValidationError), match="wrong side"):
-            BybitOrderRequest(
+            CryptoOrderRequest(
                 client_order_id=f"cid-sl-eq-{side.value}",
                 symbol="BTCUSDT",
                 side=side,
@@ -158,7 +158,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
 
     # Take-profit equal to or wrong side of entry rejected for SELL
     with pytest.raises((ValueError, ValidationError), match="take_profit"):
-        BybitOrderRequest(
+        CryptoOrderRequest(
             client_order_id="cid-tp-bad",
             symbol="BTCUSDT",
             side=Side.SELL,
@@ -170,7 +170,7 @@ def test_bybit_order_request_rejects_invalid_boundaries() -> None:
 
     # NaN rejected
     with pytest.raises((ValueError, ValidationError)):
-        BybitOrderRequest(
+        CryptoOrderRequest(
             client_order_id="cid-nan",
             symbol="BTCUSDT",
             side=Side.BUY,

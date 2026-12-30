@@ -1,0 +1,615 @@
+import hashlib
+import hmac
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from desk.shared.domain.primitives import Side
+from desk.trading.application.crypto_ports import (
+    CryptoOpenPosition,
+    CryptoOrderRequest,
+)
+from desk.trading.infrastructure.gateio_broker import (
+    DEFAULT_GATE_QUANTO_MULTIPLIERS,
+    MAINNET_BASE_URL,
+    TESTNET_BASE_URL,
+    DryRunGateBroker,
+    GateBroker,
+    GateBrokerError,
+    GateCredentials,
+    GateOrderRejected,
+    GatePermissionError,
+    sign_gate_v4,
+)
+
+FIXED_NOW = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+FIXED_TS = str(int(FIXED_NOW.timestamp()))
+
+
+def _creds() -> GateCredentials:
+    return GateCredentials(api_key="gate-key-123", api_secret="gate-super-secret-xyz")
+
+
+def _valid_account_payload(**extra: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "user": 123456,
+        "currency": "USDT",
+        "total": "10000.0",
+        "available": "9500.0",
+        "permissions": {
+            "futures": ["Order", "Position"],
+            "spot": [],
+            "wallet": [],
+        },
+    }
+    base.update(extra)
+    return base
+
+
+def _valid_buy_request(
+    *,
+    client_order_id: str = "ord-001",
+    symbol: str = "BTCUSDT",
+    qty: Decimal = Decimal("0.010"),
+    entry_price_hint: Decimal = Decimal("60000"),
+    stop_loss: Decimal = Decimal("59000"),
+    take_profit: Decimal | None = Decimal("62000"),
+) -> CryptoOrderRequest:
+    return CryptoOrderRequest(
+        client_order_id=client_order_id,
+        symbol=symbol,
+        side=Side.BUY,
+        qty=qty,
+        entry_price_hint=entry_price_hint,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. Exceptions & Credentials
+# ---------------------------------------------------------------------------
+
+
+def test_exception_hierarchy() -> None:
+    assert issubclass(GateBrokerError, RuntimeError)
+    assert issubclass(GatePermissionError, GateBrokerError)
+    assert issubclass(GateOrderRejected, GateBrokerError)
+
+
+def test_credentials_validate_and_hide_secret() -> None:
+    with pytest.raises((ValueError, ValidationError)):
+        GateCredentials(api_key="", api_secret="s")
+    with pytest.raises((ValueError, ValidationError)):
+        GateCredentials(api_key="   ", api_secret="s")
+    with pytest.raises((ValueError, ValidationError)):
+        GateCredentials(api_key="k", api_secret="   ")
+
+    creds = _creds()
+    assert "gate-super-secret-xyz" not in repr(creds)
+    assert "gate-super-secret-xyz" not in str(creds)
+    assert "gate-key-123" in repr(creds)
+
+
+# ---------------------------------------------------------------------------
+# 2. Gate.io v4 HMAC-SHA512 signing
+# ---------------------------------------------------------------------------
+
+
+def test_sign_gate_v4_exact_hmac_sha512_spec() -> None:
+    body = '{"contract":"BTC_USDT","size":100,"price":"0","tif":"ioc"}'
+    body_hash = hashlib.sha512(body.encode("utf-8")).hexdigest()
+    expected_prehash = f"POST\n/api/v4/futures/usdt/orders\n\n{body_hash}\n{FIXED_TS}"
+    expected_sig = hmac.new(
+        b"my-secret",
+        expected_prehash.encode("utf-8"),
+        hashlib.sha512,
+    ).hexdigest()
+
+    actual = sign_gate_v4(
+        api_secret="my-secret",
+        method="post",
+        path="/api/v4/futures/usdt/orders",
+        query_string="",
+        body=body,
+        timestamp=FIXED_TS,
+    )
+    assert actual == expected_sig
+    assert len(actual) == 128
+
+
+# ---------------------------------------------------------------------------
+# 3. Account mode & base URL & fail-closed kill switch
+# ---------------------------------------------------------------------------
+
+
+def test_account_mode_defaults_to_testnet_and_is_immutable() -> None:
+    broker_test = GateBroker(credentials=_creds(), http_request=lambda m, u, h, d: {})
+    assert broker_test.account_mode == "testnet"
+    assert broker_test.base_url == TESTNET_BASE_URL
+
+    broker_live = GateBroker(
+        account_mode="live",
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {},
+    )
+    assert broker_live.account_mode == "live"
+    assert broker_live.base_url == MAINNET_BASE_URL
+
+    with pytest.raises(AttributeError):
+        broker_test.account_mode = "live"  # type: ignore[misc]
+    with pytest.raises(ValueError, match="account_mode"):
+        GateBroker(
+            account_mode="paper",  # type: ignore[arg-type]
+            credentials=_creds(),
+            http_request=lambda m, u, h, d: {},
+        )
+
+
+def test_default_kill_switch_checks_both_kill_crypto_and_kill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from desk.trading.infrastructure import gateio_broker
+
+    runtime_dir = tmp_path / "runtime"
+    runtime_dir.mkdir()
+    monkeypatch.setattr(gateio_broker, "REPO_ROOT", tmp_path)
+
+    broker = GateBroker(credentials=_creds(), http_request=lambda m, u, h, d: {})
+    assert broker.is_kill_switch_engaged() is False
+
+    (runtime_dir / "KILL_CRYPTO").write_text("stop")
+    assert broker.is_kill_switch_engaged() is True
+    (runtime_dir / "KILL_CRYPTO").unlink()
+    assert broker.is_kill_switch_engaged() is False
+
+    (runtime_dir / "KILL").write_text("stop")
+    assert broker.is_kill_switch_engaged() is True
+
+
+def test_standalone_dry_run_broker_defaults_to_fail_closed_kill_switch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from desk.trading.infrastructure import gateio_broker
+
+    runtime_dir = tmp_path / "runtime"
+    runtime_dir.mkdir()
+    monkeypatch.setattr(gateio_broker, "REPO_ROOT", tmp_path)
+
+    dry = DryRunGateBroker()
+    assert dry.is_kill_switch_engaged() is False
+
+    (runtime_dir / "KILL_CRYPTO").write_text("stop")
+    assert dry.is_kill_switch_engaged() is True
+    with pytest.raises(GateOrderRejected, match="kill switch"):
+        dry.place_market_order(_valid_buy_request())
+
+
+# ---------------------------------------------------------------------------
+# 4. verify_api_key (fail-closed when permissions missing or unsafe)
+# ---------------------------------------------------------------------------
+
+
+def test_verify_api_key_succeeds_and_signs_get_accounts() -> None:
+    captured: list[tuple[str, str, dict[str, str], dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        captured.append((method, url, dict(headers), data))
+        return _valid_account_payload()
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+        clock=lambda: FIXED_NOW,
+    )
+    perms = broker.verify_api_key()
+    assert perms.read_only is False
+    assert perms.has_contract_trade is True
+    assert perms.has_withdrawal_or_transfer is False
+
+    assert len(captured) == 1
+    method, url, headers, _ = captured[0]
+    assert method == "GET"
+    assert url == f"{TESTNET_BASE_URL}/futures/usdt/accounts"
+    assert headers["KEY"] == "gate-key-123"
+    assert headers["Timestamp"] == FIXED_TS
+    assert headers["SIGN"] == sign_gate_v4(
+        api_secret="gate-super-secret-xyz",
+        method="GET",
+        path="/api/v4/futures/usdt/accounts",
+        query_string="",
+        body="",
+        timestamp=FIXED_TS,
+    )
+
+
+def test_verify_api_key_fails_closed_when_permissions_missing_or_unsafe() -> None:
+    # Missing "permissions" field MUST fail closed!
+    b_missing_perms = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {
+            "user": 123456,
+            "currency": "USDT",
+            "total": "10000.0",
+        },
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GatePermissionError, match="permission scopes missing"):
+        b_missing_perms.verify_api_key()
+
+    # HTTP/auth error -> GatePermissionError
+    def raise_err(m: str, u: str, h: dict[str, str], d: dict[str, Any] | None) -> Any:
+        raise GateBrokerError("401 Unauthorized")
+
+    b_err = GateBroker(
+        credentials=_creds(),
+        http_request=raise_err,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GatePermissionError):
+        b_err.verify_api_key()
+
+    # Error payload with Gate.io "label"
+    b_label = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {"label": "INVALID_KEY", "message": "bad key"},
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GatePermissionError, match="INVALID_KEY"):
+        b_label.verify_api_key()
+
+    # Malformed non-dict payload
+    b_list = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: [],
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GatePermissionError):
+        b_list.verify_api_key()
+
+    # Withdrawal permission reported -> GatePermissionError
+    b_withdraw = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: _valid_account_payload(
+            permissions={"wallet": ["withdraw"]}
+        ),
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GatePermissionError, match="withdrawal"):
+        b_withdraw.verify_api_key()
+
+
+# ---------------------------------------------------------------------------
+# 5. open_positions (reads active price_orders SL + quanto_multiplier conversion)
+# ---------------------------------------------------------------------------
+
+
+def test_open_positions_converts_quanto_and_attaches_active_price_order_sl() -> None:
+    assert DEFAULT_GATE_QUANTO_MULTIPLIERS["BTC_USDT"] == Decimal("0.0001")
+    assert DEFAULT_GATE_QUANTO_MULTIPLIERS["ETH_USDT"] == Decimal("0.01")
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        if method == "GET" and url == f"{TESTNET_BASE_URL}/futures/usdt/positions":
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "size": 100,  # 100 * 0.0001 = 0.0100 BTC
+                    "entry_price": "60000.5",
+                    "unrealised_pnl": "120.25",
+                },
+                {
+                    "contract": "ETH_USDT",
+                    "size": -10,  # 10 * 0.01 = 0.10 ETH
+                    "entry_price": "3000.0",
+                    "unrealised_pnl": "-15.5",
+                },
+                {
+                    "contract": "SOL_USDT",
+                    "size": 0,
+                    "entry_price": "150.0",
+                    "unrealised_pnl": "0",
+                },
+            ]
+        if method == "GET" and url == f"{TESTNET_BASE_URL}/futures/usdt/price_orders":
+            assert data == {"status": "open"}
+            return [
+                {
+                    "id": 554433,
+                    "initial": {
+                        "contract": "BTC_USDT",
+                        "reduce_only": True,
+                        "close": True,
+                    },
+                    "trigger": {
+                        "price": "59000.0",
+                        "rule": 2,
+                    },
+                }
+            ]
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    positions = broker.open_positions("linear")
+    assert positions == (
+        CryptoOpenPosition(
+            symbol="BTCUSDT",
+            side=Side.BUY,
+            qty=Decimal("0.0100"),
+            avg_price=Decimal("60000.5"),
+            stop_loss=Decimal("59000.0"),
+            unrealised_pnl=Decimal("120.25"),
+        ),
+        CryptoOpenPosition(
+            symbol="ETHUSDT",
+            side=Side.SELL,
+            qty=Decimal("0.10"),
+            avg_price=Decimal("3000.0"),
+            stop_loss=None,
+            unrealised_pnl=Decimal("-15.5"),
+        ),
+    )
+
+
+def test_open_positions_fails_closed_when_price_orders_malformed() -> None:
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        if url.endswith("/futures/usdt/positions"):
+            return [{"contract": "BTC_USDT", "size": 10, "entry_price": "60000"}]
+        if url.endswith("/futures/usdt/price_orders"):
+            return {"label": "INTERNAL_ERROR", "message": "boom"}
+        raise AssertionError(f"unexpected url: {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateBrokerError, match="price_orders"):
+        broker.open_positions("linear")
+
+
+# ---------------------------------------------------------------------------
+# 6. place_market_order (Rule 5 SL + Rule 8 kill switch + quanto + loud rollback)
+# ---------------------------------------------------------------------------
+
+
+def test_place_market_order_blocked_by_kill_switch_with_zero_http_calls() -> None:
+    calls: list[Any] = []
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: calls.append((m, u, d)),
+        kill_switch_check=lambda: True,
+    )
+    with pytest.raises(GateOrderRejected, match="kill switch"):
+        broker.place_market_order(_valid_buy_request())
+    assert calls == []
+
+
+def test_place_market_order_converts_quanto_and_uses_single_position_sl() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        calls.append((method, url, data))
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if url.endswith("/futures/usdt/orders"):
+            return {"id": 998877, "status": "finished"}
+        if url.endswith("/futures/usdt/price_orders"):
+            return {"id": 554433}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+        clock=lambda: FIXED_NOW,
+    )
+    long_cid = "a" * 34  # > 28 chars, must truncate cleanly to t-<28 chars>
+    result = broker.place_market_order(
+        _valid_buy_request(client_order_id=long_cid, qty=Decimal("0.010"))
+    )
+
+    assert result.order_id == "998877"
+    assert result.client_order_id == long_cid
+    assert result.symbol == "BTCUSDT"
+    assert result.side is Side.BUY
+    assert result.qty == Decimal("0.010")
+    assert result.stop_loss == Decimal("59000")
+    assert result.dry_run is False
+
+    assert len(calls) == 3
+    # 1. verify_api_key
+    assert calls[0][0] == "GET" and calls[0][1].endswith("/futures/usdt/accounts")
+    # 2. market order with integer contracts (0.010 / 0.0001 = 100)
+    m_method, m_url, m_body = calls[1]
+    assert m_method == "POST" and m_url.endswith("/futures/usdt/orders")
+    assert m_body is not None
+    assert m_body["contract"] == "BTC_USDT"
+    assert m_body["tif"] == "ioc"
+    assert m_body["price"] == "0"
+    assert m_body["text"] == f"t-{'a' * 28}"
+    assert m_body["size"] == 100
+    assert type(m_body["size"]) is int
+    # 3. mandatory stop-loss price order in single-position mode (close=True, no auto_size)
+    sl_method, sl_url, sl_body = calls[2]
+    assert sl_method == "POST" and sl_url.endswith("/futures/usdt/price_orders")
+    assert sl_body is not None
+    assert sl_body["initial"]["contract"] == "BTC_USDT"
+    assert sl_body["initial"]["close"] is True
+    assert sl_body["initial"]["reduce_only"] is True
+    assert "auto_size" not in sl_body["initial"]
+    assert sl_body["trigger"]["price"] == "59000"
+    assert sl_body["trigger"]["rule"] == 2  # <= stop_loss for BUY
+
+
+def test_place_market_order_rejects_non_integral_quanto_qty() -> None:
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: _valid_account_payload(),
+        kill_switch_check=lambda: False,
+        quanto_multipliers={"BTC_USDT": Decimal("0.003")},
+    )
+    # 0.010 is not an exact multiple of 0.003
+    with pytest.raises(GateOrderRejected, match="quanto"):
+        broker.place_market_order(_valid_buy_request(qty=Decimal("0.010")))
+
+
+def test_place_market_order_reports_rollback_failure_loudly_when_sl_and_rollback_fail() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        calls.append((method, url, data))
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if url.endswith("/futures/usdt/orders") and len(calls) == 2:
+            return {"id": "ord-123"}
+        if url.endswith("/futures/usdt/price_orders"):
+            raise GateBrokerError("price_orders failed")
+        if url.endswith("/futures/usdt/orders") and len(calls) == 4:
+            raise GateBrokerError("rollback close timed out")
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    with pytest.raises(GateOrderRejected, match="rollback close timed out"):
+        broker.place_market_order(_valid_buy_request())
+
+    assert len(calls) == 4
+    close_method, close_url, close_body = calls[3]
+    assert close_method == "POST"
+    assert close_url.endswith("/futures/usdt/orders")
+    assert close_body is not None
+    assert close_body["contract"] == "BTC_USDT"
+    assert close_body["close"] is True
+    assert close_body["reduce_only"] is True
+
+
+# ---------------------------------------------------------------------------
+# 7. emergency_cancel_and_close_all (passes contract param on DELETE!)
+# ---------------------------------------------------------------------------
+
+
+def test_emergency_cancel_and_close_all_passes_contract_and_closes_resiliently() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers
+        calls.append((method, url, data))
+        if method == "GET" and url.endswith("/futures/usdt/positions"):
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "size": 100,
+                    "entry_price": "60000",
+                    "unrealised_pnl": "0",
+                },
+                {"contract": "ETH_USDT", "size": -10, "entry_price": "3000", "unrealised_pnl": "0"},
+            ]
+        if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            return []
+        if method == "DELETE" and url.endswith("/futures/usdt/orders"):
+            assert data is not None and "contract" in data
+            return []
+        if method == "DELETE" and url.endswith("/futures/usdt/price_orders"):
+            assert data is not None and "contract" in data
+            return []
+        if method == "POST" and url.endswith("/futures/usdt/orders"):
+            assert data is not None
+            if data["contract"] == "BTC_USDT":
+                raise GateBrokerError("transient error on BTC")
+            return {"id": "close-eth"}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    report = broker.emergency_cancel_and_close_all("linear")
+    assert report.cancelled_orders is True
+    assert report.closed_positions == ("ETHUSDT",)
+    assert len(report.errors) == 1
+    assert "BTCUSDT" in report.errors[0]
+
+    delete_orders_contracts = [
+        d["contract"]
+        for m, u, d in calls
+        if m == "DELETE" and u.endswith("/futures/usdt/orders") and d is not None
+    ]
+    delete_price_contracts = [
+        d["contract"]
+        for m, u, d in calls
+        if m == "DELETE" and u.endswith("/futures/usdt/price_orders") and d is not None
+    ]
+    assert set(delete_orders_contracts) == {"BTC_USDT", "ETH_USDT"}
+    assert set(delete_price_contracts) == {"BTC_USDT", "ETH_USDT"}
+
+
+# ---------------------------------------------------------------------------
+# 8. DryRunGateBroker
+# ---------------------------------------------------------------------------
+
+
+def test_dry_run_gate_broker_validates_and_never_sends_writes() -> None:
+    writes: list[tuple[str, str]] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        if method in ("POST", "DELETE"):
+            writes.append((method, url))
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        return []
+
+    inner = GateBroker(
+        credentials=_creds(),
+        http_request=fake_http,
+        kill_switch_check=lambda: False,
+    )
+    dry = DryRunGateBroker(inner=inner)
+    result = dry.place_market_order(_valid_buy_request(client_order_id="dry-1"))
+    assert result.dry_run is True
+    assert result.client_order_id == "dry-1"
+    assert len(dry.recorded_orders) == 1
+    assert writes == []
+
+    report = dry.emergency_cancel_and_close_all()
+    assert report.cancelled_orders is False
+    assert report.closed_positions == ()
+    assert writes == []
+
+    # Kill switch still blocks dry-run
+    dry_killed = DryRunGateBroker(inner=inner, kill_switch_check=lambda: True)
+    with pytest.raises(GateOrderRejected, match="kill switch"):
+        dry_killed.place_market_order(_valid_buy_request())
+    assert json.dumps(writes) == "[]"

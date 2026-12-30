@@ -51,8 +51,8 @@ from desk.intelligence.infrastructure.sqlite_store import SqliteIntelligenceStor
 from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
-from desk.market_data.infrastructure.bybit_public import BybitCategory, BybitPublicMarketData
 from desk.market_data.infrastructure.funding_store import ParquetFundingStore
+from desk.market_data.infrastructure.gateio_public import GateCategory, GatePublicMarketData
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.research.domain.crypto_backtest import (
     CryptoBacktestConfig,
@@ -92,7 +92,7 @@ class DeskJobRunner:
         clock: Callable[[], datetime],
         desk_db_path: Path | None = None,
         intelligence_feeds_factory: IntelligenceFeedsFactory | None = None,
-        bybit_factory: Callable[[], BybitPublicMarketData] | None = None,
+        gateio_factory: Callable[[], GatePublicMarketData] | None = None,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -102,7 +102,7 @@ class DeskJobRunner:
         self._clock = clock
         self._desk_db_path = desk_db_path or (replays_dir.parent / "desk.db")
         self._intelligence_feeds_factory = intelligence_feeds_factory or default_intelligence_feeds
-        self._bybit_factory = bybit_factory or BybitPublicMarketData
+        self._gateio_factory = gateio_factory or GatePublicMarketData
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -331,15 +331,14 @@ class DeskJobRunner:
         inst = CRYPTO_INSTRUMENTS[p.symbol]
         end = self._clock()
         start = end - timedelta(days=p.days)
-        category: BybitCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
+        category: GateCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
 
         reporter.log(f"fetching {p.symbol} {p.timeframe} ({category}) for last {p.days} days")
         reporter.checkpoint()
-        client = self._bybit_factory()
+        client = self._gateio_factory()
         tf = Timeframe(p.timeframe)
-        wire_symbol = f"{inst.base}{inst.quote}"
         bars = client.fetch_klines_range(
-            wire_symbol,
+            p.symbol,
             tf,
             start=start,
             end=end,
@@ -354,7 +353,7 @@ class DeskJobRunner:
         funding_fetched = 0
         if inst.market_kind == "crypto_perp":
             reporter.checkpoint()
-            rates = client.fetch_funding_range(wire_symbol, start=start, end=end)
+            rates = client.fetch_funding_range(p.symbol, start=start, end=end)
             ParquetFundingStore(self._data_root).write(p.symbol, rates)
             funding_fetched = len(rates)
             reporter.progress(0.7)
@@ -362,7 +361,7 @@ class DeskJobRunner:
             if p.include_spot and spot_symbol in CRYPTO_INSTRUMENTS:
                 reporter.checkpoint()
                 spot_bars = client.fetch_klines_range(
-                    wire_symbol,
+                    spot_symbol,
                     tf,
                     start=start,
                     end=end,
@@ -403,7 +402,7 @@ class DeskJobRunner:
         if bars.empty:
             raise RunFailed(
                 f"No stored bars for {p.symbol} {spec.timeframe} — "
-                f"select {spec.timeframe} in Crypto → Fetch Bybit data first."
+                f"select {spec.timeframe} in Crypto → Fetch Gate.io data first."
             )
 
         funding_rates = (
@@ -415,9 +414,9 @@ class DeskJobRunner:
         reporter.checkpoint()
 
         costs = (
-            CryptoCostModel.bybit_spot()
+            CryptoCostModel.gateio_spot()
             if inst.market_kind == "crypto_spot"
-            else CryptoCostModel.bybit_perp()
+            else CryptoCostModel.gateio_perp()
         )
         config = CryptoBacktestConfig(
             start_equity=p.start_equity,
@@ -491,19 +490,19 @@ class DeskJobRunner:
         if perp_bars.empty:
             raise RunFailed(
                 f"No stored bars for {p.perp_symbol} {p.timeframe} — "
-                f"select {p.timeframe} in Crypto → Fetch Bybit data first."
+                f"select {p.timeframe} in Crypto → Fetch Gate.io data first."
             )
         spot_bars = bar_store.read(spot_symbol, tf)
         if spot_bars.empty:
             raise RunFailed(
                 f"No stored bars for {spot_symbol} {p.timeframe} — "
-                f"select {p.timeframe} in Crypto → Fetch Bybit data first."
+                f"select {p.timeframe} in Crypto → Fetch Gate.io data first."
             )
         funding_rates = ParquetFundingStore(self._data_root).read(p.perp_symbol)
         if not funding_rates:
             raise RunFailed(
                 f"No stored funding rates for {p.perp_symbol} — "
-                "open Crypto → Fetch Bybit data first."
+                "open Crypto → Fetch Gate.io data first."
             )
         reporter.progress(0.4)
         reporter.checkpoint()

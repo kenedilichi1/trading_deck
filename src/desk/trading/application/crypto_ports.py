@@ -1,4 +1,4 @@
-"""Crypto broker port and shared pure records (application layer).
+"""Exchange-agnostic crypto broker port and shared pure records (application layer).
 
 Pure data records and `CryptoBrokerPort` live here so `desk.operations.application`
 depends only on `desk.trading.application`, never on `desk.trading.infrastructure`.
@@ -15,11 +15,11 @@ from desk.shared.domain.record import Record
 
 _MAX_CLIENT_ORDER_ID_LEN: Final = 36
 
-BybitAccountMode = Literal["testnet", "live"]
-BybitCategory = Literal["linear", "spot"]
+CryptoAccountMode = Literal["testnet", "live"]
+CryptoCategory = Literal["linear", "spot"]
 
 
-class BybitApiPermissions(Record):
+class CryptoApiPermissions(Record):
     read_only: bool
     has_contract_trade: bool
     has_spot_trade: bool
@@ -27,7 +27,7 @@ class BybitApiPermissions(Record):
     raw_permissions: dict[str, list[str]]
 
 
-class BybitOrderRequest(Record):
+class CryptoOrderRequest(Record):
     client_order_id: str
     symbol: str
     side: Side
@@ -71,7 +71,7 @@ class BybitOrderRequest(Record):
         return self
 
 
-class BybitOrderResult(Record):
+class CryptoOrderResult(Record):
     order_id: str
     client_order_id: str
     symbol: str
@@ -81,7 +81,7 @@ class BybitOrderResult(Record):
     dry_run: bool = False
 
 
-class BybitOpenPosition(Record):
+class CryptoOpenPosition(Record):
     symbol: str
     side: Side
     qty: Decimal
@@ -98,23 +98,23 @@ class EmergencyCloseReport(Record):
 
 class CryptoBrokerPort(Protocol):
     @property
-    def account_mode(self) -> BybitAccountMode: ...
+    def account_mode(self) -> CryptoAccountMode: ...
 
     def is_kill_switch_engaged(self) -> bool: ...
 
     def open_positions(
         self,
-        category: BybitCategory = "linear",
-    ) -> tuple[BybitOpenPosition, ...]: ...
+        category: CryptoCategory = "linear",
+    ) -> tuple[CryptoOpenPosition, ...]: ...
 
     def place_market_order(
         self,
-        request: BybitOrderRequest,
+        request: CryptoOrderRequest,
         *,
-        category: BybitCategory | None = None,
-    ) -> BybitOrderResult: ...
+        category: CryptoCategory | None = None,
+    ) -> CryptoOrderResult: ...
 
     def emergency_cancel_and_close_all(
         self,
-        category: BybitCategory = "linear",
+        category: CryptoCategory = "linear",
     ) -> EmergencyCloseReport: ...

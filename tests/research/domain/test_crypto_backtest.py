@@ -88,12 +88,12 @@ def _make_strategy(
 
 
 def test_cost_model_presets() -> None:
-    perp = CryptoCostModel.bybit_perp()
+    perp = CryptoCostModel.gateio_perp()
     assert perp.maker_fee_rate == Decimal("0.0002")
     assert perp.taker_fee_rate == Decimal("0.00055")
     assert perp.slippage_bps == Decimal("5")
 
-    spot = CryptoCostModel.bybit_spot()
+    spot = CryptoCostModel.gateio_spot()
     assert spot.maker_fee_rate == Decimal("0.0010")
     assert spot.taker_fee_rate == Decimal("0.0010")
     assert spot.slippage_bps == Decimal("5")
@@ -104,7 +104,7 @@ def test_config_defaults_and_bounds() -> None:
     assert cfg.start_equity == 10_000.0
     assert cfg.risk_pct == 0.5
     assert cfg.account_currency == "USDT"
-    assert cfg.costs == CryptoCostModel.bybit_perp()
+    assert cfg.costs == CryptoCostModel.gateio_perp()
     assert cfg.max_leverage == 1.0
     assert cfg.min_stop_pct == 0.1
     assert cfg.entry_is_maker is False
@@ -195,7 +195,7 @@ def test_taker_entry_and_stop_out_exact_fees_and_slippage() -> None:
     cfg = CryptoBacktestConfig(
         start_equity=10_000.0,
         risk_pct=0.5,
-        costs=CryptoCostModel.bybit_perp(),
+        costs=CryptoCostModel.gateio_perp(),
         entry_is_maker=False,
     )
     strat = _make_strategy(ScriptedEntry(long_at=frozenset({0})), stop=DistanceStop(1_000.0))
@@ -258,7 +258,7 @@ def test_maker_entry_and_target_fill_use_maker_fee_without_slippage() -> None:
     ]
     bars = bars_from_ohlc(rows, start="2024-01-01 00:00", freq="1h", spread=10.0)
     cfg = CryptoBacktestConfig(
-        costs=CryptoCostModel.bybit_perp(),
+        costs=CryptoCostModel.gateio_perp(),
         entry_is_maker=True,
     )
     strat = _make_strategy(
@@ -333,7 +333,7 @@ def test_funding_accrual_direction_and_exact_amount(
         else ScriptedEntry(short_at=frozenset({0}))
     )
     strat = _make_strategy(entry, stop=DistanceStop(5_000.0))
-    cfg = CryptoBacktestConfig(costs=CryptoCostModel.bybit_perp())
+    cfg = CryptoBacktestConfig(costs=CryptoCostModel.gateio_perp())
     t_fund = datetime(2024, 1, 1, 8, 0, tzinfo=UTC)
     rates = [FundingRate(symbol="BTCUSDT", funding_time=t_fund, rate=Decimal(rate_str))]
 
@@ -358,7 +358,7 @@ def test_funding_ignored_for_crypto_spot() -> None:
     strat = _make_strategy(
         ScriptedEntry(long_at=frozenset({0})), stop=DistanceStop(5_000.0), pair="BTCUSDT_SPOT"
     )
-    cfg = CryptoBacktestConfig(costs=CryptoCostModel.bybit_spot())
+    cfg = CryptoBacktestConfig(costs=CryptoCostModel.gateio_spot())
     t_fund = datetime(2024, 1, 1, 8, 0, tzinfo=UTC)
     rates = [FundingRate(symbol="BTCUSDT_SPOT", funding_time=t_fund, rate=Decimal("0.001"))]
 

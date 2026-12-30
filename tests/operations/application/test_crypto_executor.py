@@ -24,11 +24,11 @@ from desk.risk.domain.crypto_policy import (
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import (
-    BybitAccountMode,
-    BybitCategory,
-    BybitOpenPosition,
-    BybitOrderRequest,
-    BybitOrderResult,
+    CryptoAccountMode,
+    CryptoCategory,
+    CryptoOpenPosition,
+    CryptoOrderRequest,
+    CryptoOrderResult,
     EmergencyCloseReport,
 )
 
@@ -116,9 +116,9 @@ class FakeCryptoBroker:
     def __init__(
         self,
         *,
-        account_mode: BybitAccountMode = "testnet",
+        account_mode: CryptoAccountMode = "testnet",
         dry_run: bool = False,
-        positions: tuple[BybitOpenPosition, ...] = (),
+        positions: tuple[CryptoOpenPosition, ...] = (),
         place_error: Exception | None = None,
         positions_error: Exception | None = None,
         emergency_error: Exception | None = None,
@@ -129,17 +129,17 @@ class FakeCryptoBroker:
         self._place_error = place_error
         self._positions_error = positions_error
         self._emergency_error = emergency_error
-        self.placed_requests: list[BybitOrderRequest] = []
+        self.placed_requests: list[CryptoOrderRequest] = []
         self.emergency_calls: int = 0
 
     @property
-    def account_mode(self) -> BybitAccountMode:
+    def account_mode(self) -> CryptoAccountMode:
         return self._account_mode
 
     def is_kill_switch_engaged(self) -> bool:
         return False
 
-    def open_positions(self, category: BybitCategory = "linear") -> tuple[BybitOpenPosition, ...]:
+    def open_positions(self, category: CryptoCategory = "linear") -> tuple[CryptoOpenPosition, ...]:
         del category
         if self._positions_error is not None:
             raise self._positions_error
@@ -147,15 +147,15 @@ class FakeCryptoBroker:
 
     def place_market_order(
         self,
-        request: BybitOrderRequest,
+        request: CryptoOrderRequest,
         *,
-        category: BybitCategory | None = None,
-    ) -> BybitOrderResult:
+        category: CryptoCategory | None = None,
+    ) -> CryptoOrderResult:
         del category
         self.placed_requests.append(request)
         if self._place_error is not None:
             raise self._place_error
-        return BybitOrderResult(
+        return CryptoOrderResult(
             order_id="ord-123",
             client_order_id=request.client_order_id,
             symbol=request.symbol,
@@ -167,7 +167,7 @@ class FakeCryptoBroker:
 
     def emergency_cancel_and_close_all(
         self,
-        category: BybitCategory = "linear",
+        category: CryptoCategory = "linear",
     ) -> EmergencyCloseReport:
         del category
         self.emergency_calls += 1
@@ -341,7 +341,7 @@ def test_filled_long_with_valid_stop_passes_verification() -> None:
     journal = FakeJournal()
     broker = FakeCryptoBroker(
         positions=(
-            BybitOpenPosition(
+            CryptoOpenPosition(
                 symbol="BTCUSDT",
                 side=Side.BUY,
                 qty=Decimal("0.045"),
@@ -375,7 +375,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
     journal = FakeJournal()
     broker = FakeCryptoBroker(
         positions=(
-            BybitOpenPosition(
+            CryptoOpenPosition(
                 symbol="BTCUSDT",  # wire symbol for BTCUSDT_SPOT
                 side=Side.SELL,
                 qty=Decimal("0.045"),
@@ -420,7 +420,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
             "missing_stop_loss",
             _signal(),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.BUY,
                     qty=Decimal("0.045"),
@@ -435,7 +435,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
             "long_stop_wrong_side_of_avg_price",
             _signal(),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.BUY,
                     qty=Decimal("0.045"),
@@ -455,7 +455,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
                 take_profit=Decimal("58000"),
             ),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.SELL,
                     qty=Decimal("0.045"),
@@ -470,7 +470,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
             "long_stop_wider_than_tolerance",
             _signal(),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.BUY,
                     qty=Decimal("0.045"),
@@ -490,7 +490,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
                 take_profit=Decimal("58000"),
             ),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.SELL,
                     qty=Decimal("0.045"),
@@ -512,7 +512,7 @@ def test_filled_short_with_valid_stop_and_wire_symbol_match() -> None:
 def test_post_fill_stop_verification_failure_triggers_emergency_close_and_kill(
     label: str,
     sig: CryptoSignal,
-    positions: tuple[BybitOpenPosition, ...],
+    positions: tuple[CryptoOpenPosition, ...],
     positions_error: Exception | None,
 ) -> None:
     journal = FakeJournal()
@@ -596,7 +596,7 @@ def test_post_fill_stop_tighter_and_exact_boundary_passes(
     journal = FakeJournal()
     broker = FakeCryptoBroker(
         positions=(
-            BybitOpenPosition(
+            CryptoOpenPosition(
                 symbol="BTCUSDT",
                 side=sig.side,
                 qty=Decimal("0.045"),
@@ -631,7 +631,7 @@ def test_post_fill_stop_tighter_and_exact_boundary_passes(
             "long_stop_equal_avg_price",
             _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.BUY,
                     qty=Decimal("0.045"),
@@ -651,7 +651,7 @@ def test_post_fill_stop_tighter_and_exact_boundary_passes(
                 take_profit=Decimal("58000"),
             ),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.SELL,
                     qty=Decimal("0.045"),
@@ -666,7 +666,7 @@ def test_post_fill_stop_tighter_and_exact_boundary_passes(
             "opposite_side_position_only",
             _signal(side=Side.BUY, entry_price=Decimal("60000"), stop_loss=Decimal("59000")),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.SELL,
                     qty=Decimal("0.045"),
@@ -686,7 +686,7 @@ def test_post_fill_stop_tighter_and_exact_boundary_passes(
                 take_profit=Decimal("58000"),
             ),
             (
-                BybitOpenPosition(
+                CryptoOpenPosition(
                     symbol="BTCUSDT",
                     side=Side.SELL,
                     qty=Decimal("0.045"),
@@ -702,7 +702,7 @@ def test_post_fill_stop_tighter_and_exact_boundary_passes(
 def test_post_fill_stop_adversarial_boundaries_trigger_emergency_close_and_kill(
     label: str,
     sig: CryptoSignal,
-    positions: tuple[BybitOpenPosition, ...],
+    positions: tuple[CryptoOpenPosition, ...],
     tolerance_pct: Decimal,
 ) -> None:
     journal = FakeJournal()
@@ -754,3 +754,35 @@ def test_emergency_close_exception_still_engages_kill_switch_and_journals() -> N
     assert len(journal.entries) == 1
     assert journal.entries[0].outcome == "emergency_closed"
     assert journal.entries[0].kill_switch_triggered is True
+
+
+def test_post_fill_stop_matches_gateio_underscore_contract_symbol() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        positions=(
+            CryptoOpenPosition(
+                symbol="BTC_USDT",
+                side=Side.BUY,
+                qty=Decimal("0.045"),
+                avg_price=Decimal("60000"),
+                stop_loss=Decimal("59000"),
+                unrealised_pnl=Decimal("0"),
+            ),
+        )
+    )
+    kills: list[tuple[str, datetime]] = []
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-gate-contract")
+    assert outcome.outcome == "filled"
+    assert outcome.kill_switch_triggered is False
+    assert broker.emergency_calls == 0
+    assert kills == []

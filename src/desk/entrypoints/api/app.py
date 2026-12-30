@@ -55,7 +55,7 @@ from desk.journal.infrastructure.read_models import (
 from desk.market_data.application.ports import MinuteBarSource
 from desk.market_data.domain.bar import StoredTimeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
-from desk.market_data.infrastructure.bybit_public import BybitPublicMarketData
+from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
 from desk.market_data.infrastructure.read_models import (
     BarsView,
@@ -96,7 +96,7 @@ from desk.shared.infrastructure.database import connect
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.blocks.registry import BLOCKS
-from desk.trading.infrastructure.bybit_broker import BybitBroker, BybitCredentials
+from desk.trading.infrastructure.gateio_broker import GateBroker, GateCredentials
 
 DEFAULT_PORT: Final = 8765
 DEFAULT_RUNTIME: Final = REPO_ROOT / "runtime"
@@ -177,9 +177,9 @@ class AppConfig:
     today: Callable[[], date] = lambda: datetime.now(UTC).date()
     job_runner: JobRunner | None = None
     intelligence_feeds_factory: IntelligenceFeedsFactory | None = None
-    bybit_factory: Callable[[], BybitPublicMarketData] | None = None
+    gateio_factory: Callable[[], GatePublicMarketData] | None = None
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy
-    bybit_preflight_factory: Callable[[BybitCredentials], BybitBroker] | None = None
+    gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None
     env_path: Path = REPO_ROOT / ".env"
     require_sign_in: bool = False
 
@@ -485,7 +485,7 @@ def _install_job_routers(
         clock=cfg.clock,
         desk_db_path=cfg.runtime_dir / "desk.db",
         intelligence_feeds_factory=cfg.intelligence_feeds_factory,
-        bybit_factory=cfg.bybit_factory,
+        gateio_factory=cfg.gateio_factory,
     )
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
@@ -513,7 +513,7 @@ def _install_job_routers(
             jobs=jobs,
             write=write,
             crypto_policy_loader=cfg.crypto_policy_loader,
-            bybit_preflight_factory=cfg.bybit_preflight_factory,
+            gateio_preflight_factory=cfg.gateio_preflight_factory,
             env_path=cfg.env_path,
         )
     )

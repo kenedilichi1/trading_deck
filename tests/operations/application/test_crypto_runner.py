@@ -26,11 +26,11 @@ from desk.risk.domain.crypto_policy import (
 from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import (
-    BybitAccountMode,
-    BybitCategory,
-    BybitOpenPosition,
-    BybitOrderRequest,
-    BybitOrderResult,
+    CryptoAccountMode,
+    CryptoCategory,
+    CryptoOpenPosition,
+    CryptoOrderRequest,
+    CryptoOrderResult,
     EmergencyCloseReport,
 )
 
@@ -114,36 +114,36 @@ class FakeCryptoBroker:
     def __init__(
         self,
         *,
-        account_mode: BybitAccountMode = "testnet",
+        account_mode: CryptoAccountMode = "testnet",
         dry_run: bool = True,
-        positions: tuple[BybitOpenPosition, ...] = (),
+        positions: tuple[CryptoOpenPosition, ...] = (),
     ) -> None:
         self._account_mode = account_mode
         self._dry_run = dry_run
         self._positions = positions
-        self.placed_requests: list[BybitOrderRequest] = []
+        self.placed_requests: list[CryptoOrderRequest] = []
         self.emergency_calls: int = 0
 
     @property
-    def account_mode(self) -> BybitAccountMode:
+    def account_mode(self) -> CryptoAccountMode:
         return self._account_mode
 
     def is_kill_switch_engaged(self) -> bool:
         return False
 
-    def open_positions(self, category: BybitCategory = "linear") -> tuple[BybitOpenPosition, ...]:
+    def open_positions(self, category: CryptoCategory = "linear") -> tuple[CryptoOpenPosition, ...]:
         del category
         return self._positions
 
     def place_market_order(
         self,
-        request: BybitOrderRequest,
+        request: CryptoOrderRequest,
         *,
-        category: BybitCategory | None = None,
-    ) -> BybitOrderResult:
+        category: CryptoCategory | None = None,
+    ) -> CryptoOrderResult:
         del category
         self.placed_requests.append(request)
-        return BybitOrderResult(
+        return CryptoOrderResult(
             order_id=f"ord-{len(self.placed_requests)}",
             client_order_id=request.client_order_id,
             symbol=request.symbol,
@@ -155,7 +155,7 @@ class FakeCryptoBroker:
 
     def emergency_cancel_and_close_all(
         self,
-        category: BybitCategory = "linear",
+        category: CryptoCategory = "linear",
     ) -> EmergencyCloseReport:
         del category
         self.emergency_calls += 1

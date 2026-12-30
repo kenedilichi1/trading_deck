@@ -149,7 +149,7 @@ export function CryptoRiskPreflightCard({
               }
             >
               {preflight.ok
-                ? `Bybit ${preflight.account_mode} API key verified trade-only with zero withdrawal permissions.`
+                ? `Gate.io ${preflight.account_mode} API key verified trade-only with zero withdrawal permissions.`
                 : (preflight.error ?? "One or more preflight checks failed.")}
             </Alert>
 
