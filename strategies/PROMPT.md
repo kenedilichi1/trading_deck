@@ -92,6 +92,9 @@ Rules for the config:
 | `pullback_to_ma` | in an uptrend (close > MA), price touches the MA and closes back above it; mirror for shorts | `period` (20), `ma_type` (ema) |
 | `trend_direction` | close crosses above/below a long MA; holds the direction while it stays there | `period` (200), `ma_type` (sma) |
 | `turtle_soup` | price breaks the N-bar low/high (made at least min_gap bars ago), then closes back inside: same bar, or the next bar for plus_one | `lookback` (20), `min_gap` (4), `variant` (same_bar \| plus_one, same_bar) |
+| `bos_entry` | causal break of structure beyond the last confirmed fractal swing high/low | `swing_window` (2), `atr_period` (14), `atr_filter_multiple` (0.5) |
+| `zone_bounce` | price touches a causal support/resistance zone and prints a rejection candle | `swing_window` (2), `atr_period` (14), `cluster_atr_multiple` (0.5), `zone_tolerance_atr` (0.25), `min_wick_ratio` (0.35) |
+| `volume_breakout` | close breaks the previous N-bar high/low with volume expansion above rolling average | `period` (20), `volume_multiple` (1.5) |
 
 ### Filters (zero or more; all must pass)
 
@@ -104,6 +107,8 @@ Rules for the config:
 | `spread_max` | current spread is at most the limit | `max_pips` (1.5) |
 | `carry_filter` | the interest-rate differential favours the trade direction | `min_diff_pct` (0.0) |
 | `day_of_week` | bar's weekday is in the allowed list | `days` ([Mon, Tue, Wed, Thu, Fri]) |
+| `structure_trend` | causal market structure trend from confirmed fractals allows the trade direction | `swing_window` (2), `atr_period` (14), `atr_filter_multiple` (0.5), `allow_range` (false) |
+| `crowding_filter` | blocks crowded longs/shorts or leveraged squeeze risk when funding/OI columns are present | `crowded_long_funding_rate` (0.0005), `crowded_short_funding_rate` (-0.0005), `squeeze_oi_change_pct` (5.0), `squeeze_price_change_pct` (2.0), `lookback_bars` (24) |
 
 ### Stop-loss (pick exactly one; every trade has a stop)
 
@@ -113,6 +118,7 @@ Rules for the config:
 | `fixed_pips` | fixed distance from the entry | `pips` (30) |
 | `swing_point` | beyond the most recent swing low (long) / high (short) | `lookback` (10), `buffer_pips` (2) |
 | `channel_opposite` | at the opposite side of the breakout range or channel | `buffer_pips` (2) |
+| `zone_stop` | beyond the nearest causal support/resistance zone with an ATR buffer and fallback | `swing_window` (2), `atr_period` (14), `cluster_atr_multiple` (0.5), `buffer_atr` (0.25), `fallback_atr_multiple` (2.0) |
 
 ### Exits (one or more; the first to trigger wins)
 
@@ -126,6 +132,7 @@ Rules for the config:
 | `session_end` | the UTC time is reached | `time` ("16:00") |
 | `band_mid_target` | price reaches the Bollinger middle band | `period` (20) |
 | `breakeven_after_r` | moves the stop to entry once price reaches N × risk (never closes on its own) | `r_multiple` (1.0) |
+| `zone_target` | price reaches the nearest opposing causal support/resistance zone (with min/fallback R) | `swing_window` (2), `atr_period` (14), `cluster_atr_multiple` (0.5), `min_rr` (1.5), `fallback_rr` (2.0) |
 
 ## Example
 

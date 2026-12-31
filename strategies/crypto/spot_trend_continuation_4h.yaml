@@ -1,0 +1,26 @@
+name: spot_trend_continuation_4h
+version: 1
+source: "Crypto micro-strategy S1: 4H spot trend continuation on bullish BOS"
+pairs: [BTCUSDT_SPOT, ETHUSDT_SPOT, SOLUSDT_SPOT]
+timeframe: H4
+direction: long
+entry:
+  block: bos_entry
+  params: {swing_window: 2, atr_period: 14, atr_filter_multiple: 0.5}
+filters:
+  - block: structure_trend
+    params: {swing_window: 2, atr_period: 14, atr_filter_multiple: 0.5, allow_range: false}
+stop:
+  block: zone_stop
+  params: {swing_window: 2, atr_period: 14, cluster_atr_multiple: 0.5, buffer_atr: 0.25, fallback_atr_multiple: 2.0}
+exits:
+  - block: atr_trailing
+    params: {period: 14, multiple: 3.0}
+  - block: zone_target
+    params: {swing_window: 2, atr_period: 14, cluster_atr_multiple: 0.5, min_rr: 1.5, fallback_rr: 3.0}
+tunable:
+  entry.params.swing_window: [2, 5]
+  stop.params.buffer_atr: [0.1, 0.75]
+  exits.0.params.multiple: [2.0, 4.5]
+  exits.1.params.min_rr: [1.5, 2.5]
+missing_blocks: []

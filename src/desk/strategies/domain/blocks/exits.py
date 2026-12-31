@@ -6,10 +6,13 @@ computed once in `prepare`. During warm-up an exit proposes nothing (NO_CHANGE).
 """
 
 from dataclasses import dataclass
+from typing import Self
 
 import numpy as np
 import pandas as pd
+from pydantic import model_validator
 
+from desk.strategies.domain.blocks._structure import causal_zones_per_bar
 from desk.strategies.domain.blocks.base import (
     NO_CHANGE,
     BlockParams,
@@ -252,3 +255,78 @@ class BreakevenAfterR:
         if progress >= self.params.r_multiple * trade.initial_risk - EPSILON:
             return ExitInstruction(stop=trade.entry_price, reason="breakeven_after_r")
         return NO_CHANGE
+
+
+# --- zone_target --------------------------------------------------------------------
+
+
+class ZoneTargetParams(BlockParams):
+    swing_window: Period = 2
+    atr_period: Period = 14
+    cluster_atr_multiple: PositiveFloat = 0.5
+    min_rr: PositiveFloat = 1.5
+    fallback_rr: PositiveFloat = 2.0
+
+    @model_validator(mode="after")
+    def _fallback_at_least_min_rr(self) -> Self:
+        if self.fallback_rr < self.min_rr:
+            raise ValueError(f"fallback_rr ({self.fallback_rr}) must be >= min_rr ({self.min_rr})")
+        return self
+
+
+@dataclass(frozen=True)
+class PreparedZoneTarget:
+    zones_per_bar: list[tuple[tuple[float, float], ...]]
+    bid_close: FloatArray
+    ask_close: FloatArray
+    min_rr: float
+    fallback_rr: float
+
+    def on_close(self, i: int, trade: TradeState) -> ExitInstruction:
+        risk = trade.initial_risk
+        if risk <= 0.0:
+            return NO_CHANGE
+        ref_idx = trade.signal_index if 0 <= trade.signal_index <= i else i
+        zones = self.zones_per_bar[ref_idx]
+        min_dist = self.min_rr * risk
+        fallback_dist = self.fallback_rr * risk
+
+        if trade.side.sign > 0:
+            min_level = trade.entry_price + min_dist
+            candidates = [z_lo for z_lo, _z_hi in zones if z_lo >= min_level - EPSILON]
+            target = min(candidates) if candidates else trade.entry_price + fallback_dist
+            if float(self.bid_close[i]) >= target - EPSILON:
+                return ExitInstruction(close=True, reason="zone_target")
+            return ExitInstruction(target=target, reason="zone_target")
+
+        max_level = trade.entry_price - min_dist
+        candidates = [z_hi for _z_lo, z_hi in zones if z_hi <= max_level + EPSILON]
+        target = max(candidates) if candidates else trade.entry_price - fallback_dist
+        if float(self.ask_close[i]) <= target + EPSILON:
+            return ExitInstruction(close=True, reason="zone_target")
+        return ExitInstruction(target=target, reason="zone_target")
+
+
+@dataclass(frozen=True)
+class ZoneTarget:
+    """Targets the nearest opposing causal resistance (long) or support (short) zone
+    beyond min_rr x risk, falling back to fallback_rr x risk when none qualifies.
+    """
+
+    params: ZoneTargetParams
+
+    def prepare(self, ctx: MarketContext) -> PreparedExit:
+        p = self.params
+        zones_per_bar, _atr = causal_zones_per_bar(
+            ctx,
+            swing_window=p.swing_window,
+            atr_period=p.atr_period,
+            cluster_atr_multiple=p.cluster_atr_multiple,
+        )
+        return PreparedZoneTarget(
+            zones_per_bar=zones_per_bar,
+            bid_close=bid(ctx, "close"),
+            ask_close=ctx.bars["ask_close"].to_numpy(np.float64),
+            min_rr=p.min_rr,
+            fallback_rr=p.fallback_rr,
+        )

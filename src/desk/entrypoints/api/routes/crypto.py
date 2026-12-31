@@ -30,6 +30,7 @@ from desk.entrypoints.api.jobs.models import (
     CryptoFundingCaptureParams,
     CryptoRunStepJob,
     CryptoRunStepParams,
+    CryptoSymbol,
     CryptoValidateJob,
     CryptoValidateParams,
     Job,
@@ -75,6 +76,13 @@ from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.spec import validate_spec
+from desk.strategies.domain.structure import (
+    OpenInterestSnapshot,
+    PriceZone,
+    TimeframeAlignment,
+    align_timeframes,
+    build_market_map,
+)
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.gateio_broker import (
     CryptoOpenPosition,
@@ -97,6 +105,11 @@ _SPOT_RULE_SYMBOLS: Final[tuple[str, ...]] = (
 )
 _DEFAULT_SPOT_FEE_RATE: Final = Decimal("0.002")
 _DEFAULT_SPOT_MIN_QUOTE: Final = Decimal("3")
+_OI_INTERVAL_BY_TF: Final[dict[Timeframe, Literal["1h", "4h", "1d"]]] = {
+    Timeframe.H1: "1h",
+    Timeframe.H4: "4h",
+    Timeframe.D1: "1d",
+}
 
 CryptoTickStreamFactory = Callable[
     [str, GateCategory, Callable[[], Awaitable[bool]]],
@@ -347,6 +360,95 @@ class CryptoBarsResponse(BaseModel):
     warning: str | None = None
     count: int
     bars: list[BarView]
+
+
+class CryptoSwingView(BaseModel):
+    index: int
+    time: datetime
+    price: str
+    kind: Literal["high", "low"]
+    label: str | None
+    confirmed_at_index: int
+
+
+class CryptoStructureBreakView(BaseModel):
+    index: int
+    time: datetime
+    kind: Literal["bos", "choch"]
+    direction: Literal["up", "down"]
+    level: str
+
+
+class CryptoZoneView(BaseModel):
+    low: str
+    high: str
+    kind: Literal["support", "resistance"]
+    touches: int
+    strength: float
+    source: str
+    last_touch_index: int
+
+
+class CryptoVolumeNodeView(BaseModel):
+    low: str
+    high: str
+    volume: float
+    share: float
+
+
+class CryptoVolumeView(BaseModel):
+    ratio: float | None
+    poc: str | None
+    high_volume_nodes: list[CryptoVolumeNodeView]
+
+
+class CryptoPositioningView(BaseModel):
+    funding_rate: str | None
+    oi_change_pct: float | None
+    price_change_pct: float | None
+    crowded_longs: bool
+    crowded_shorts: bool
+    leveraged_squeeze_risk: bool
+    reasons: list[str]
+
+
+class CryptoMomentumView(BaseModel):
+    roc_pct: float | None
+    atr: float | None
+    atr_pct: float | None
+    atr_percentile: float | None
+    adx: float | None
+    regime: Literal["trend", "range", "volatile"]
+    regime_reason: str
+
+
+class CryptoMtfView(BaseModel):
+    d1_trend: Literal["up", "down", "range"]
+    h4_trend: Literal["up", "down", "range"]
+    h1_trend: Literal["up", "down", "range"]
+    aligned_long: bool
+    aligned_short: bool
+    pullback_long_setup: bool
+    reason: str
+
+
+class CryptoMarketMapResponse(BaseModel):
+    symbol: str
+    timeframe: Literal["H1", "H4", "D1"]
+    source: Literal["live", "stored"]
+    as_of_time: datetime | None
+    close: str | None
+    trend: Literal["up", "down", "range"]
+    swings: list[CryptoSwingView]
+    breaks: list[CryptoStructureBreakView]
+    zones: list[CryptoZoneView]
+    nearest_support: CryptoZoneView | None
+    nearest_resistance: CryptoZoneView | None
+    volume: CryptoVolumeView
+    positioning: CryptoPositioningView
+    momentum: CryptoMomentumView
+    mtf: CryptoMtfView | None = None
+    warning: str | None = None
 
 
 class CryptoJournalItem(BaseModel):
@@ -751,6 +853,50 @@ def _stop_loss_verified(pos: CryptoOpenPosition) -> bool:
     )
 
 
+def _zone_view(zone: PriceZone) -> CryptoZoneView:
+    kind: Literal["support", "resistance"] = (
+        "support" if zone.kind.value == "support" else "resistance"
+    )
+    source_str = ",".join(s.value for s in zone.sources) if zone.sources else "unknown"
+    return CryptoZoneView(
+        low=str(zone.low),
+        high=str(zone.high),
+        kind=kind,
+        touches=zone.touches,
+        strength=zone.strength,
+        source=source_str,
+        last_touch_index=zone.last_touch_index,
+    )
+
+
+def _trend_literal(value: str) -> Literal["up", "down", "range"]:
+    if value == "up":
+        return "up"
+    if value == "down":
+        return "down"
+    return "range"
+
+
+def _regime_literal(value: str) -> Literal["trend", "range", "volatile"]:
+    if value == "trend":
+        return "trend"
+    if value == "volatile":
+        return "volatile"
+    return "range"
+
+
+def _mtf_view(mtf: TimeframeAlignment) -> CryptoMtfView:
+    return CryptoMtfView(
+        d1_trend=_trend_literal(mtf.d1_trend.value),
+        h4_trend=_trend_literal(mtf.h4_trend.value),
+        h1_trend=_trend_literal(mtf.h1_trend.value),
+        aligned_long=mtf.aligned_long,
+        aligned_short=mtf.aligned_short,
+        pullback_long_setup=mtf.pullback_long_setup,
+        reason=mtf.reason,
+    )
+
+
 def crypto_router(
     *,
     data_root: Path,
@@ -942,6 +1088,164 @@ def crypto_router(
             warning=warning,
             count=len(bars),
             bars=bars,
+        )
+
+    @router.get("/api/crypto/market-map")
+    def get_crypto_market_map(
+        symbol: CryptoSymbol = "BTCUSDT_SPOT",
+        timeframe: Literal["H1", "H4", "D1"] = "H4",
+        source: Literal["live", "stored"] = "live",
+        limit: Annotated[int, Query(ge=30, le=500)] = 200,
+        include_mtf: bool = False,
+    ) -> CryptoMarketMapResponse:
+        """Compute causal MarketMap (swings, BOS/CHoCH, zones, volume, positioning, momentum)."""
+        inst = CRYPTO_INSTRUMENTS[symbol]
+        tf = Timeframe(timeframe)
+        category: GateCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
+        perp_symbol = symbol.removesuffix("_SPOT")
+        actual_source: Literal["live", "stored"] = source
+        warnings: list[str] = []
+        client = gateio_factory() if source == "live" else None
+
+        def _load_tf_bars(target_tf: Timeframe) -> pd.DataFrame:
+            if actual_source == "live" and client is not None:
+                try:
+                    return client.fetch_klines(symbol, target_tf, limit=limit, category=category)
+                except GateMarketDataError as exc:
+                    warnings.append(
+                        f"Live {target_tf.value} bars unavailable ({exc}); using stored bars."
+                    )
+                    return bar_store.read(symbol, target_tf).tail(limit)
+            return bar_store.read(symbol, target_tf).tail(limit)
+
+        if source == "live" and client is not None:
+            try:
+                frame = client.fetch_klines(symbol, tf, limit=limit, category=category)
+            except GateMarketDataError as exc:
+                actual_source = "stored"
+                frame = bar_store.read(symbol, tf).tail(limit)
+                if frame.empty:
+                    warnings.append(f"Live Gate.io feed unavailable ({exc}).")
+                else:
+                    warnings.append(f"Live Gate.io feed unavailable ({exc}); showing stored bars.")
+        else:
+            frame = bar_store.read(symbol, tf).tail(limit)
+
+        open_interest: list[OpenInterestSnapshot] = []
+        if actual_source == "live" and client is not None:
+            try:
+                funding_rates = client.fetch_funding_history(perp_symbol, limit=50)
+            except Exception as exc:
+                funding_rates = ()
+                warnings.append(f"Live funding unavailable ({exc}).")
+            try:
+                oi_points = client.fetch_open_interest(
+                    perp_symbol, interval=_OI_INTERVAL_BY_TF[tf], limit=100
+                )
+                open_interest = [
+                    OpenInterestSnapshot(
+                        time=pt.time,
+                        open_interest=pt.open_interest,
+                        open_interest_usd=pt.open_interest_usd,
+                    )
+                    for pt in oi_points
+                ]
+            except Exception as exc:
+                open_interest = []
+                warnings.append(f"Live open interest unavailable ({exc}).")
+        else:
+            funding_rates = tuple(funding_store.read(perp_symbol))
+
+        mm = build_market_map(
+            frame,
+            funding=funding_rates,
+            open_interest=open_interest,
+            timeframe=tf,
+        )
+
+        mtf_payload: CryptoMtfView | None = None
+        if include_mtf:
+            d1_bars = frame if tf is Timeframe.D1 else _load_tf_bars(Timeframe.D1)
+            h4_bars = frame if tf is Timeframe.H4 else _load_tf_bars(Timeframe.H4)
+            h1_bars = frame if tf is Timeframe.H1 else _load_tf_bars(Timeframe.H1)
+            mtf_payload = _mtf_view(align_timeframes(d1_bars, h4_bars, h1_bars))
+
+        return CryptoMarketMapResponse(
+            symbol=symbol,
+            timeframe=timeframe,
+            source=actual_source,
+            as_of_time=mm.as_of_time,
+            close=str(mm.close) if mm.close is not None else None,
+            trend=_trend_literal(mm.trend.value),
+            swings=[
+                CryptoSwingView(
+                    index=s.index,
+                    time=s.time,
+                    price=str(s.price),
+                    kind="high" if s.kind.value == "high" else "low",
+                    label=s.label.value if s.label is not None else None,
+                    confirmed_at_index=s.confirmed_at_index,
+                )
+                for s in mm.swings
+            ],
+            breaks=[
+                CryptoStructureBreakView(
+                    index=b.index,
+                    time=b.time,
+                    kind="bos" if b.kind.value == "bos" else "choch",
+                    direction="up" if b.direction.value == "up" else "down",
+                    level=str(b.level),
+                )
+                for b in mm.breaks
+            ],
+            zones=[_zone_view(z) for z in mm.zones],
+            nearest_support=(
+                _zone_view(mm.nearest_support) if mm.nearest_support is not None else None
+            ),
+            nearest_resistance=(
+                _zone_view(mm.nearest_resistance) if mm.nearest_resistance is not None else None
+            ),
+            volume=CryptoVolumeView(
+                ratio=mm.volume.relative_volume,
+                poc=(
+                    str(mm.volume.point_of_control)
+                    if mm.volume.point_of_control is not None
+                    else None
+                ),
+                high_volume_nodes=[
+                    CryptoVolumeNodeView(
+                        low=str(node.low),
+                        high=str(node.high),
+                        volume=node.volume,
+                        share=node.share,
+                    )
+                    for node in mm.volume.high_volume_nodes
+                ],
+            ),
+            positioning=CryptoPositioningView(
+                funding_rate=(
+                    str(mm.positioning.latest_funding_rate)
+                    if mm.positioning.latest_funding_rate is not None
+                    else None
+                ),
+                oi_change_pct=mm.positioning.oi_change_pct,
+                price_change_pct=mm.positioning.price_change_pct,
+                crowded_longs=mm.positioning.crowded_longs,
+                crowded_shorts=mm.positioning.crowded_shorts,
+                leveraged_squeeze_risk=mm.positioning.leveraged_squeeze_risk,
+                reasons=list(mm.positioning.reasons),
+            ),
+            momentum=CryptoMomentumView(
+                roc_pct=mm.momentum.roc_pct,
+                atr=mm.momentum.atr,
+                atr_pct=mm.momentum.atr_pct,
+                atr_percentile=mm.momentum.atr_percentile,
+                adx=mm.momentum.adx,
+                regime=_regime_literal(mm.momentum.regime.value),
+                regime_reason=mm.momentum.regime_reason,
+            ),
+            mtf=mtf_payload,
+            warning=" ".join(warnings) if warnings else None,
         )
 
     @router.get("/api/crypto/stream")

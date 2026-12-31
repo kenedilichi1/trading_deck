@@ -16,6 +16,8 @@ import type {
   CryptoFundingResponse,
   CryptoJournalOutcome,
   CryptoJournalResponse,
+  CryptoMarketMapQuery,
+  CryptoMarketMapResponse,
   CryptoPaperResetRequest,
   CryptoPaperResponse,
   CryptoPreflightResponse,
@@ -46,7 +48,7 @@ export function setCsrf(value: string | null): void {
   csrf = value;
 }
 
-type Query = Record<string, string | number | undefined>;
+type Query = Record<string, string | number | boolean | undefined>;
 
 function withQuery(path: string, query: Query): string {
   const params = new URLSearchParams();
@@ -195,6 +197,16 @@ export const api = {
   ) =>
     request<CryptoBarsResponse>(
       withQuery("/api/crypto/bars", { symbol, timeframe, limit, source }),
+    ),
+  getCryptoMarketMap: (params: CryptoMarketMapQuery = {}) =>
+    request<CryptoMarketMapResponse>(
+      withQuery("/api/crypto/market-map", {
+        symbol: params.symbol,
+        timeframe: params.timeframe,
+        source: params.source,
+        limit: params.limit,
+        include_mtf: params.includeMtf,
+      }),
     ),
   cryptoJournal: (
     params: { limit?: number; outcome?: CryptoJournalOutcome; symbol?: string } = {},

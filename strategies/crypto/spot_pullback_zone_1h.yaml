@@ -1,0 +1,26 @@
+name: spot_pullback_zone_1h
+version: 1
+source: "Crypto micro-strategy S2: 1H spot pullback rejection bounce at support zone"
+pairs: [BTCUSDT_SPOT, ETHUSDT_SPOT, SOLUSDT_SPOT]
+timeframe: H1
+direction: long
+entry:
+  block: zone_bounce
+  params: {swing_window: 2, atr_period: 14, cluster_atr_multiple: 0.5, zone_tolerance_atr: 0.25, min_wick_ratio: 0.35}
+filters:
+  - block: structure_trend
+    params: {swing_window: 2, atr_period: 14, atr_filter_multiple: 0.5, allow_range: false}
+stop:
+  block: zone_stop
+  params: {swing_window: 2, atr_period: 14, cluster_atr_multiple: 0.5, buffer_atr: 0.25, fallback_atr_multiple: 2.0}
+exits:
+  - block: zone_target
+    params: {swing_window: 2, atr_period: 14, cluster_atr_multiple: 0.5, min_rr: 1.5, fallback_rr: 2.5}
+  - block: atr_trailing
+    params: {period: 14, multiple: 2.5}
+tunable:
+  entry.params.zone_tolerance_atr: [0.1, 0.6]
+  entry.params.min_wick_ratio: [0.25, 0.55]
+  stop.params.buffer_atr: [0.1, 0.75]
+  exits.1.params.multiple: [1.5, 4.0]
+missing_blocks: []

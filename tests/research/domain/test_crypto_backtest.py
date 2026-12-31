@@ -94,8 +94,8 @@ def test_cost_model_presets() -> None:
     assert perp.slippage_bps == Decimal("5")
 
     spot = CryptoCostModel.gateio_spot()
-    assert spot.maker_fee_rate == Decimal("0.0010")
-    assert spot.taker_fee_rate == Decimal("0.0010")
+    assert spot.maker_fee_rate == Decimal("0.0020")
+    assert spot.taker_fee_rate == Decimal("0.0020")
     assert spot.slippage_bps == Decimal("5")
 
 
@@ -711,3 +711,45 @@ def test_no_lookahead_appending_future_bars_does_not_alter_earlier_trades(
     closed_in_full = [t for t in res_full.trades if t.exit_time < cutoff]
     assert len(closed_in_prefix) >= 1
     assert closed_in_full == closed_in_prefix
+
+
+@pytest.mark.parametrize(
+    ("spec_name", "freq"),
+    [
+        ("spot_trend_continuation_4h", "4h"),
+        ("spot_pullback_zone_1h", "1h"),
+        ("spot_range_reversion_1h", "1h"),
+        ("spot_momentum_breakout_1h", "1h"),
+    ],
+)
+@pytest.mark.parametrize("symbol", ["BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT"])
+def test_spot_strategies_s1_to_s4_run_end_to_end_with_spot_fees(
+    spec_name: str, freq: str, symbol: str
+) -> None:
+    raw = load_spec_file(CRYPTO_DIR / f"{spec_name}.yaml")
+    report = validate_spec(raw, BLOCKS, instruments=CRYPTO_INSTRUMENTS)
+    assert report.ok and report.spec is not None
+    strategy = build_strategy(report.spec, BLOCKS, instruments=CRYPTO_INSTRUMENTS)
+    inst = CRYPTO_INSTRUMENTS[symbol]
+
+    base_price = {"BTCUSDT_SPOT": 50_000.0, "ETHUSDT_SPOT": 2_500.0, "SOLUSDT_SPOT": 120.0}[symbol]
+    bars = _synthetic_btc_bars(320, freq=freq, drift=0.0005, vol=0.015, seed=21).copy()
+    scale = base_price / 40_000.0
+    for col in (
+        "bid_open",
+        "bid_high",
+        "bid_low",
+        "bid_close",
+        "ask_open",
+        "ask_high",
+        "ask_low",
+        "ask_close",
+    ):
+        bars[col] = bars[col] * scale
+    bars["volume"] = np.random.default_rng(33).lognormal(mean=5.0, sigma=0.8, size=len(bars))
+
+    # Passing config=None auto-selects Gate.io spot 0.20% fees for *_SPOT instruments.
+    res = run_crypto_backtest(strategy, bars, inst)
+    assert len(res.equity) == len(bars) + 1
+    assert res.metrics.total_funding_pnl == 0.0
+    assert all(t.side is Side.BUY for t in res.trades)

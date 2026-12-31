@@ -4841,3 +4841,647 @@ def test_get_crypto_deposits_rejects_non_finite_current_equity_query(
 
     resp = client.get("/api/crypto/deposits", params={"current_equity_usdt": "Infinity"})
     assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 Task 3: MarketMap route, Spot Paper + Fee/RR gate, Validate ablation
+# ---------------------------------------------------------------------------
+
+
+def _spot_policy(
+    *,
+    mode: Literal["paper", "testnet", "live"] = "testnet",
+    micro_enabled: bool = True,
+) -> CryptoRiskPolicy:
+    from desk.risk.domain.crypto_policy import CryptoMicroMode
+
+    return CryptoRiskPolicy(
+        account_mode=mode,
+        allowed_pairs=(
+            "BTCUSDT",
+            "ETHUSDT",
+            "SOLUSDT",
+            "BTCUSDT_SPOT",
+            "ETHUSDT_SPOT",
+            "SOLUSDT_SPOT",
+        ),
+        per_trade=CryptoPerTrade(
+            risk_pct=Decimal("0.5"),
+            max_risk_pct=Decimal("1.0"),
+            min_stop_pct=Decimal("0.1"),
+        ),
+        leverage=CryptoLeverage(
+            default_leverage=Decimal("1"),
+            max_leverage=Decimal("2"),
+        ),
+        loss_limits=CryptoLossLimits(
+            daily_loss_pct=Decimal("3.0"),
+            weekly_loss_pct=Decimal("6.0"),
+            max_drawdown_pct=Decimal("15.0"),
+        ),
+        exposure=CryptoExposure(
+            max_open_positions=2,
+            max_group_risk_pct=Decimal("1.5"),
+            correlated_groups={"btc": ("BTCUSDT", "BTCUSDT_SPOT")},
+        ),
+        kill_switch=CryptoKillSwitch(
+            flag_file=Path("runtime/KILL_CRYPTO"),
+            global_flag_file=Path("runtime/KILL"),
+        ),
+        micro_mode=CryptoMicroMode(
+            enabled=micro_enabled,
+            equity_threshold_usdt=Decimal("100"),
+            base_risk_pct=Decimal("1.5"),
+            max_risk_pct=Decimal("3.0"),
+            min_fee_multiple=Decimal("8"),
+            min_reward_risk=Decimal("1.5"),
+        ),
+    )
+
+
+def _synthetic_tf_bars(
+    count: int,
+    *,
+    step: timedelta,
+    start: datetime = datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+    start_price: float = 60_000.0,
+    drift: float = 35.0,
+    amp: float = 1200.0,
+) -> pd.DataFrame:
+    times = [start + step * i for i in range(count)]
+    rows: list[dict[str, float]] = []
+    for i in range(count):
+        mid = start_price + i * drift + math.sin(i / 6.0) * amp
+        spread = 10.0
+        bid_o = mid - spread / 2
+        bid_c = mid + 15.0 - spread / 2
+        bid_h = max(bid_o, bid_c) + 250.0
+        bid_l = min(bid_o, bid_c) - 250.0
+        rows.append(
+            {
+                "bid_open": bid_o,
+                "bid_high": bid_h,
+                "bid_low": bid_l,
+                "bid_close": bid_c,
+                "ask_open": bid_o + spread,
+                "ask_high": bid_h + spread,
+                "ask_low": bid_l + spread,
+                "ask_close": bid_c + spread,
+                "volume": 100.0 + (i % 7) * 25.0,
+            }
+        )
+    idx = pd.DatetimeIndex(times, name="time", tz="UTC")
+    return pd.DataFrame(rows, index=idx)
+
+
+def test_market_map_stored_spot_and_mtf(tmp_path: Path) -> None:
+    """GET /api/crypto/market-map computes causal MarketMap and optional MTF alignment."""
+    store = ParquetBarStore(tmp_path / "data")
+    base = datetime(2025, 11, 1, 0, 0, tzinfo=UTC)
+    store.write(
+        "BTCUSDT_SPOT",
+        Timeframe.D1,
+        _synthetic_tf_bars(60, step=timedelta(days=1), start=base, drift=120.0, amp=600.0),
+    )
+    store.write(
+        "BTCUSDT_SPOT",
+        Timeframe.H4,
+        _synthetic_tf_bars(
+            120, step=timedelta(hours=4), start=base + timedelta(days=30), drift=25.0
+        ),
+    )
+    store.write(
+        "BTCUSDT_SPOT",
+        Timeframe.H1,
+        _synthetic_tf_bars(
+            120, step=timedelta(hours=1), start=base + timedelta(days=45), drift=8.0
+        ),
+    )
+
+    client = _make_client(tmp_path)
+    resp = client.get(
+        "/api/crypto/market-map",
+        params={
+            "symbol": "BTCUSDT_SPOT",
+            "timeframe": "H4",
+            "source": "stored",
+            "limit": 100,
+            "include_mtf": "true",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["symbol"] == "BTCUSDT_SPOT"
+    assert body["timeframe"] == "H4"
+    assert body["source"] == "stored"
+    assert body["as_of_time"] is not None
+    assert body["close"] is not None
+    assert body["trend"] in ("up", "down", "range")
+    assert isinstance(body["swings"], list)
+    assert isinstance(body["breaks"], list)
+    assert isinstance(body["zones"], list)
+    assert "ratio" in body["volume"]
+    assert "poc" in body["volume"]
+    assert "high_volume_nodes" in body["volume"]
+    assert "funding_rate" in body["positioning"]
+    assert "crowded_longs" in body["positioning"]
+    assert "leveraged_squeeze_risk" in body["positioning"]
+    assert "regime" in body["momentum"]
+    assert "adx" in body["momentum"]
+    assert body["mtf"] is not None
+    assert body["mtf"]["d1_trend"] in ("up", "down", "range")
+    assert body["mtf"]["h4_trend"] in ("up", "down", "range")
+    assert body["mtf"]["h1_trend"] in ("up", "down", "range")
+    assert isinstance(body["mtf"]["aligned_long"], bool)
+    assert isinstance(body["mtf"]["pullback_long_setup"], bool)
+    assert isinstance(body["mtf"]["reason"], str)
+
+
+def test_market_map_live_with_funding_oi_and_nonfatal_warning(tmp_path: Path) -> None:
+    """Live MarketMap fetches spot klines + perp funding/OI; degrades cleanly on fetch error."""
+    calls: list[str] = []
+    fail_positioning = [False]
+
+    def fake_http(url: str, params: dict[str, str | int]) -> Any:
+        calls.append(url)
+        if url.endswith("/spot/candlesticks"):
+            base = int((NOW - timedelta(hours=4 * 60)).timestamp())
+            return [
+                [
+                    str(base + i * 14400),
+                    "100000",
+                    str(70000 + i * 50),
+                    str(70200 + i * 50),
+                    str(69800 + i * 50),
+                    str(69950 + i * 50),
+                    "12.5",
+                    "true",
+                ]
+                for i in range(60)
+            ]
+        if url.endswith("/futures/usdt/funding_rate"):
+            if fail_positioning[0]:
+                raise GateMarketDataError("funding upstream timeout")
+            ts = int((NOW - timedelta(hours=4)).timestamp())
+            return [{"t": ts, "r": "0.0007"}]
+        if url.endswith("/futures/usdt/contract_stats"):
+            if fail_positioning[0]:
+                raise GateMarketDataError("oi upstream timeout")
+            t0 = int((NOW - timedelta(hours=4 * 30)).timestamp())
+            t1 = int((NOW - timedelta(hours=4)).timestamp())
+            return [
+                {"time": t0, "open_interest": "1000", "open_interest_usd": "70000000"},
+                {"time": t1, "open_interest": "1200", "open_interest_usd": "85000000"},
+            ]
+        raise AssertionError(f"unexpected url {url}")
+
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: GatePublicMarketData(http_get=fake_http),
+    )
+
+    resp = client.get(
+        "/api/crypto/market-map",
+        params={"symbol": "BTCUSDT_SPOT", "timeframe": "H4", "source": "live", "limit": 60},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["warning"] is None
+    assert body["positioning"]["funding_rate"] == "0.0007"
+    assert body["positioning"]["crowded_longs"] is True
+    assert any(u.endswith("/futures/usdt/funding_rate") for u in calls)
+    assert any(u.endswith("/futures/usdt/contract_stats") for u in calls)
+
+    # Now simulate funding & OI failure: response must remain 200 with non-fatal warning
+    fail_positioning[0] = True
+    resp2 = client.get(
+        "/api/crypto/market-map",
+        params={"symbol": "BTCUSDT_SPOT", "timeframe": "H4", "source": "live", "limit": 60},
+    )
+    assert resp2.status_code == 200
+    body2 = resp2.json()
+    assert body2["warning"] is not None
+    assert body2["positioning"]["funding_rate"] is None
+
+
+def test_market_map_rejects_invalid_symbol_and_limit(tmp_path: Path) -> None:
+    """GET /api/crypto/market-map validates symbol and limit bounds."""
+    client = _make_client(tmp_path)
+    assert client.get("/api/crypto/market-map", params={"symbol": "EURUSD"}).status_code == 422
+    assert client.get("/api/crypto/market-map", params={"limit": 10}).status_code == 422
+
+
+def test_run_step_rejects_mismatched_execution_mode_and_symbol(tmp_path: Path) -> None:
+    """Fail-closed: testnet rejects *_SPOT; spot_paper rejects non-spot symbols."""
+    client = _make_client(tmp_path, crypto_policy_loader=lambda: _spot_policy())
+
+    r_testnet_spot = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "spot_trend_continuation_4h.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "execution_mode": "testnet",
+            "bars_source": "stored",
+        },
+    )
+    assert r_testnet_spot.status_code == 422
+
+    r_paper_perp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "crypto_trend_4h.yaml",
+            "symbol": "BTCUSDT",
+            "execution_mode": "spot_paper",
+            "bars_source": "stored",
+        },
+    )
+    assert r_paper_perp.status_code == 422
+
+
+def _write_spot_breakout_spec(
+    strategies_root: Path,
+    *,
+    filename: str = "spot_test_breakout.yaml",
+    name: str = "spot_test_breakout",
+    direction: Literal["long", "short", "both"] = "long",
+    atr_multiple: float = 2.0,
+) -> None:
+    crypto_dir = strategies_root / "crypto"
+    crypto_dir.mkdir(parents=True, exist_ok=True)
+    (crypto_dir / filename).write_text(
+        f"""
+name: {name}
+version: 1
+source: test
+pairs: [BTCUSDT_SPOT]
+timeframe: H4
+direction: {direction}
+entry:
+  block: channel_breakout
+  params:
+    lookback: 5
+filters: []
+stop:
+  block: atr_stop
+  params:
+    period: 5
+    multiple: {atr_multiple}
+exits:
+  - block: atr_trailing
+    params:
+      period: 5
+      multiple: 3.0
+tunable:
+  entry.params.lookback: [3, 20]
+missing_blocks: []
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _breakout_spot_bars(
+    *,
+    count: int = 160,
+    base_price: float = 100.0,
+    range_half: float = 2.0,
+    breakout_jump: float = 5.0,
+    end_time: datetime = NOW,
+) -> pd.DataFrame:
+    """Create bars where the last closed bar breaks strictly above/below the prior 5-bar range."""
+    times = [end_time - timedelta(hours=4 * (count - i)) for i in range(count)]
+    rows: list[dict[str, float]] = []
+    for i in range(count):
+        if i == count - 1:
+            o = base_price
+            c = base_price + breakout_jump
+            h = max(o, c) + range_half * 0.2
+            l_px = min(o, c) - range_half * 0.2
+        else:
+            o = base_price
+            c = base_price
+            h = base_price + range_half
+            l_px = base_price - range_half
+        rows.append(
+            {
+                "bid_open": o,
+                "bid_high": h,
+                "bid_low": l_px,
+                "bid_close": c,
+                "ask_open": o,
+                "ask_high": h,
+                "ask_low": l_px,
+                "ask_close": c,
+                "volume": 100.0,
+            }
+        )
+    return pd.DataFrame(rows, index=pd.DatetimeIndex(times, name="time", tz="UTC"))
+
+
+def test_run_step_spot_fee_gate_rejects_tight_stop_in_dry_run_and_spot_paper(
+    tmp_path: Path,
+) -> None:
+    """passes_fee_and_rr_gate rejects spot entries whose target < 8x round-trip fee."""
+    strat_root = tmp_path / "strategies"
+    # Tiny range -> tiny ATR -> tiny stop distance -> 2R target < 3.2% (8 * 0.4% round-trip fee)
+    _write_spot_breakout_spec(strat_root, atr_multiple=0.5)
+    store = ParquetBarStore(tmp_path / "data")
+    store.write(
+        "BTCUSDT_SPOT",
+        Timeframe.H4,
+        _breakout_spot_bars(base_price=100.0, range_half=0.2, breakout_jump=0.3),
+    )
+
+    def offline_http(url: str, params: dict[str, str | int]) -> Any:
+        raise GateMarketDataError("offline")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _spot_policy(),
+        gateio_factory=lambda: GatePublicMarketData(http_get=offline_http),
+    )
+
+    for mode in ("dry_run", "spot_paper"):
+        resp = client.post(
+            "/api/crypto/run-step",
+            json={
+                "spec": "spot_test_breakout.yaml",
+                "symbol": "BTCUSDT_SPOT",
+                "execution_mode": mode,
+                "bars_source": "stored",
+            },
+        )
+        assert resp.status_code == 200
+        job = _wait_job(client, resp.json()["id"])
+        assert job["status"] == "done", job.get("error")
+        res = job["result"]
+        assert res["signal_found"] is True
+        assert res["outcome"] == "rejected"
+        assert any("fee_gate_failed" in r for r in res["reasons"])
+
+    # Paper broker must still have zero open positions
+    paper = client.get("/api/crypto/paper").json()
+    assert paper["positions"] == []
+    # Journal must record the rejections
+    journal = client.get("/api/crypto/journal", params={"symbol": "BTCUSDT_SPOT"}).json()
+    assert journal["count"] >= 2
+    assert all(item["outcome"] == "rejected" for item in journal["items"])
+
+
+def test_run_step_spot_paper_opens_long_respects_kill_switch_and_marks_to_market(
+    tmp_path: Path,
+) -> None:
+    """spot_paper mode respects KILL_CRYPTO, opens long via SpotPaperBroker, and marks-to-market."""
+    strat_root = tmp_path / "strategies"
+    # Wide range -> ~4% stop -> 2R target = ~8% >> 3.2% fee gate
+    _write_spot_breakout_spec(strat_root, atr_multiple=1.0)
+    store = ParquetBarStore(tmp_path / "data")
+    store.write(
+        "BTCUSDT_SPOT",
+        Timeframe.H4,
+        _breakout_spot_bars(base_price=100.0, range_half=2.0, breakout_jump=5.0),
+    )
+
+    def rules_http(url: str, params: dict[str, str | int]) -> Any:
+        if "/spot/currency_pairs/" in url:
+            return {
+                "id": "BTC_USDT",
+                "fee": "0.2",
+                "min_base_amount": "0.000001",
+                "min_quote_amount": "3",
+                "amount_precision": 6,
+                "precision": 1,
+                "trade_status": "tradable",
+            }
+        raise GateMarketDataError("offline")
+
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _spot_policy(),
+        gateio_factory=lambda: GatePublicMarketData(http_get=rules_http),
+    )
+    # Give SpotPaperBroker $50 so 1.5% risk ($0.75) on ~4% stop -> ~$18 notional (> $3 min_quote)
+    reset_resp = client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "50"})
+    assert reset_resp.status_code == 200
+
+    # 1. Engage KILL_CRYPTO -> must halt and open 0 positions
+    client.post("/api/crypto/kill-switch", json={"reason": "test halt"})
+    r_killed = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "spot_test_breakout.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "execution_mode": "spot_paper",
+            "bars_source": "stored",
+        },
+    )
+    j_killed = _wait_job(client, r_killed.json()["id"])
+    assert j_killed["status"] == "done", j_killed.get("error")
+    assert j_killed["result"]["halted"] is True
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+
+    # 2. Clear KILL_CRYPTO -> opens long position in SpotPaperBroker
+    client.post(
+        "/api/crypto/kill-switch/clear",
+        json={"confirmation": "CLEAR", "reason": "resume test"},
+    )
+    r_open = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "spot_test_breakout.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "execution_mode": "spot_paper",
+            "bars_source": "stored",
+        },
+    )
+    j_open = _wait_job(client, r_open.json()["id"])
+    assert j_open["status"] == "done", j_open.get("error")
+    res = j_open["result"]
+    assert res["execution_mode"] == "spot_paper"
+    assert res["signal_found"] is True
+    assert res["outcome"] == "filled"
+    assert Decimal(res["qty"]) > 0
+    assert Decimal(res["stop_loss"]) < Decimal(res["entry_price"])
+
+    paper = client.get("/api/crypto/paper").json()
+    assert len(paper["positions"]) == 1
+    assert paper["positions"][0]["symbol"] == "BTCUSDT_SPOT"
+
+    # 3. Append a bar that plunges below stop_loss -> next cycle marks-to-market & auto-closes SL
+    bars_after = _breakout_spot_bars(
+        base_price=100.0, range_half=2.0, breakout_jump=5.0, end_time=NOW
+    )
+    crash_ts = pd.Timestamp(NOW)
+    crash_row = pd.DataFrame(
+        [
+            {
+                "bid_open": 100.0,
+                "bid_high": 100.0,
+                "bid_low": 80.0,
+                "bid_close": 85.0,
+                "ask_open": 100.0,
+                "ask_high": 100.0,
+                "ask_low": 80.0,
+                "ask_close": 85.0,
+                "volume": 200.0,
+            }
+        ],
+        index=pd.DatetimeIndex([crash_ts], name="time", tz="UTC"),
+    )
+    store.write("BTCUSDT_SPOT", Timeframe.H4, pd.concat([bars_after, crash_row]))
+
+    # Advance clock by 4h so crash_row is closed
+    client2 = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _spot_policy(),
+        gateio_factory=lambda: GatePublicMarketData(http_get=rules_http),
+        clock=lambda: NOW + timedelta(hours=4),
+    )
+    r_mtm = client2.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "spot_test_breakout.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "execution_mode": "spot_paper",
+            "bars_source": "stored",
+        },
+    )
+    j_mtm = _wait_job(client2, r_mtm.json()["id"])
+    assert j_mtm["status"] == "done", j_mtm.get("error")
+    paper_after = client2.get("/api/crypto/paper").json()
+    assert paper_after["positions"] == []
+    assert paper_after["trade_count"] == 1
+    assert paper_after["closed_trades"][0]["exit_reason"] == "stop_loss"
+
+
+def test_run_step_spot_paper_rejects_short_signal(tmp_path: Path) -> None:
+    """Spot paper mode is long-only and rejects short signals cleanly."""
+    strat_root = tmp_path / "strategies"
+    _write_spot_breakout_spec(strat_root, direction="short", atr_multiple=1.0)
+    store = ParquetBarStore(tmp_path / "data")
+    # Negative breakout_jump triggers a short donchian breakout
+    store.write(
+        "BTCUSDT_SPOT",
+        Timeframe.H4,
+        _breakout_spot_bars(base_price=100.0, range_half=2.0, breakout_jump=-5.0),
+    )
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _spot_policy(),
+    )
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "spot_test_breakout.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "execution_mode": "spot_paper",
+            "bars_source": "stored",
+        },
+    )
+    assert resp.status_code == 200
+    job = _wait_job(client, resp.json()["id"])
+    assert job["status"] == "done", job.get("error")
+    assert job["result"]["outcome"] == "rejected"
+    assert "spot_long_only" in job["result"]["reasons"]
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+
+
+def test_crypto_validate_spot_returns_random_entry_and_ablation(tmp_path: Path) -> None:
+    """POST /api/crypto/validate accepts *_SPOT and returns random_entry & ablation results."""
+    store = ParquetBarStore(tmp_path / "data")
+    store.write("BTCUSDT_SPOT", Timeframe.H4, _synthetic_h4_bars(420))
+
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    crypto_dir.mkdir(parents=True, exist_ok=True)
+    (crypto_dir / "spot_val_test.yaml").write_text(
+        """
+name: spot_val_test
+version: 1
+source: test
+pairs: [BTCUSDT_SPOT]
+timeframe: H4
+direction: long
+entry:
+  block: ma_cross
+  params:
+    fast: 5
+    slow: 15
+    ma_type: ema
+filters:
+  - block: trend_filter
+    params:
+      period: 30
+      ma_type: sma
+      timeframe: same
+stop:
+  block: atr_stop
+  params:
+    period: 14
+    multiple: 2.0
+exits:
+  - block: atr_trailing
+    params:
+      period: 14
+      multiple: 3.0
+tunable:
+  entry.params.fast: [3, 12]
+missing_blocks: []
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+    client = _make_client(tmp_path, strategies_root=strat_root)
+    resp = client.post(
+        "/api/crypto/validate",
+        json={
+            "spec": "spot_val_test.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "start_equity": 1000.0,
+            "risk_pct": 0.5,
+            "max_leverage": 1.0,
+            "n_folds": 2,
+        },
+    )
+    assert resp.status_code == 200
+    job = _wait_job(client, resp.json()["id"])
+    assert job["status"] == "done", job.get("error")
+    res = job["result"]
+    assert res["symbol"] == "BTCUSDT_SPOT"
+    assert res["random_entry"]["trials"] == 20
+    assert isinstance(res["random_entry"]["beats_random_median"], bool)
+    assert isinstance(res["random_entry"]["beats_random_p90"], bool)
+    assert len(res["ablation"]) == 1
+    assert res["ablation"][0]["block_name"] == "trend_filter"
+    assert isinstance(res["ablation"][0]["helped"], bool)
+    assert isinstance(res["ablation"][0]["reason"], str)
+
+
+def test_crypto_backtest_accepts_spot_symbol(tmp_path: Path) -> None:
+    """POST /api/crypto/backtest accepts *_SPOT symbols seamlessly."""
+    store = ParquetBarStore(tmp_path / "data")
+    store.write("BTCUSDT_SPOT", Timeframe.H4, _synthetic_h4_bars(300))
+
+    strat_root = tmp_path / "strategies"
+    _write_spot_breakout_spec(strat_root, filename="spot_bt_test.yaml", name="spot_bt_test")
+
+    client = _make_client(tmp_path, strategies_root=strat_root)
+    resp = client.post(
+        "/api/crypto/backtest",
+        json={
+            "spec": "spot_bt_test.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "start_equity": 1000.0,
+            "risk_pct": 0.5,
+            "max_leverage": 1.0,
+        },
+    )
+    assert resp.status_code == 200
+    job = _wait_job(client, resp.json()["id"])
+    assert job["status"] == "done", job.get("error")
+    assert job["result"]["symbol"] == "BTCUSDT_SPOT"

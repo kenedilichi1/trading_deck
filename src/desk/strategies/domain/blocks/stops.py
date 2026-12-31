@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from desk.shared.domain.primitives import Side
+from desk.strategies.domain.blocks._structure import causal_zones_per_bar
 from desk.strategies.domain.blocks.base import (
     BlockParams,
     FloatArray,
@@ -136,4 +137,77 @@ class ChannelOpposite:
         return LevelStop(
             long_level=entries.range_low - buffer,
             short_level=entries.range_high + buffer,
+        )
+
+
+# --- zone_stop ----------------------------------------------------------------------
+
+
+class ZoneStopParams(BlockParams):
+    swing_window: Period = 2
+    atr_period: Period = 14
+    cluster_atr_multiple: PositiveFloat = 0.5
+    buffer_atr: NonNegativeFloat = 0.25
+    fallback_atr_multiple: PositiveFloat = 2.0
+
+
+@dataclass(frozen=True)
+class PreparedZoneStop:
+    zones_per_bar: list[tuple[tuple[float, float], ...]]
+    atr_values: FloatArray
+    bar_ranges: FloatArray
+    buffer_atr: float
+    fallback_atr_multiple: float
+
+    def initial_stop(self, signal_index: int, side: Side, entry_price: float) -> float:
+        atr_i = float(self.atr_values[signal_index])
+        if not np.isfinite(atr_i) or atr_i <= 0.0:
+            # Warm-up causal fallback: use bar range or 1% of entry so stop is always finite & valid
+            r_i = float(self.bar_ranges[signal_index])
+            atr_i = r_i if (np.isfinite(r_i) and r_i > 0.0) else abs(entry_price) * 0.01
+
+        buf = self.buffer_atr * atr_i
+        fallback_dist = self.fallback_atr_multiple * atr_i
+        zones = self.zones_per_bar[signal_index]
+
+        if side is Side.BUY:
+            candidates = [z_lo - buf for z_lo, _z_hi in zones if z_lo < entry_price]
+            if candidates:
+                nearest = max(candidates)
+                if nearest < entry_price:
+                    return nearest
+            return entry_price - fallback_dist
+
+        candidates = [z_hi + buf for _z_lo, z_hi in zones if z_hi > entry_price]
+        if candidates:
+            nearest = min(candidates)
+            if nearest > entry_price:
+                return nearest
+        return entry_price + fallback_dist
+
+
+@dataclass(frozen=True)
+class ZoneStop:
+    """Places stop beyond the nearest causal support zone (long) or resistance zone (short)
+    with an ATR buffer, falling back to fallback_atr_multiple x ATR when no protective zone
+    exists.
+    """
+
+    params: ZoneStopParams
+
+    def prepare(self, ctx: MarketContext) -> PreparedStop:
+        p = self.params
+        zones_per_bar, atr_arr = causal_zones_per_bar(
+            ctx,
+            swing_window=p.swing_window,
+            atr_period=p.atr_period,
+            cluster_atr_multiple=p.cluster_atr_multiple,
+        )
+        bar_ranges = bid(ctx, "high") - bid(ctx, "low")
+        return PreparedZoneStop(
+            zones_per_bar=zones_per_bar,
+            atr_values=atr_arr,
+            bar_ranges=bar_ranges,
+            buffer_atr=p.buffer_atr,
+            fallback_atr_multiple=p.fallback_atr_multiple,
         )

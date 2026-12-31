@@ -103,7 +103,10 @@ export function CryptoPage() {
         }}
       </Loaded>
 
-      <CryptoMicroPaperCard hasSession={hasSession} />
+      <CryptoMicroPaperCard
+        hasSession={hasSession}
+        refreshKey={cycleRefreshKey}
+      />
       <CryptoBarsChartCard refreshKey={refreshKey} />
       <FundingPanel hasSession={hasSession} onFetched={handleFetched} />
       <CryptoJournalCard refreshKey={cycleRefreshKey} />

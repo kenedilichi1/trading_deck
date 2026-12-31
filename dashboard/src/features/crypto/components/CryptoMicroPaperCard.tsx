@@ -91,10 +91,16 @@ function formatWinRateAvgR(
   return `${wr} / ${ar}`;
 }
 
-export function CryptoMicroPaperCard({ hasSession }: { hasSession: boolean }) {
+export function CryptoMicroPaperCard({
+  hasSession,
+  refreshKey = 0,
+}: {
+  hasSession: boolean;
+  refreshKey?: number;
+}) {
   const paperApi = useApi<CryptoPaperResponse>(
     () => api.cryptoPaper(),
-    "crypto-micro-paper",
+    `crypto-micro-paper:${refreshKey}`,
   );
   const rulesApi = useApi<CryptoSpotRulesResponse>(
     () => api.cryptoSpotRules(),
