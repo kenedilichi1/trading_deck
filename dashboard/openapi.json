@@ -1,6 +1,68 @@
 {
   "components": {
     "schemas": {
+      "AblationItem": {
+        "additionalProperties": false,
+        "description": "Out-of-sample impact of removing a single filter from a strategy.",
+        "properties": {
+          "block_name": {
+            "title": "Block Name",
+            "type": "string"
+          },
+          "delta_return_pct": {
+            "title": "Delta Return Pct",
+            "type": "number"
+          },
+          "full_max_drawdown_pct": {
+            "title": "Full Max Drawdown Pct",
+            "type": "number"
+          },
+          "full_return_pct": {
+            "title": "Full Return Pct",
+            "type": "number"
+          },
+          "full_trades": {
+            "minimum": 0.0,
+            "title": "Full Trades",
+            "type": "integer"
+          },
+          "helped": {
+            "title": "Helped",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "without_max_drawdown_pct": {
+            "title": "Without Max Drawdown Pct",
+            "type": "number"
+          },
+          "without_return_pct": {
+            "title": "Without Return Pct",
+            "type": "number"
+          },
+          "without_trades": {
+            "minimum": 0.0,
+            "title": "Without Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block_name",
+          "full_return_pct",
+          "without_return_pct",
+          "delta_return_pct",
+          "full_max_drawdown_pct",
+          "without_max_drawdown_pct",
+          "full_trades",
+          "without_trades",
+          "helped",
+          "reason"
+        ],
+        "title": "AblationItem",
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "backup": {
@@ -1929,6 +1991,235 @@
         "title": "CryptoJournalResponse",
         "type": "object"
       },
+      "CryptoMarketMapResponse": {
+        "properties": {
+          "as_of_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Time"
+          },
+          "breaks": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoStructureBreakView"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "momentum": {
+            "$ref": "#/components/schemas/CryptoMomentumView"
+          },
+          "mtf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CryptoMtfView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nearest_resistance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CryptoZoneView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nearest_support": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CryptoZoneView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positioning": {
+            "$ref": "#/components/schemas/CryptoPositioningView"
+          },
+          "source": {
+            "enum": [
+              "live",
+              "stored"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "swings": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoSwingView"
+            },
+            "title": "Swings",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "enum": [
+              "H1",
+              "H4",
+              "D1"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trend": {
+            "enum": [
+              "up",
+              "down",
+              "range"
+            ],
+            "title": "Trend",
+            "type": "string"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/CryptoVolumeView"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoZoneView"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframe",
+          "source",
+          "as_of_time",
+          "close",
+          "trend",
+          "swings",
+          "breaks",
+          "zones",
+          "nearest_support",
+          "nearest_resistance",
+          "volume",
+          "positioning",
+          "momentum"
+        ],
+        "title": "CryptoMarketMapResponse",
+        "type": "object"
+      },
+      "CryptoMomentumView": {
+        "properties": {
+          "adx": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adx"
+          },
+          "atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr"
+          },
+          "atr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Pct"
+          },
+          "atr_percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Percentile"
+          },
+          "regime": {
+            "enum": [
+              "trend",
+              "range",
+              "volatile"
+            ],
+            "title": "Regime",
+            "type": "string"
+          },
+          "regime_reason": {
+            "title": "Regime Reason",
+            "type": "string"
+          },
+          "roc_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roc Pct"
+          }
+        },
+        "required": [
+          "roc_pct",
+          "atr",
+          "atr_pct",
+          "atr_percentile",
+          "adx",
+          "regime",
+          "regime_reason"
+        ],
+        "title": "CryptoMomentumView",
+        "type": "object"
+      },
       "CryptoMonteCarloBand": {
         "additionalProperties": false,
         "description": "Bootstrap expectancy band and permutation max-drawdown distribution.",
@@ -1987,6 +2278,64 @@
           "worst_max_drawdown_pct"
         ],
         "title": "CryptoMonteCarloBand",
+        "type": "object"
+      },
+      "CryptoMtfView": {
+        "properties": {
+          "aligned_long": {
+            "title": "Aligned Long",
+            "type": "boolean"
+          },
+          "aligned_short": {
+            "title": "Aligned Short",
+            "type": "boolean"
+          },
+          "d1_trend": {
+            "enum": [
+              "up",
+              "down",
+              "range"
+            ],
+            "title": "D1 Trend",
+            "type": "string"
+          },
+          "h1_trend": {
+            "enum": [
+              "up",
+              "down",
+              "range"
+            ],
+            "title": "H1 Trend",
+            "type": "string"
+          },
+          "h4_trend": {
+            "enum": [
+              "up",
+              "down",
+              "range"
+            ],
+            "title": "H4 Trend",
+            "type": "string"
+          },
+          "pullback_long_setup": {
+            "title": "Pullback Long Setup",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "d1_trend",
+          "h4_trend",
+          "h1_trend",
+          "aligned_long",
+          "aligned_short",
+          "pullback_long_setup",
+          "reason"
+        ],
+        "title": "CryptoMtfView",
         "type": "object"
       },
       "CryptoOpenPositionView": {
@@ -2492,6 +2841,73 @@
         "title": "CryptoPolicySummary",
         "type": "object"
       },
+      "CryptoPositioningView": {
+        "properties": {
+          "crowded_longs": {
+            "title": "Crowded Longs",
+            "type": "boolean"
+          },
+          "crowded_shorts": {
+            "title": "Crowded Shorts",
+            "type": "boolean"
+          },
+          "funding_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding Rate"
+          },
+          "leveraged_squeeze_risk": {
+            "title": "Leveraged Squeeze Risk",
+            "type": "boolean"
+          },
+          "oi_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi Change Pct"
+          },
+          "price_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Change Pct"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "funding_rate",
+          "oi_change_pct",
+          "price_change_pct",
+          "crowded_longs",
+          "crowded_shorts",
+          "leveraged_squeeze_risk",
+          "reasons"
+        ],
+        "title": "CryptoPositioningView",
+        "type": "object"
+      },
       "CryptoPreflightCheck": {
         "properties": {
           "detail": {
@@ -2660,7 +3076,8 @@
             "default": "dry_run",
             "enum": [
               "dry_run",
-              "testnet"
+              "testnet",
+              "spot_paper"
             ],
             "title": "Execution Mode",
             "type": "string"
@@ -2675,7 +3092,10 @@
             "enum": [
               "BTCUSDT",
               "ETHUSDT",
-              "SOLUSDT"
+              "SOLUSDT",
+              "BTCUSDT_SPOT",
+              "ETHUSDT_SPOT",
+              "SOLUSDT_SPOT"
             ],
             "title": "Symbol",
             "type": "string"
@@ -2730,7 +3150,8 @@
           "execution_mode": {
             "enum": [
               "dry_run",
-              "testnet"
+              "testnet",
+              "spot_paper"
             ],
             "title": "Execution Mode",
             "type": "string"
@@ -3201,6 +3622,98 @@
         "title": "CryptoStressScenarioResult",
         "type": "object"
       },
+      "CryptoStructureBreakView": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "bos",
+              "choch"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "time",
+          "kind",
+          "direction",
+          "level"
+        ],
+        "title": "CryptoStructureBreakView",
+        "type": "object"
+      },
+      "CryptoSwingView": {
+        "properties": {
+          "confirmed_at_index": {
+            "title": "Confirmed At Index",
+            "type": "integer"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "high",
+              "low"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "time",
+          "price",
+          "kind",
+          "label",
+          "confirmed_at_index"
+        ],
+        "title": "CryptoSwingView",
+        "type": "object"
+      },
       "CryptoValidateJob": {
         "properties": {
           "kind": {
@@ -3221,6 +3734,13 @@
       },
       "CryptoValidateJobResult": {
         "properties": {
+          "ablation": {
+            "items": {
+              "$ref": "#/components/schemas/AblationItem"
+            },
+            "title": "Ablation",
+            "type": "array"
+          },
           "bars_count": {
             "title": "Bars Count",
             "type": "integer"
@@ -3245,6 +3765,9 @@
           "promotion_gate_passed": {
             "title": "Promotion Gate Passed",
             "type": "boolean"
+          },
+          "random_entry": {
+            "$ref": "#/components/schemas/RandomEntryBenchmarkResult"
           },
           "strategy": {
             "title": "Strategy",
@@ -3277,6 +3800,8 @@
           "funding_count",
           "walk_forward",
           "stress_scenarios",
+          "random_entry",
+          "ablation",
           "promotion_gate_passed",
           "gate_reasons"
         ],
@@ -3322,7 +3847,10 @@
             "enum": [
               "BTCUSDT",
               "ETHUSDT",
-              "SOLUSDT"
+              "SOLUSDT",
+              "BTCUSDT_SPOT",
+              "ETHUSDT_SPOT",
+              "SOLUSDT_SPOT"
             ],
             "title": "Symbol",
             "type": "string"
@@ -3332,6 +3860,74 @@
           "spec"
         ],
         "title": "CryptoValidateParams",
+        "type": "object"
+      },
+      "CryptoVolumeNodeView": {
+        "properties": {
+          "high": {
+            "title": "High",
+            "type": "string"
+          },
+          "low": {
+            "title": "Low",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "low",
+          "high",
+          "volume",
+          "share"
+        ],
+        "title": "CryptoVolumeNodeView",
+        "type": "object"
+      },
+      "CryptoVolumeView": {
+        "properties": {
+          "high_volume_nodes": {
+            "items": {
+              "$ref": "#/components/schemas/CryptoVolumeNodeView"
+            },
+            "title": "High Volume Nodes",
+            "type": "array"
+          },
+          "poc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poc"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio"
+          }
+        },
+        "required": [
+          "ratio",
+          "poc",
+          "high_volume_nodes"
+        ],
+        "title": "CryptoVolumeView",
         "type": "object"
       },
       "CryptoWalkForwardFold": {
@@ -3488,6 +4084,53 @@
           "monte_carlo"
         ],
         "title": "CryptoWalkForwardResult",
+        "type": "object"
+      },
+      "CryptoZoneView": {
+        "properties": {
+          "high": {
+            "title": "High",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "support",
+              "resistance"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_touch_index": {
+            "title": "Last Touch Index",
+            "type": "integer"
+          },
+          "low": {
+            "title": "Low",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "number"
+          },
+          "touches": {
+            "title": "Touches",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "low",
+          "high",
+          "kind",
+          "touches",
+          "strength",
+          "source",
+          "last_touch_index"
+        ],
+        "title": "CryptoZoneView",
         "type": "object"
       },
       "DashboardPreferences": {
@@ -5647,6 +6290,57 @@
           "opened_at"
         ],
         "title": "PositionView",
+        "type": "object"
+      },
+      "RandomEntryBenchmarkResult": {
+        "additionalProperties": false,
+        "description": "Comparison of a strategy's net performance against seeded random-entry trials.",
+        "properties": {
+          "beats_random_median": {
+            "title": "Beats Random Median",
+            "type": "boolean"
+          },
+          "beats_random_p90": {
+            "title": "Beats Random P90",
+            "type": "boolean"
+          },
+          "random_median_expectancy_r": {
+            "title": "Random Median Expectancy R",
+            "type": "number"
+          },
+          "random_median_return_pct": {
+            "title": "Random Median Return Pct",
+            "type": "number"
+          },
+          "random_p90_return_pct": {
+            "title": "Random P90 Return Pct",
+            "type": "number"
+          },
+          "strategy_expectancy_r": {
+            "title": "Strategy Expectancy R",
+            "type": "number"
+          },
+          "strategy_return_pct": {
+            "title": "Strategy Return Pct",
+            "type": "number"
+          },
+          "trials": {
+            "minimum": 1.0,
+            "title": "Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_return_pct",
+          "strategy_expectancy_r",
+          "random_median_return_pct",
+          "random_p90_return_pct",
+          "random_median_expectancy_r",
+          "beats_random_median",
+          "beats_random_p90",
+          "trials"
+        ],
+        "title": "RandomEntryBenchmarkResult",
         "type": "object"
       },
       "ReasonView": {
@@ -8844,6 +9538,106 @@
           }
         },
         "summary": "Clear Crypto Kill Switch"
+      }
+    },
+    "/api/crypto/market-map": {
+      "get": {
+        "description": "Compute causal MarketMap (swings, BOS/CHoCH, S/R zones, volume, positioning, momentum).",
+        "operationId": "get_crypto_market_map_api_crypto_market_map_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "default": "BTCUSDT_SPOT",
+              "enum": [
+                "BTCUSDT",
+                "ETHUSDT",
+                "SOLUSDT",
+                "BTCUSDT_SPOT",
+                "ETHUSDT_SPOT",
+                "SOLUSDT_SPOT"
+              ],
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeframe",
+            "required": false,
+            "schema": {
+              "default": "H4",
+              "enum": [
+                "H1",
+                "H4",
+                "D1"
+              ],
+              "title": "Timeframe",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "live",
+              "enum": [
+                "live",
+                "stored"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 30,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_mtf",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Mtf",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoMarketMapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crypto Market Map"
       }
     },
     "/api/crypto/paper": {

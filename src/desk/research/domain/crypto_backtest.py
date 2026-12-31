@@ -63,8 +63,8 @@ class CryptoCostModel(Record):
     @classmethod
     def gateio_spot(cls) -> Self:
         return cls(
-            maker_fee_rate=Decimal("0.0010"),
-            taker_fee_rate=Decimal("0.0010"),
+            maker_fee_rate=Decimal("0.0020"),
+            taker_fee_rate=Decimal("0.0020"),
             slippage_bps=Decimal("5"),
         )
 
@@ -158,7 +158,7 @@ def run_crypto_backtest(
     strategy: Strategy,
     bars: pd.DataFrame,
     instrument: Instrument,
-    config: CryptoBacktestConfig,
+    config: CryptoBacktestConfig | None = None,
     *,
     funding_rates: Sequence[FundingRate] = (),
     entry_multiplier: Callable[[EntryIntent], Decimal] | None = None,
@@ -169,13 +169,24 @@ def run_crypto_backtest(
         raise ValueError("no bars to backtest")
     if instrument.market_kind == "fx":
         raise ValueError(f"crypto backtest does not accept fx instrument {instrument.symbol!r}")
+    resolved_config = (
+        config
+        if config is not None
+        else CryptoBacktestConfig(
+            costs=(
+                CryptoCostModel.gateio_spot()
+                if instrument.market_kind == "crypto_spot"
+                else CryptoCostModel.gateio_perp()
+            )
+        )
+    )
     ordered_funding = _validate_funding_rates(funding_rates, instrument.symbol)
-    rate = quote_to_account(instrument, config.account_currency)
+    rate = quote_to_account(instrument, resolved_config.account_currency)
     session = StrategySession(strategy, instrument, strategy.spec.timeframe)
     sim = _CryptoSimulation(
         bars=bars,
         instrument=instrument,
-        config=config,
+        config=resolved_config,
         rate=rate,
         prepared=session.prepare(bars),
         duration=strategy.spec.timeframe.duration,
@@ -189,7 +200,7 @@ def run_crypto_backtest(
     assert isinstance(index, pd.DatetimeIndex)
     times = pd.DatetimeIndex([index[0], *(index + strategy.spec.timeframe.duration)], name="time")
     equity = pd.Series(
-        [config.start_equity, *sim.equity], index=times, name="equity", dtype=np.float64
+        [resolved_config.start_equity, *sim.equity], index=times, name="equity", dtype=np.float64
     )
     return CryptoBacktestResult(
         trades=tuple(sim.trades),

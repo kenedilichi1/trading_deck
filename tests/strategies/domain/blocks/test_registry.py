@@ -56,6 +56,8 @@ def parse_value(text: str) -> Any:
         return text.strip('"')
     if text.startswith("["):
         return [item.strip() for item in text.strip("[]").split(",")]
+    if text.lower() in ("true", "false"):
+        return text.lower() == "true"
     for number in (int, float):
         try:
             return number(text)
@@ -106,10 +108,10 @@ def normalise(value: Any) -> Any:
     return list(value) if isinstance(value, tuple) else value
 
 
-def test_the_catalogue_parser_finds_all_28_blocks() -> None:
+def test_the_catalogue_parser_finds_all_35_blocks() -> None:
     kinds = [b.kind for b in CATALOGUE]
     counts = {k: kinds.count(k) for k in KINDS.values()}
-    assert counts == {"entry": 9, "filter": 7, "stop": 4, "exit": 8}
+    assert counts == {"entry": 12, "filter": 9, "stop": 5, "exit": 9}
 
 
 def test_the_registry_has_exactly_the_catalogues_block_names_and_kinds() -> None:
@@ -181,7 +183,12 @@ def test_requirements_and_what_entries_provide() -> None:
         "carry_filter": {"rate_differential"},
     }
     range_providers = {n for n, d in BLOCKS.items() if "range_levels" in d.provides}
-    assert range_providers == {"channel_breakout", "range_breakout", "range_sweep"}
+    assert range_providers == {
+        "channel_breakout",
+        "range_breakout",
+        "range_sweep",
+        "volume_breakout",
+    }
     for definition in BLOCKS.values():
         assert ("entry_signals" in definition.provides) == (definition.kind == "entry")
         assert "rate_differential" not in definition.provides
@@ -200,7 +207,8 @@ N_BARS = 700
 # Fixed points in and just after warm-up and the last bar, plus random ones.
 _RANDOM_CUTS = np.random.default_rng(42).choice(N_BARS, size=36, replace=False).tolist()
 CUTS = sorted({0, 1, 2, 7, 13, 27, N_BARS - 1, *_RANDOM_CUTS})
-FULL = random_walk_bars(N_BARS, seed=3, volatility=0.0012)
+FULL = random_walk_bars(N_BARS, seed=3, volatility=0.0012).copy()
+FULL["volume"] = np.random.default_rng(7).lognormal(mean=4.5, sigma=0.7, size=N_BARS)
 RATES = np.random.default_rng(5).normal(0.0, 1.0, N_BARS)
 
 

@@ -267,6 +267,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/market-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Market Map
+         * @description Compute causal MarketMap (swings, BOS/CHoCH, S/R zones, volume, positioning, momentum).
+         */
+        get: operations["get_crypto_market_map_api_crypto_market_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/paper": {
         parameters: {
             query?: never;
@@ -1101,6 +1121,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AblationItem
+         * @description Out-of-sample impact of removing a single filter from a strategy.
+         */
+        AblationItem: {
+            /** Block Name */
+            block_name: string;
+            /** Delta Return Pct */
+            delta_return_pct: number;
+            /** Full Max Drawdown Pct */
+            full_max_drawdown_pct: number;
+            /** Full Return Pct */
+            full_return_pct: number;
+            /** Full Trades */
+            full_trades: number;
+            /** Helped */
+            helped: boolean;
+            /** Reason */
+            reason: string;
+            /** Without Max Drawdown Pct */
+            without_max_drawdown_pct: number;
+            /** Without Return Pct */
+            without_return_pct: number;
+            /** Without Trades */
+            without_trades: number;
+        };
         /** AuditEntry */
         AuditEntry: {
             /** Backup */
@@ -1843,6 +1889,64 @@ export interface components {
             /** Items */
             items: components["schemas"]["CryptoJournalItem"][];
         };
+        /** CryptoMarketMapResponse */
+        CryptoMarketMapResponse: {
+            /** As Of Time */
+            as_of_time: string | null;
+            /** Breaks */
+            breaks: components["schemas"]["CryptoStructureBreakView"][];
+            /** Close */
+            close: string | null;
+            momentum: components["schemas"]["CryptoMomentumView"];
+            mtf?: components["schemas"]["CryptoMtfView"] | null;
+            nearest_resistance: components["schemas"]["CryptoZoneView"] | null;
+            nearest_support: components["schemas"]["CryptoZoneView"] | null;
+            positioning: components["schemas"]["CryptoPositioningView"];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "live" | "stored";
+            /** Swings */
+            swings: components["schemas"]["CryptoSwingView"][];
+            /** Symbol */
+            symbol: string;
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "H1" | "H4" | "D1";
+            /**
+             * Trend
+             * @enum {string}
+             */
+            trend: "up" | "down" | "range";
+            volume: components["schemas"]["CryptoVolumeView"];
+            /** Warning */
+            warning?: string | null;
+            /** Zones */
+            zones: components["schemas"]["CryptoZoneView"][];
+        };
+        /** CryptoMomentumView */
+        CryptoMomentumView: {
+            /** Adx */
+            adx: number | null;
+            /** Atr */
+            atr: number | null;
+            /** Atr Pct */
+            atr_pct: number | null;
+            /** Atr Percentile */
+            atr_percentile: number | null;
+            /**
+             * Regime
+             * @enum {string}
+             */
+            regime: "trend" | "range" | "volatile";
+            /** Regime Reason */
+            regime_reason: string;
+            /** Roc Pct */
+            roc_pct: number | null;
+        };
         /**
          * CryptoMonteCarloBand
          * @description Bootstrap expectancy band and permutation max-drawdown distribution.
@@ -1866,6 +1970,32 @@ export interface components {
             trades: number;
             /** Worst Max Drawdown Pct */
             worst_max_drawdown_pct: number;
+        };
+        /** CryptoMtfView */
+        CryptoMtfView: {
+            /** Aligned Long */
+            aligned_long: boolean;
+            /** Aligned Short */
+            aligned_short: boolean;
+            /**
+             * D1 Trend
+             * @enum {string}
+             */
+            d1_trend: "up" | "down" | "range";
+            /**
+             * H1 Trend
+             * @enum {string}
+             */
+            h1_trend: "up" | "down" | "range";
+            /**
+             * H4 Trend
+             * @enum {string}
+             */
+            h4_trend: "up" | "down" | "range";
+            /** Pullback Long Setup */
+            pullback_long_setup: boolean;
+            /** Reason */
+            reason: string;
         };
         /** CryptoOpenPositionView */
         CryptoOpenPositionView: {
@@ -2085,6 +2215,23 @@ export interface components {
             /** Weekly Loss Pct */
             weekly_loss_pct: number;
         };
+        /** CryptoPositioningView */
+        CryptoPositioningView: {
+            /** Crowded Longs */
+            crowded_longs: boolean;
+            /** Crowded Shorts */
+            crowded_shorts: boolean;
+            /** Funding Rate */
+            funding_rate: string | null;
+            /** Leveraged Squeeze Risk */
+            leveraged_squeeze_risk: boolean;
+            /** Oi Change Pct */
+            oi_change_pct: number | null;
+            /** Price Change Pct */
+            price_change_pct: number | null;
+            /** Reasons */
+            reasons: string[];
+        };
         /** CryptoPreflightCheck */
         CryptoPreflightCheck: {
             /** Detail */
@@ -2163,7 +2310,7 @@ export interface components {
              * @default dry_run
              * @enum {string}
              */
-            execution_mode: "dry_run" | "testnet";
+            execution_mode: "dry_run" | "testnet" | "spot_paper";
             /** Spec */
             spec: string;
             /**
@@ -2171,7 +2318,7 @@ export interface components {
              * @default BTCUSDT
              * @enum {string}
              */
-            symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT";
+            symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT" | "BTCUSDT_SPOT" | "ETHUSDT_SPOT" | "SOLUSDT_SPOT";
         };
         /** CryptoRunStepResult */
         CryptoRunStepResult: {
@@ -2192,7 +2339,7 @@ export interface components {
              * Execution Mode
              * @enum {string}
              */
-            execution_mode: "dry_run" | "testnet";
+            execution_mode: "dry_run" | "testnet" | "spot_paper";
             /** Halt Reason */
             halt_reason: string | null;
             /** Halted */
@@ -2351,6 +2498,49 @@ export interface components {
             /** Win Rate Pct */
             win_rate_pct: number;
         };
+        /** CryptoStructureBreakView */
+        CryptoStructureBreakView: {
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "up" | "down";
+            /** Index */
+            index: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bos" | "choch";
+            /** Level */
+            level: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+        };
+        /** CryptoSwingView */
+        CryptoSwingView: {
+            /** Confirmed At Index */
+            confirmed_at_index: number;
+            /** Index */
+            index: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "high" | "low";
+            /** Label */
+            label: string | null;
+            /** Price */
+            price: string;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+        };
         /** CryptoValidateJob */
         CryptoValidateJob: {
             /**
@@ -2362,6 +2552,8 @@ export interface components {
         };
         /** CryptoValidateJobResult */
         CryptoValidateJobResult: {
+            /** Ablation */
+            ablation: components["schemas"]["AblationItem"][];
             /** Bars Count */
             bars_count: number;
             /** Funding Count */
@@ -2375,6 +2567,7 @@ export interface components {
             kind: "crypto_validate";
             /** Promotion Gate Passed */
             promotion_gate_passed: boolean;
+            random_entry: components["schemas"]["RandomEntryBenchmarkResult"];
             /** Strategy */
             strategy: string;
             /** Stress Scenarios */
@@ -2414,7 +2607,27 @@ export interface components {
              * @default BTCUSDT
              * @enum {string}
              */
-            symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT";
+            symbol: "BTCUSDT" | "ETHUSDT" | "SOLUSDT" | "BTCUSDT_SPOT" | "ETHUSDT_SPOT" | "SOLUSDT_SPOT";
+        };
+        /** CryptoVolumeNodeView */
+        CryptoVolumeNodeView: {
+            /** High */
+            high: string;
+            /** Low */
+            low: string;
+            /** Share */
+            share: number;
+            /** Volume */
+            volume: number;
+        };
+        /** CryptoVolumeView */
+        CryptoVolumeView: {
+            /** High Volume Nodes */
+            high_volume_nodes: components["schemas"]["CryptoVolumeNodeView"][];
+            /** Poc */
+            poc: string | null;
+            /** Ratio */
+            ratio: number | null;
         };
         /**
          * CryptoWalkForwardFold
@@ -2480,6 +2693,26 @@ export interface components {
             positive_folds: number;
             /** Total Oos Trades */
             total_oos_trades: number;
+        };
+        /** CryptoZoneView */
+        CryptoZoneView: {
+            /** High */
+            high: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "support" | "resistance";
+            /** Last Touch Index */
+            last_touch_index: number;
+            /** Low */
+            low: string;
+            /** Source */
+            source: string;
+            /** Strength */
+            strength: number;
+            /** Touches */
+            touches: number;
         };
         /** DashboardPreferences */
         DashboardPreferences: {
@@ -3273,6 +3506,28 @@ export interface components {
             take_profit_price: string | null;
             /** Units */
             units: number;
+        };
+        /**
+         * RandomEntryBenchmarkResult
+         * @description Comparison of a strategy's net performance against seeded random-entry trials.
+         */
+        RandomEntryBenchmarkResult: {
+            /** Beats Random Median */
+            beats_random_median: boolean;
+            /** Beats Random P90 */
+            beats_random_p90: boolean;
+            /** Random Median Expectancy R */
+            random_median_expectancy_r: number;
+            /** Random Median Return Pct */
+            random_median_return_pct: number;
+            /** Random P90 Return Pct */
+            random_p90_return_pct: number;
+            /** Strategy Expectancy R */
+            strategy_expectancy_r: number;
+            /** Strategy Return Pct */
+            strategy_return_pct: number;
+            /** Trials */
+            trials: number;
         };
         /** ReasonView */
         ReasonView: {
@@ -4522,6 +4777,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KillSwitchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_market_map_api_crypto_market_map_get: {
+        parameters: {
+            query?: {
+                symbol?: "BTCUSDT" | "ETHUSDT" | "SOLUSDT" | "BTCUSDT_SPOT" | "ETHUSDT_SPOT" | "SOLUSDT_SPOT";
+                timeframe?: "H1" | "H4" | "D1";
+                source?: "live" | "stored";
+                limit?: number;
+                include_mtf?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoMarketMapResponse"];
                 };
             };
             /** @description Validation Error */

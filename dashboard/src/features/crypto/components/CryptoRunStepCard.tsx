@@ -33,16 +33,33 @@ type CycleSymbol = CryptoRunStepParams["symbol"];
 type ExecutionMode = CryptoRunStepParams["execution_mode"];
 type BarsSource = CryptoRunStepParams["bars_source"];
 
-const CYCLE_SYMBOLS: readonly CycleSymbol[] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+const CYCLE_SYMBOLS: readonly CycleSymbol[] = [
+  "BTCUSDT",
+  "ETHUSDT",
+  "SOLUSDT",
+  "BTCUSDT_SPOT",
+  "ETHUSDT_SPOT",
+  "SOLUSDT_SPOT",
+];
 const DEFAULT_POLL_INTERVAL_MS = 500;
 const DEFAULT_MAX_POLL_ATTEMPTS = 60;
 
 function isCycleSymbol(value: string): value is CycleSymbol {
-  return value === "BTCUSDT" || value === "ETHUSDT" || value === "SOLUSDT";
+  return (CYCLE_SYMBOLS as readonly string[]).includes(value);
+}
+
+function isSpotSymbol(symbol: CycleSymbol): boolean {
+  return symbol.endsWith("_SPOT");
 }
 
 function isExecutionMode(value: string): value is ExecutionMode {
-  return value === "dry_run" || value === "testnet";
+  return value === "dry_run" || value === "testnet" || value === "spot_paper";
+}
+
+function executionModeLabel(mode: ExecutionMode): string {
+  if (mode === "testnet") return "Testnet";
+  if (mode === "spot_paper") return "Spot Paper ($20)";
+  return "Dry-Run";
 }
 
 function isBarsSource(value: string): value is BarsSource {
@@ -158,6 +175,17 @@ export function CryptoRunStepCard({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CryptoRunStepResult | null>(null);
 
+  const spotSelected = isSpotSymbol(symbol);
+
+  const handleSymbolChange = (next: CycleSymbol) => {
+    setSymbol(next);
+    if (isSpotSymbol(next) && executionMode === "testnet") {
+      setExecutionMode("spot_paper");
+    } else if (!isSpotSymbol(next) && executionMode === "spot_paper") {
+      setExecutionMode("dry_run");
+    }
+  };
+
   const handleRunCycle = async () => {
     if (!effectiveSpec) return;
     setRunning(true);
@@ -173,7 +201,7 @@ export function CryptoRunStepCard({
         color: "teal",
         icon: <IconCheck size={16} />,
         title: "Crypto cycle queued",
-        message: `Running ${symbol} (${executionMode === "testnet" ? "Testnet" : "Dry-Run"}, ${barsSource} bars) · job ${submitted.id}.`,
+        message: `Running ${symbol} (${executionModeLabel(executionMode)}, ${barsSource} bars) · job ${submitted.id}.`,
       });
       const finalJob = await pollUntilTerminal(
         submitted,
@@ -225,7 +253,7 @@ export function CryptoRunStepCard({
           <Title order={4}>Crypto cycle runner</Title>
           <Text size="sm" c="dimmed">
             Evaluate the latest closed bar through the strategy, crypto risk
-            manager, and Gate.io executor in Dry-Run or Testnet mode.
+            manager, and executor in Dry-Run, Spot Paper ($20), or Testnet mode.
           </Text>
         </Stack>
 
@@ -279,7 +307,7 @@ export function CryptoRunStepCard({
               aria-label="Cycle symbol"
               value={symbol}
               onChange={(v) => {
-                if (isCycleSymbol(v)) setSymbol(v);
+                if (isCycleSymbol(v)) handleSymbolChange(v);
               }}
               data={CYCLE_SYMBOLS.map((s) => ({ label: s, value: s }))}
             />
@@ -298,7 +326,16 @@ export function CryptoRunStepCard({
               }}
               data={[
                 { label: "Dry-Run", value: "dry_run" },
-                { label: "Testnet", value: "testnet" },
+                {
+                  label: "Spot Paper ($20)",
+                  value: "spot_paper",
+                  disabled: !spotSelected,
+                },
+                {
+                  label: "Testnet",
+                  value: "testnet",
+                  disabled: spotSelected,
+                },
               ]}
             />
           </Stack>
@@ -335,6 +372,13 @@ export function CryptoRunStepCard({
             Run Crypto Cycle
           </Button>
         </Group>
+
+        {spotSelected && (
+          <Text size="xs" c="dimmed">
+            Gate.io testnet is futures-only; spot pairs run in Spot Paper ($20)
+            or Dry-Run mode.
+          </Text>
+        )}
 
         {error && (
           <Alert

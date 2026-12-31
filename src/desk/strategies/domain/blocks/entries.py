@@ -5,12 +5,13 @@ During indicator warm-up every comparison involves NaN and is False, so no signa
 """
 
 from dataclasses import dataclass
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 import numpy as np
 import pandas as pd
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
+from desk.strategies.domain.blocks._structure import causal_bos_signals, causal_zones_per_bar
 from desk.strategies.domain.blocks.base import (
     BlockParams,
     BoolArray,
@@ -37,6 +38,7 @@ from desk.strategies.domain.indicators import (
     donchian_low,
     moving_average,
     rsi,
+    sma,
 )
 
 
@@ -367,4 +369,142 @@ class TurtleSoup:
         return Entries(
             long=closed_below & (close > previous(old_low)),
             short=closed_above & (close < previous(old_high)),
+        )
+
+
+# --- bos_entry ----------------------------------------------------------------------
+
+
+class BosEntryParams(BlockParams):
+    swing_window: Period = 2
+    atr_period: Period = 14
+    atr_filter_multiple: NonNegativeFloat = 0.5
+
+
+@dataclass(frozen=True)
+class BosEntry:
+    """Long on a causal bullish Break of Structure (close above last confirmed swing high
+    in an uptrend); short on a bearish Break of Structure.
+    """
+
+    params: BosEntryParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        long_sig, short_sig = causal_bos_signals(
+            ctx,
+            swing_window=p.swing_window,
+            atr_period=p.atr_period,
+            atr_filter_multiple=p.atr_filter_multiple,
+        )
+        return Entries(long=long_sig, short=short_sig)
+
+
+# --- zone_bounce --------------------------------------------------------------------
+
+
+WickRatio = Annotated[float, Field(gt=0, lt=1)]
+
+
+class ZoneBounceParams(BlockParams):
+    swing_window: Period = 2
+    atr_period: Period = 14
+    cluster_atr_multiple: PositiveFloat = 0.5
+    zone_tolerance_atr: NonNegativeFloat = 0.25
+    min_wick_ratio: WickRatio = 0.35
+
+
+@dataclass(frozen=True)
+class ZoneBounce:
+    """Long when price touches a causal support zone (within zone_tolerance_atr x ATR)
+    and prints a bullish rejection candle (lower wick >= min_wick_ratio x range and close
+    in upper half); symmetric for shorts at resistance.
+    """
+
+    params: ZoneBounceParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        n = len(ctx.bars)
+        long_sig = np.zeros(n, dtype=np.bool_)
+        short_sig = np.zeros(n, dtype=np.bool_)
+        if n == 0:
+            return Entries(long=long_sig, short=short_sig)
+
+        zones_per_bar, atr_arr = causal_zones_per_bar(
+            ctx,
+            swing_window=p.swing_window,
+            atr_period=p.atr_period,
+            cluster_atr_multiple=p.cluster_atr_multiple,
+        )
+        opn = bid(ctx, "open")
+        high = bid(ctx, "high")
+        low = bid(ctx, "low")
+        close = bid(ctx, "close")
+
+        for i in range(n):
+            atr_i = float(atr_arr[i])
+            if not np.isfinite(atr_i) or atr_i <= 0.0:
+                continue
+            bar_range = float(high[i] - low[i])
+            if bar_range <= 0.0:
+                continue
+            zones = zones_per_bar[i]
+            if not zones:
+                continue
+
+            o_i, h_i, l_i, c_i = float(opn[i]), float(high[i]), float(low[i]), float(close[i])
+            mid = l_i + 0.5 * bar_range
+            lower_wick = min(o_i, c_i) - l_i
+            upper_wick = h_i - max(o_i, c_i)
+            tol = p.zone_tolerance_atr * atr_i
+
+            bullish_rejection = lower_wick >= p.min_wick_ratio * bar_range and c_i >= mid
+            bearish_rejection = upper_wick >= p.min_wick_ratio * bar_range and c_i <= mid
+
+            if bullish_rejection:
+                for z_lo, z_hi in zones:
+                    z_mid = 0.5 * (z_lo + z_hi)
+                    if z_mid <= c_i and l_i <= z_hi + tol and c_i >= z_lo - tol:
+                        long_sig[i] = True
+                        break
+            if bearish_rejection:
+                for z_lo, z_hi in zones:
+                    z_mid = 0.5 * (z_lo + z_hi)
+                    if z_mid >= c_i and h_i >= z_lo - tol and c_i <= z_hi + tol:
+                        short_sig[i] = True
+                        break
+
+        return Entries(long=long_sig, short=short_sig)
+
+
+# --- volume_breakout ----------------------------------------------------------------
+
+
+class VolumeBreakoutParams(BlockParams):
+    period: Period = 20
+    volume_multiple: PositiveFloat = 1.5
+
+
+@dataclass(frozen=True)
+class VolumeBreakout:
+    """Long when close > N-bar rolling high (excluding current bar) and volume >=
+    volume_multiple x prior N-bar average volume; symmetric for short.
+    """
+
+    params: VolumeBreakoutParams
+
+    def entries(self, ctx: MarketContext) -> Entries:
+        p = self.params
+        close = bid(ctx, "close")
+        upper = donchian_high(bid(ctx, "high"), p.period)
+        lower = donchian_low(bid(ctx, "low"), p.period)
+        vol = ctx.bars["volume"].to_numpy(np.float64)
+        avg_vol = previous(sma(vol, p.period))
+        vol_ok = (avg_vol > 0.0) & (vol >= p.volume_multiple * avg_vol)
+        return Entries(
+            long=(close > upper) & vol_ok,
+            short=(close < lower) & vol_ok,
+            range_high=upper,
+            range_low=lower,
         )

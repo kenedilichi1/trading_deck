@@ -1211,7 +1211,7 @@ describe("CryptoPage", () => {
 
     // Summary stats (OOS Return, Expectancy, Positive Folds, MC p05/p95, OOS Trades)
     expect(within(valResult).getAllByText("+18.40%").length).toBeGreaterThan(0);
-    expect(within(valResult).getByText("+0.42R")).toBeInTheDocument();
+    expect(within(valResult).getAllByText("+0.42R").length).toBeGreaterThan(0);
     expect(within(valResult).getByText("3/3")).toBeInTheDocument();
     expect(within(valResult).getByText("+0.12R")).toBeInTheDocument();
     expect(within(valResult).getByText("8.75%")).toBeInTheDocument();
@@ -1398,5 +1398,258 @@ describe("CryptoPage", () => {
     const journalCard = await screen.findByTestId("crypto-journal-card");
     expect(within(journalCard).getByRole("radio", { name: "SOLUSDT" })).toBeInTheDocument();
     expect(within(journalCard).getByRole("radio", { name: "SOLUSDT_SPOT" })).toBeInTheDocument();
+  });
+
+  it("renders MarketMap intelligence strip and chart overlays, toggles visibility, and disables on M15", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi(cryptoRoutes());
+    renderAt(<App />, "/crypto");
+
+    const chartCard = await screen.findByTestId("crypto-bars-chart-card");
+
+    // MarketMap strip loads on default H4
+    const strip = await within(chartCard).findByTestId("crypto-market-map-strip");
+    expect(within(strip).getByText(/^Trend: UP$/)).toBeInTheDocument();
+    expect(within(strip).getByText(/^Regime: trend$/)).toBeInTheDocument();
+    expect(within(strip).getByText(/^D1 UP$/)).toBeInTheDocument();
+    expect(within(strip).getByText(/^H4 UP$/)).toBeInTheDocument();
+    expect(within(strip).getByText(/^H1 UP$/)).toBeInTheDocument();
+    expect(within(strip).getByText(/Aligned Long/i)).toBeInTheDocument();
+    expect(within(strip).getByText(/62500\.00/)).toBeInTheDocument();
+    expect(within(strip).getByText(/65800\.00/)).toBeInTheDocument();
+    expect(within(strip).getByText(/1\.6× avg/i)).toBeInTheDocument();
+    expect(within(strip).getByText(/Crowded Longs/i)).toBeInTheDocument();
+    expect(within(strip).getByText(/Squeeze Risk/i)).toBeInTheDocument();
+
+    // Verify /api/crypto/market-map was requested with include_mtf=true
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "GET" &&
+          c.url.pathname === "/api/crypto/market-map" &&
+          c.url.searchParams.get("include_mtf") === "true",
+      ),
+    ).toBe(true);
+
+    // Chart received price lines (S/R) and markers (BOS + swings)
+    const candleSeries = drawn.series.find((s) => s.kind === "candlestick");
+    expect(candleSeries?.priceLines.length).toBeGreaterThanOrEqual(2);
+    expect(candleSeries?.markers.length).toBeGreaterThanOrEqual(3);
+
+    // Toggle MarketMap off -> hides strip
+    const toggle = within(chartCard).getByRole("switch", { name: /MarketMap/i });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(
+      within(chartCard).queryByTestId("crypto-market-map-strip"),
+    ).not.toBeInTheDocument();
+
+    // Toggle MarketMap back on -> strip returns
+    await user.click(toggle);
+    expect(
+      await within(chartCard).findByTestId("crypto-market-map-strip"),
+    ).toBeInTheDocument();
+
+    // Switch to M15 -> MarketMap switch disabled with note
+    await user.click(within(chartCard).getByRole("radio", { name: "M15" }));
+    expect(toggle).toBeDisabled();
+    expect(
+      within(chartCard).queryByTestId("crypto-market-map-strip"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("supports spot_paper mode for SOLUSDT_SPOT in cycle runner, disables testnet, and reloads paper desk", async () => {
+    const user = userEvent.setup();
+    const baseJob = {
+      id: "job-crypto-spot-paper-1",
+      kind: "crypto_run_step",
+      params: {
+        spec: "crypto/crypto_trend_4h.yaml",
+        symbol: "SOLUSDT_SPOT",
+        execution_mode: "spot_paper",
+        bars_source: "live",
+      },
+      status: "done",
+      progress: 1,
+      log: [],
+      result: fx.cryptoRunStepSpotPaperResult,
+      error: null,
+      cancel_requested: false,
+      created_at: "2024-01-05T00:00:00Z",
+      started_at: "2024-01-05T00:00:01Z",
+      finished_at: "2024-01-05T00:00:02Z",
+    };
+
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/run-step": { body: baseJob },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+
+    const stepCard = await screen.findByTestId("crypto-run-step-card");
+    await screen.findByTestId("crypto-micro-paper-card");
+
+    // On default perp BTCUSDT, Spot Paper ($20) is disabled
+    const spotPaperRadio = within(stepCard).getByRole("radio", {
+      name: /Spot Paper \(\$20\)/i,
+    });
+    const testnetRadio = within(stepCard).getByRole("radio", {
+      name: /Testnet/i,
+    });
+    expect(spotPaperRadio).toBeDisabled();
+    expect(testnetRadio).not.toBeDisabled();
+
+    // Select SOLUSDT_SPOT -> Testnet becomes disabled with helper note, Spot Paper enabled
+    const solSpotRadio = within(stepCard).getByRole("radio", {
+      name: "SOLUSDT_SPOT",
+    });
+    await user.click(solSpotRadio);
+
+    expect(testnetRadio).toBeDisabled();
+    expect(spotPaperRadio).not.toBeDisabled();
+    expect(
+      within(stepCard).getByText(/futures-only/i),
+    ).toBeInTheDocument();
+
+    // Select Spot Paper ($20) and run cycle
+    await user.click(spotPaperRadio);
+
+    const paperCallsBefore = calls.filter(
+      (c) => c.method === "GET" && c.url.pathname === "/api/crypto/paper",
+    ).length;
+
+    await user.click(
+      within(stepCard).getByRole("button", { name: /Run Crypto Cycle/i }),
+    );
+
+    await waitFor(() => {
+      const stepCall = calls.find(
+        (c) => c.method === "POST" && c.url.pathname === "/api/crypto/run-step",
+      );
+      expect(stepCall).toBeDefined();
+      expect(stepCall?.body).toMatchObject({
+        symbol: "SOLUSDT_SPOT",
+        execution_mode: "spot_paper",
+      });
+    });
+
+    // Paper desk reloads after spot_paper cycle finishes
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) => c.method === "GET" && c.url.pathname === "/api/crypto/paper",
+        ).length,
+      ).toBeGreaterThan(paperCallsBefore);
+    });
+  });
+
+  it("renders *_SPOT symbols, Random-Entry Benchmark badges, and Filter Ablation Study table in Walk-Forward & Stress", async () => {
+    const user = userEvent.setup();
+    const validateWithTwoAblations = {
+      ...fx.cryptoValidateResult,
+      symbol: "SOLUSDT_SPOT",
+      ablation: [
+        ...fx.cryptoValidateResult.ablation,
+        {
+          block_name: "funding_filter",
+          full_return_pct: 18.4,
+          without_return_pct: 18.9,
+          delta_return_pct: -0.5,
+          full_max_drawdown_pct: 4.5,
+          without_max_drawdown_pct: 4.4,
+          full_trades: 34,
+          without_trades: 36,
+          helped: false,
+          reason: "reduced net return by -0.50%",
+        },
+      ],
+    };
+
+    const calls = mockApi(
+      cryptoRoutes({
+        "POST /api/crypto/validate": {
+          body: {
+            id: "job-crypto-val-spot-1",
+            kind: "crypto_validate",
+            params: {
+              spec: "crypto/crypto_trend_4h.yaml",
+              symbol: "SOLUSDT_SPOT",
+              n_folds: 3,
+            },
+            status: "done",
+            progress: 1,
+            log: [],
+            result: validateWithTwoAblations,
+            error: null,
+            cancel_requested: false,
+            created_at: "2024-01-05T00:00:00Z",
+            started_at: "2024-01-05T00:00:01Z",
+            finished_at: "2024-01-05T00:00:02Z",
+          },
+        },
+      }),
+    );
+
+    renderAt(<App />, "/crypto");
+
+    const btCard = await screen.findByTestId("crypto-backtest-card");
+    // Directional backtest tab includes *_SPOT symbols
+    expect(
+      within(btCard).getByRole("radio", { name: "SOLUSDT_SPOT" }),
+    ).toBeInTheDocument();
+
+    // Switch to Walk-Forward & Stress tab, pick SOLUSDT_SPOT, run
+    await user.click(
+      within(btCard).getByRole("tab", { name: /Walk-Forward & Stress/i }),
+    );
+    const valPanel = within(btCard).getByRole("tabpanel");
+    await user.click(
+      within(valPanel).getByRole("radio", { name: "SOLUSDT_SPOT" }),
+    );
+    await user.click(
+      within(valPanel).getByRole("button", {
+        name: /Run Walk-Forward & Stress/i,
+      }),
+    );
+
+    await waitFor(() => {
+      const valCall = calls.find(
+        (c) => c.method === "POST" && c.url.pathname === "/api/crypto/validate",
+      );
+      expect(valCall?.body).toMatchObject({ symbol: "SOLUSDT_SPOT" });
+    });
+
+    const valResult = await within(btCard).findByTestId(
+      "crypto-validate-result",
+    );
+
+    // Random-Entry Benchmark section
+    const randomSection = within(valResult).getByTestId(
+      "crypto-random-entry-benchmark",
+    );
+    expect(
+      within(randomSection).getByText(/Beats random median/i),
+    ).toBeInTheDocument();
+    expect(
+      within(randomSection).getByText(/Beats random p90/i),
+    ).toBeInTheDocument();
+    expect(within(randomSection).getByText(/20 trials/i)).toBeInTheDocument();
+    expect(within(randomSection).getByText("-2.10%")).toBeInTheDocument();
+    expect(within(randomSection).getByText("+9.50%")).toBeInTheDocument();
+
+    // Filter Ablation Study table
+    const ablationSection = within(valResult).getByTestId(
+      "crypto-ablation-study",
+    );
+    expect(within(ablationSection).getByText("trend_filter")).toBeInTheDocument();
+    expect(within(ablationSection).getByText("Helped")).toBeInTheDocument();
+    expect(
+      within(ablationSection).getByText("funding_filter"),
+    ).toBeInTheDocument();
+    expect(
+      within(ablationSection).getByText(/No edge \/ display only/i),
+    ).toBeInTheDocument();
   });
 });

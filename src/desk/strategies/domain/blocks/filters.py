@@ -13,6 +13,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 from pydantic import Field, field_validator, model_validator
 
 from desk.market_data.domain.calendar import trade_dates
+from desk.strategies.domain.blocks._structure import causal_trends
 from desk.strategies.domain.blocks.base import BlockParams, FloatArray, MarketContext, Permission
 from desk.strategies.domain.blocks.common import (
     EPSILON,
@@ -28,6 +29,7 @@ from desk.strategies.domain.blocks.common import (
     pip,
 )
 from desk.strategies.domain.indicators import MaType, adx, atr, moving_average
+from desk.strategies.domain.structure.swings import Trend
 
 Weekday = Literal["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 WEEKDAYS: Final[tuple[Weekday, ...]] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -241,3 +243,117 @@ class DayOfWeek:
         weekdays = trade_weekday(pd.DatetimeIndex(ctx.bars.index))
         allowed = set(self.params.days)
         return _both(np.array([d in allowed for d in weekdays], dtype=np.bool_))
+
+
+# --- structure_trend ----------------------------------------------------------------
+
+
+class StructureTrendParams(BlockParams):
+    swing_window: Period = 2
+    atr_period: Period = 14
+    atr_filter_multiple: NonNegativeFloat = 0.5
+    allow_range: bool = False
+
+
+@dataclass(frozen=True)
+class StructureTrend:
+    """Longs when causal market structure trend is UP (or not DOWN if allow_range=True);
+    shorts when DOWN (or not UP if allow_range=True).
+    """
+
+    params: StructureTrendParams
+
+    def permits(self, ctx: MarketContext) -> Permission:
+        p = self.params
+        trends = causal_trends(
+            ctx,
+            swing_window=p.swing_window,
+            atr_period=p.atr_period,
+            atr_filter_multiple=p.atr_filter_multiple,
+        )
+        if p.allow_range:
+            long_ok = np.array([t is not Trend.DOWN for t in trends], dtype=np.bool_)
+            short_ok = np.array([t is not Trend.UP for t in trends], dtype=np.bool_)
+        else:
+            long_ok = np.array([t is Trend.UP for t in trends], dtype=np.bool_)
+            short_ok = np.array([t is Trend.DOWN for t in trends], dtype=np.bool_)
+        return Permission(long=long_ok, short=short_ok)
+
+
+# --- crowding_filter ----------------------------------------------------------------
+
+
+NegativeFloat = Annotated[float, Field(lt=0)]
+
+
+class CrowdingFilterParams(BlockParams):
+    crowded_long_funding_rate: PositiveFloat = 0.0005
+    crowded_short_funding_rate: NegativeFloat = -0.0005
+    squeeze_oi_change_pct: PositiveFloat = 5.0
+    squeeze_price_change_pct: PositiveFloat = 2.0
+    lookback_bars: Period = 24
+
+
+@dataclass(frozen=True)
+class CrowdingFilter:
+    """Blocks longs on crowded_longs or leveraged_squeeze_risk and shorts on crowded_shorts,
+    reading optional funding_rate / open_interest columns causally. Passes through True when
+    neither column is present.
+    """
+
+    params: CrowdingFilterParams
+
+    def permits(self, ctx: MarketContext) -> Permission:
+        n = len(ctx.bars)
+        long_ok = np.ones(n, dtype=np.bool_)
+        short_ok = np.ones(n, dtype=np.bool_)
+        if n == 0:
+            return Permission(long=long_ok, short=short_ok)
+
+        has_funding = "funding_rate" in ctx.bars.columns
+        has_oi = "open_interest" in ctx.bars.columns
+        if not has_funding and not has_oi:
+            return Permission(long=long_ok, short=short_ok)
+
+        p = self.params
+        crowded_longs = np.zeros(n, dtype=np.bool_)
+        crowded_shorts = np.zeros(n, dtype=np.bool_)
+
+        fr = np.full(n, np.nan, dtype=np.float64)
+        if has_funding:
+            raw_fr = ctx.bars["funding_rate"].to_numpy(np.float64)
+            # Causal forward-fill of the latest observed funding rate
+            last_val = np.nan
+            for i in range(n):
+                if np.isfinite(raw_fr[i]):
+                    last_val = raw_fr[i]
+                fr[i] = last_val
+            crowded_longs = np.isfinite(fr) & (fr >= p.crowded_long_funding_rate)
+            crowded_shorts = np.isfinite(fr) & (fr <= p.crowded_short_funding_rate)
+
+        squeeze_risk = np.zeros(n, dtype=np.bool_)
+        if has_oi and n > p.lookback_bars:
+            oi = ctx.bars["open_interest"].to_numpy(np.float64)
+            close = bid(ctx, "close")
+            lb = p.lookback_bars
+            for i in range(lb, n):
+                if has_funding and not (np.isfinite(fr[i]) and fr[i] > 0.0):
+                    continue
+                oi_base, oi_curr = oi[i - lb], oi[i]
+                p_base, p_curr = close[i - lb], close[i]
+                if (
+                    np.isfinite(oi_base)
+                    and np.isfinite(oi_curr)
+                    and oi_base > 0.0
+                    and np.isfinite(p_base)
+                    and np.isfinite(p_curr)
+                    and p_base > 0.0
+                ):
+                    oi_chg = (oi_curr - oi_base) / oi_base * 100.0
+                    p_chg = (p_curr - p_base) / p_base * 100.0
+                    if oi_chg >= p.squeeze_oi_change_pct and p_chg >= p.squeeze_price_change_pct:
+                        squeeze_risk[i] = True
+
+        long_ok = ~(crowded_longs | squeeze_risk)
+        short_ok = ~crowded_shorts
+        return Permission(long=long_ok, short=short_ok)

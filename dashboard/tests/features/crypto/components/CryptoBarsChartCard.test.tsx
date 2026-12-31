@@ -271,6 +271,7 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     vi.useFakeTimers();
 
     const apiMock = mockApi({
+      "GET /api/crypto/market-map": { body: fx.cryptoMarketMap },
       "GET /api/crypto/bars": (call: { url: URL }) => {
         const source =
           call.url.searchParams.get("source") === "stored" ? "stored" : "live";
@@ -283,13 +284,15 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
         };
       },
     });
+    const barCalls = () =>
+      apiMock.filter((c) => c.url.pathname === "/api/crypto/bars");
 
     renderAt(<CryptoBarsChartCard />, "/crypto");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(apiMock).toHaveLength(1);
+    expect(barCalls()).toHaveLength(1);
     expect(FakeEventSource.instances).toHaveLength(1);
     const liveStream = FakeEventSource.instances[0];
     expect(liveStream?.closed).toBe(false);
@@ -302,13 +305,13 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     expect(screen.getByText("STORED")).toBeInTheDocument();
     expect(liveStream?.closed).toBe(true);
     expect(FakeEventSource.instances).toHaveLength(1);
-    const callsAfterSwitch = apiMock.length;
+    const callsAfterSwitch = barCalls().length;
 
     // Advance 60 seconds — Stored mode must never open SSE or schedule resyncs.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
-    expect(apiMock).toHaveLength(callsAfterSwitch);
+    expect(barCalls()).toHaveLength(callsAfterSwitch);
     expect(FakeEventSource.instances).toHaveLength(1);
   });
 
@@ -362,13 +365,16 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
       },
     });
 
+    const barCalls = () =>
+      apiMock.filter((c) => c.url.pathname === "/api/crypto/bars");
+
     renderAt(<CryptoBarsChartCard />, "/crypto");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(apiMock).toHaveLength(1);
+    expect(barCalls()).toHaveLength(1);
     expect(drawn.charts).toBe(1);
     expect(drawn.removedCharts).toBe(0);
     expect(drawn.series[0]?.data).toHaveLength(3);
@@ -377,13 +383,13 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(apiMock).toHaveLength(1);
+    expect(barCalls()).toHaveLength(1);
 
     // At 30s total, background resync merges live bars in place without remounting.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20_000);
     });
-    expect(apiMock).toHaveLength(2);
+    expect(barCalls()).toHaveLength(2);
     expect(drawn.charts).toBe(1);
     expect(drawn.removedCharts).toBe(0);
     expect(drawn.series[0]?.data).toHaveLength(4);
@@ -393,7 +399,7 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
-    expect(apiMock).toHaveLength(3);
+    expect(barCalls()).toHaveLength(3);
     expect(screen.getByText("STORED")).toBeInTheDocument();
     expect(
       screen.getByText(/Live Gate\.io feed unavailable \(timeout\)/),
@@ -406,12 +412,25 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     vi.useFakeTimers();
 
     let resolveBars: ((value: Response) => void) | null = null;
-    vi.spyOn(globalThis, "fetch").mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveBars = resolve;
-        }),
-    );
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (url.includes("/api/crypto/market-map")) {
+        return Promise.resolve(
+          new Response(JSON.stringify(fx.cryptoMarketMap), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveBars = resolve;
+      });
+    });
 
     renderAt(<CryptoBarsChartCard />, "/crypto");
 
@@ -623,6 +642,7 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     vi.useFakeTimers();
 
     const apiMock = mockApi({
+      "GET /api/crypto/market-map": { body: fx.cryptoMarketMap },
       "GET /api/crypto/bars": {
         body: {
           ...fx.cryptoBarsBtc,
@@ -631,13 +651,15 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
         },
       },
     });
+    const barCalls = () =>
+      apiMock.filter((c) => c.url.pathname === "/api/crypto/bars");
 
     const { unmount } = renderAt(<CryptoBarsChartCard />, "/crypto");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(apiMock).toHaveLength(1);
+    expect(barCalls()).toHaveLength(1);
     const stream = FakeEventSource.instances[0];
     expect(stream?.closed).toBe(false);
 
@@ -647,6 +669,40 @@ describe("CryptoBarsChartCard Gate.io SSE streaming and chart lifecycle", () => 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
-    expect(apiMock).toHaveLength(1);
+    expect(barCalls()).toHaveLength(1);
+  });
+
+  it("renders MarketMap strip and warning when live request falls back to stored bars", async () => {
+    vi.useFakeTimers();
+
+    mockApi({
+      "GET /api/crypto/bars": {
+        body: {
+          ...fx.cryptoBarsBtc,
+          source: "stored",
+          warning: "Live Gate.io feed unavailable; showing stored bars.",
+        },
+      },
+      "GET /api/crypto/market-map": {
+        body: {
+          ...fx.cryptoMarketMap,
+          symbol: "BTCUSDT",
+          timeframe: "H4",
+          source: "stored",
+          warning: "Live Gate.io feed unavailable (timeout); showing stored bars.",
+        },
+      },
+    });
+
+    renderAt(<CryptoBarsChartCard />, "/crypto");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByTestId("crypto-market-map-strip")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Live Gate\.io feed unavailable \(timeout\); showing stored bars\./),
+    ).toBeInTheDocument();
   });
 });

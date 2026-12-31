@@ -11,11 +11,25 @@ from pydantic import BaseModel, Field, JsonValue, model_validator
 from desk.entrypoints.api.spec_views import SpecFileView
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, INSTRUMENTS
 from desk.market_data.infrastructure.csv_source import CsvFormat
+from desk.research.domain.crypto_ablation import (
+    AblationItem,
+    RandomEntryBenchmarkResult,
+)
 from desk.research.domain.crypto_validation import (
     CryptoStressScenarioResult,
     CryptoWalkForwardResult,
 )
 from desk.research.domain.result import Metrics
+
+CryptoSymbol = Literal[
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BTCUSDT_SPOT",
+    "ETHUSDT_SPOT",
+    "SOLUSDT_SPOT",
+]
+CryptoExecutionMode = Literal["dry_run", "testnet", "spot_paper"]
 
 _SAFE_BATCH_ID: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -219,9 +233,21 @@ class CryptoFundingCaptureJob(BaseModel):
 
 class CryptoRunStepParams(BaseModel):
     spec: str = Field(min_length=1)
-    symbol: Literal["BTCUSDT", "ETHUSDT", "SOLUSDT"] = "BTCUSDT"
-    execution_mode: Literal["dry_run", "testnet"] = "dry_run"
+    symbol: CryptoSymbol = "BTCUSDT"
+    execution_mode: CryptoExecutionMode = "dry_run"
     bars_source: Literal["live", "stored"] = "live"
+
+    @model_validator(mode="after")
+    def _valid(self) -> "CryptoRunStepParams":
+        is_spot = self.symbol.endswith("_SPOT")
+        if self.execution_mode == "testnet" and is_spot:
+            raise ValueError(
+                "Gate.io testnet execution is futures-only; "
+                "use spot_paper or dry_run for *_SPOT symbols."
+            )
+        if self.execution_mode == "spot_paper" and not is_spot:
+            raise ValueError("Spot paper execution is for *_SPOT symbols only.")
+        return self
 
 
 class CryptoRunStepJob(BaseModel):
@@ -231,7 +257,7 @@ class CryptoRunStepJob(BaseModel):
 
 class CryptoValidateParams(BaseModel):
     spec: str = Field(min_length=1)
-    symbol: Literal["BTCUSDT", "ETHUSDT", "SOLUSDT"] = "BTCUSDT"
+    symbol: CryptoSymbol = "BTCUSDT"
     start_equity: float = Field(default=10_000.0, gt=0, allow_inf_nan=False)
     risk_pct: float = Field(default=0.5, gt=0, le=1.0, allow_inf_nan=False)
     max_leverage: float = Field(default=1.0, gt=0, le=2.0, allow_inf_nan=False)
@@ -409,7 +435,7 @@ class CryptoRunStepResult(BaseModel):
     strategy: str
     symbol: str
     timeframe: str
-    execution_mode: Literal["dry_run", "testnet"]
+    execution_mode: CryptoExecutionMode
     bars_source: Literal["live", "stored"]
     bars_evaluated: int
     last_closed_bar_time: datetime | None
@@ -445,6 +471,8 @@ class CryptoValidateJobResult(BaseModel):
     funding_count: int
     walk_forward: CryptoWalkForwardResult
     stress_scenarios: list[CryptoStressScenarioResult]
+    random_entry: RandomEntryBenchmarkResult
+    ablation: list[AblationItem]
     promotion_gate_passed: bool
     gate_reasons: list[str]
 

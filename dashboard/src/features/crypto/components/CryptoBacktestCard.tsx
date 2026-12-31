@@ -25,6 +25,7 @@ import type {
   CryptoFundingCaptureSymbol,
   CryptoFundingCaptureTimeframe,
   CryptoStrategyView,
+  CryptoSymbol,
   CryptoValidateJobResult,
 } from "@/types/crypto";
 
@@ -32,6 +33,14 @@ const PERP_SYMBOLS: readonly CryptoFundingCaptureSymbol[] = [
   "BTCUSDT",
   "ETHUSDT",
   "SOLUSDT",
+];
+const ALL_CRYPTO_SYMBOLS: readonly CryptoSymbol[] = [
+  "BTCUSDT",
+  "ETHUSDT",
+  "SOLUSDT",
+  "BTCUSDT_SPOT",
+  "ETHUSDT_SPOT",
+  "SOLUSDT_SPOT",
 ];
 const FUNDING_TIMEFRAMES: readonly CryptoFundingCaptureTimeframe[] = ["H4", "H1"];
 const VALIDATION_FOLDS = ["2", "3", "4"] as const;
@@ -41,6 +50,10 @@ const MAX_POLL_ATTEMPTS = 60;
 
 function isPerpSymbol(value: string): value is CryptoFundingCaptureSymbol {
   return value === "BTCUSDT" || value === "ETHUSDT" || value === "SOLUSDT";
+}
+
+function isCryptoSymbol(value: string): value is CryptoSymbol {
+  return (ALL_CRYPTO_SYMBOLS as readonly string[]).includes(value);
 }
 
 function isValidationFold(value: string): value is ValidationFoldOption {
@@ -159,7 +172,7 @@ export function CryptoBacktestCard({
     validStrategies.some((s) => s.path === selectedSpec)
       ? selectedSpec
       : (validStrategies[0]?.path ?? "");
-  const [btSymbol, setBtSymbol] = useState<CryptoFundingCaptureSymbol>("BTCUSDT");
+  const [btSymbol, setBtSymbol] = useState<CryptoSymbol>("BTCUSDT");
   const [btRunning, setBtRunning] = useState(false);
   const [btError, setBtError] = useState<string | null>(null);
   const [btResult, setBtResult] = useState<CryptoBacktestJobResult | null>(null);
@@ -180,7 +193,7 @@ export function CryptoBacktestCard({
   )
     ? valSelectedSpec
     : (validStrategies[0]?.path ?? "");
-  const [valSymbol, setValSymbol] = useState<CryptoFundingCaptureSymbol>("BTCUSDT");
+  const [valSymbol, setValSymbol] = useState<CryptoSymbol>("BTCUSDT");
   const [valFolds, setValFolds] = useState<ValidationFoldOption>("3");
   const [valRunning, setValRunning] = useState(false);
   const [valError, setValError] = useState<string | null>(null);
@@ -342,9 +355,9 @@ export function CryptoBacktestCard({
                     aria-label="Backtest symbol"
                     value={btSymbol}
                     onChange={(v) => {
-                      if (isPerpSymbol(v)) setBtSymbol(v);
+                      if (isCryptoSymbol(v)) setBtSymbol(v);
                     }}
-                    data={PERP_SYMBOLS.map((s) => ({ label: s, value: s }))}
+                    data={ALL_CRYPTO_SYMBOLS.map((s) => ({ label: s, value: s }))}
                   />
                 </Stack>
                 <Button
@@ -553,9 +566,9 @@ export function CryptoBacktestCard({
                     aria-label="Validation symbol"
                     value={valSymbol}
                     onChange={(v) => {
-                      if (isPerpSymbol(v)) setValSymbol(v);
+                      if (isCryptoSymbol(v)) setValSymbol(v);
                     }}
-                    data={PERP_SYMBOLS.map((s) => ({ label: s, value: s }))}
+                    data={ALL_CRYPTO_SYMBOLS.map((s) => ({ label: s, value: s }))}
                   />
                 </Stack>
                 <Stack gap={4}>
@@ -779,6 +792,133 @@ export function CryptoBacktestCard({
                         </Table.Tbody>
                       </Table>
                     </Table.ScrollContainer>
+                  </Stack>
+
+                  <Stack gap="xs" data-testid="crypto-random-entry-benchmark">
+                    <Group justify="space-between" wrap="wrap" gap="xs">
+                      <Group gap="xs" wrap="wrap" align="center">
+                        <Text size="sm" fw={600}>
+                          Random-Entry Benchmark
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {valResult.random_entry.trials} trials
+                        </Text>
+                      </Group>
+                      <Group gap="xs" wrap="wrap">
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color={
+                            valResult.random_entry.beats_random_median
+                              ? "teal"
+                              : "red"
+                          }
+                        >
+                          {valResult.random_entry.beats_random_median
+                            ? "Beats random median"
+                            : "Below random median"}
+                        </Badge>
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color={
+                            valResult.random_entry.beats_random_p90
+                              ? "teal"
+                              : "gray"
+                          }
+                        >
+                          {valResult.random_entry.beats_random_p90
+                            ? "Beats random p90"
+                            : "Below random p90"}
+                        </Badge>
+                      </Group>
+                    </Group>
+                    <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="md">
+                      <Stat
+                        label="Strategy Return"
+                        value={formatSignedPct(
+                          valResult.random_entry.strategy_return_pct,
+                        )}
+                      />
+                      <Stat
+                        label="Random Median Return"
+                        value={formatSignedPct(
+                          valResult.random_entry.random_median_return_pct,
+                        )}
+                      />
+                      <Stat
+                        label="Random p90 Return"
+                        value={formatSignedPct(
+                          valResult.random_entry.random_p90_return_pct,
+                        )}
+                      />
+                      <Stat
+                        label="Strategy Expectancy"
+                        value={formatSignedR(
+                          valResult.random_entry.strategy_expectancy_r,
+                        )}
+                      />
+                      <Stat
+                        label="Random Median Exp."
+                        value={formatSignedR(
+                          valResult.random_entry.random_median_expectancy_r,
+                        )}
+                      />
+                    </SimpleGrid>
+                  </Stack>
+
+                  <Stack gap="xs" data-testid="crypto-ablation-study">
+                    <Text size="sm" fw={600}>
+                      Filter Ablation Study
+                    </Text>
+                    {valResult.ablation.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        No entry filters configured on this strategy to ablate.
+                      </Text>
+                    ) : (
+                      <Table.ScrollContainer minWidth={720}>
+                        <Table striped highlightOnHover verticalSpacing="xs">
+                          <Table.Thead>
+                            <Table.Tr>
+                              <Table.Th>Filter</Table.Th>
+                              <Table.Th ta="right">Full return</Table.Th>
+                              <Table.Th ta="right">Without</Table.Th>
+                              <Table.Th ta="right">Delta</Table.Th>
+                              <Table.Th ta="center">Verdict</Table.Th>
+                              <Table.Th>Reason</Table.Th>
+                            </Table.Tr>
+                          </Table.Thead>
+                          <Table.Tbody>
+                            {valResult.ablation.map((item, idx) => (
+                              <Table.Tr key={`${item.block_name}-${idx}`}>
+                                <Table.Td fw={600}>{item.block_name}</Table.Td>
+                                <Table.Td ta="right" className="num">
+                                  {formatSignedPct(item.full_return_pct)}
+                                </Table.Td>
+                                <Table.Td ta="right" className="num">
+                                  {formatSignedPct(item.without_return_pct)}
+                                </Table.Td>
+                                <Table.Td ta="right" className="num">
+                                  {formatSignedPct(item.delta_return_pct)}
+                                </Table.Td>
+                                <Table.Td ta="center">
+                                  <Badge
+                                    size="sm"
+                                    variant="light"
+                                    color={item.helped ? "teal" : "gray"}
+                                  >
+                                    {item.helped
+                                      ? "Helped"
+                                      : "No edge / display only"}
+                                  </Badge>
+                                </Table.Td>
+                                <Table.Td>{item.reason}</Table.Td>
+                              </Table.Tr>
+                            ))}
+                          </Table.Tbody>
+                        </Table>
+                      </Table.ScrollContainer>
+                    )}
                   </Stack>
                 </Stack>
               )}

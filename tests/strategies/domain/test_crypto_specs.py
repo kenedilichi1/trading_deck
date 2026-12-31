@@ -11,7 +11,20 @@ from desk.strategies.domain.spec import InvalidSpec, build_strategy, validate_sp
 from desk.strategies.infrastructure.spec_file import load_spec_file
 
 CRYPTO_DIR = REPO_ROOT / "strategies" / "crypto"
-EXPECTED_SPECS = ("crypto_range_1h", "crypto_trend_4h")
+EXPECTED_SPECS = (
+    "crypto_range_1h",
+    "crypto_trend_4h",
+    "spot_momentum_breakout_1h",
+    "spot_pullback_zone_1h",
+    "spot_range_reversion_1h",
+    "spot_trend_continuation_4h",
+)
+SPOT_SPECS = (
+    "spot_momentum_breakout_1h",
+    "spot_pullback_zone_1h",
+    "spot_range_reversion_1h",
+    "spot_trend_continuation_4h",
+)
 
 
 def _crypto_spec_paths() -> list[Path]:
@@ -52,3 +65,13 @@ def test_crypto_spec_is_rejected_by_fx_instruments(name: str) -> None:
     assert crypto_report.spec is not None
     with pytest.raises(InvalidSpec, match="unknown pair"):
         build_strategy(crypto_report.spec, BLOCKS)
+
+
+@pytest.mark.parametrize("name", SPOT_SPECS)
+def test_spot_micro_strategies_are_long_only_on_btc_eth_sol_spot(name: str) -> None:
+    raw = load_spec_file(CRYPTO_DIR / f"{name}.yaml")
+    report = validate_spec(raw, BLOCKS, instruments=CRYPTO_INSTRUMENTS)
+    assert report.ok and report.spec is not None
+    assert report.spec.direction == "long"
+    assert report.spec.pairs == ("BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT")
+    assert 1 <= len(report.spec.tunable) <= 4

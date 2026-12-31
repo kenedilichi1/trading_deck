@@ -1,4 +1,4 @@
-"""The 28 building blocks by name. Must match the catalogue in strategies/PROMPT.md
+"""The 35 building blocks by name. Must match the catalogue in strategies/PROMPT.md
 exactly (names, kinds, params, defaults); tests/strategies/domain/blocks/test_registry.py
 checks this.
 """
@@ -158,6 +158,33 @@ _DEFINITIONS: Final = (
         provides=_SIGNALS,
         lookback=lambda p, tf: p.lookback + 2,
     ),
+    _define(
+        "bos_entry",
+        "entry",
+        entries.BosEntryParams,
+        entries.BosEntry,
+        "causal break of structure beyond the last confirmed fractal swing high/low",
+        provides=_SIGNALS,
+        lookback=lambda p, tf: max(_WILDER_BARS * p.atr_period, 6 * p.swing_window + 1),
+    ),
+    _define(
+        "zone_bounce",
+        "entry",
+        entries.ZoneBounceParams,
+        entries.ZoneBounce,
+        "price touches a causal support/resistance zone and prints a rejection candle",
+        provides=_SIGNALS,
+        lookback=lambda p, tf: max(_WILDER_BARS * p.atr_period, 6 * p.swing_window + 1),
+    ),
+    _define(
+        "volume_breakout",
+        "entry",
+        entries.VolumeBreakoutParams,
+        entries.VolumeBreakout,
+        "close breaks the previous N-bar high/low with volume expansion above rolling average",
+        provides=_SIGNALS_AND_RANGE,
+        lookback=lambda p, tf: p.period + 1,
+    ),
     # Filters
     _define(
         "trend_filter",
@@ -217,6 +244,22 @@ _DEFINITIONS: Final = (
         "bar's weekday is in the allowed list",
         lookback=lambda p, tf: 0,
     ),
+    _define(
+        "structure_trend",
+        "filter",
+        filters.StructureTrendParams,
+        filters.StructureTrend,
+        "causal market structure trend from confirmed fractals allows the trade direction",
+        lookback=lambda p, tf: max(_WILDER_BARS * p.atr_period, 6 * p.swing_window + 1),
+    ),
+    _define(
+        "crowding_filter",
+        "filter",
+        filters.CrowdingFilterParams,
+        filters.CrowdingFilter,
+        "blocks crowded longs/shorts or leveraged squeeze risk when funding/OI columns are present",
+        lookback=lambda p, tf: p.lookback_bars,
+    ),
     # Stop-loss
     _define(
         "atr_stop",
@@ -250,6 +293,14 @@ _DEFINITIONS: Final = (
         "at the opposite side of the breakout range or channel",
         requires=frozenset({"range_levels"}),
         lookback=lambda p, tf: 0,
+    ),
+    _define(
+        "zone_stop",
+        "stop",
+        stops.ZoneStopParams,
+        stops.ZoneStop,
+        "beyond the nearest causal support/resistance zone with an ATR buffer and fallback",
+        lookback=lambda p, tf: max(_WILDER_BARS * p.atr_period, 6 * p.swing_window + 1),
     ),
     # Exits
     _define(
@@ -317,6 +368,14 @@ _DEFINITIONS: Final = (
         exits.BreakevenAfterR,
         "moves the stop to entry once price reaches N \u00d7 risk (never closes on its own)",
         lookback=lambda p, tf: 0,
+    ),
+    _define(
+        "zone_target",
+        "exit",
+        exits.ZoneTargetParams,
+        exits.ZoneTarget,
+        "price reaches the nearest opposing causal support/resistance zone (with min/fallback R)",
+        lookback=lambda p, tf: max(_WILDER_BARS * p.atr_period, 6 * p.swing_window + 1),
     ),
 )
 

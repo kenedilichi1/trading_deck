@@ -80,6 +80,10 @@ from desk.operations.infrastructure.crypto_risk_book_store import (
     CryptoRiskBookStoreError,
     JsonCryptoRiskBookStore,
 )
+from desk.research.domain.crypto_ablation import (
+    run_ablation_study,
+    run_random_entry_benchmark,
+)
 from desk.research.domain.crypto_backtest import (
     CryptoBacktestConfig,
     CryptoCostModel,
@@ -96,6 +100,9 @@ from desk.risk.domain.crypto_policy import (
 )
 from desk.risk.domain.crypto_policy import (
     CryptoRiskPolicy,
+    effective_crypto_limits,
+    evaluate_crypto_risk,
+    passes_fee_and_rr_gate,
 )
 from desk.risk.domain.crypto_sizing import crypto_stop_out_loss_per_unit
 from desk.risk.domain.policy import RiskPolicy
@@ -112,6 +119,7 @@ from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition, TradeState
 from desk.strategies.domain.session import SessionState, StrategySession
 from desk.strategies.domain.spec import build_strategy, validate_spec
+from desk.strategies.domain.structure import build_market_map
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.application.crypto_ports import (
     CryptoBrokerPort,
@@ -124,6 +132,11 @@ from desk.trading.infrastructure.gateio_broker import (
     GateBroker,
     GateBrokerError,
     GateCredentials,
+)
+from desk.trading.infrastructure.spot_paper_broker import (
+    SpotPaperBroker,
+    SpotPaperError,
+    SpotPaperPosition,
 )
 
 FETCH_CHUNK_DAYS = 7  # a fetch is checked for cancelling, and reports progress, every week
@@ -650,15 +663,24 @@ class DeskJobRunner:
                 f"No stored bars for {p.symbol} {tf} — "
                 f"Select {tf} in Crypto → Fetch Gate.io data first."
             )
-        funding_rates = ParquetFundingStore(self._data_root).read(p.symbol)
+        funding_rates = (
+            ParquetFundingStore(self._data_root).read(p.symbol)
+            if inst.market_kind == "crypto_perp"
+            else []
+        )
         reporter.progress(0.35)
         reporter.checkpoint()
 
+        costs = (
+            CryptoCostModel.gateio_spot()
+            if inst.market_kind == "crypto_spot"
+            else CryptoCostModel.gateio_perp()
+        )
         config = CryptoBacktestConfig(
             start_equity=p.start_equity,
             risk_pct=p.risk_pct,
             max_leverage=p.max_leverage,
-            costs=CryptoCostModel.gateio_perp(),
+            costs=costs,
         )
         try:
             validation = run_crypto_validation(
@@ -672,10 +694,32 @@ class DeskJobRunner:
         except ValueError as exc:
             raise RunFailed(f"{exc}. Select {tf} in Crypto → Fetch Gate.io data first.") from exc
 
+        reporter.progress(0.7)
+        reporter.checkpoint()
+        random_entry = run_random_entry_benchmark(
+            bars,
+            strategy,
+            instrument=inst,
+            config=config,
+            funding_rates=funding_rates,
+            n_trials=20,
+            seed=42,
+            registry=registry,
+        )
+        ablation_report = run_ablation_study(
+            bars,
+            strategy,
+            instrument=inst,
+            config=config,
+            funding_rates=funding_rates,
+            registry=registry,
+        )
+
         reporter.log(
             f"{spec.name} on {p.symbol} {tf}: {p.n_folds} folds, "
             f"{validation.walk_forward.total_oos_trades} OOS trades, "
-            f"gate={'PASSED' if validation.promotion_gate_passed else 'FAILED'}"
+            f"gate={'PASSED' if validation.promotion_gate_passed else 'FAILED'}, "
+            f"beats_random_median={random_entry.beats_random_median}"
         )
         reporter.progress(1.0)
         result = CryptoValidateJobResult(
@@ -687,6 +731,8 @@ class DeskJobRunner:
             funding_count=len(funding_rates),
             walk_forward=validation.walk_forward,
             stress_scenarios=list(validation.stress_scenarios),
+            random_entry=random_entry,
+            ablation=list(ablation_report.items),
             promotion_gate_passed=validation.promotion_gate_passed,
             gate_reasons=list(validation.gate_reasons),
         )
@@ -767,6 +813,13 @@ class DeskJobRunner:
             )
         strategy = build_strategy(spec, registry, instruments=CRYPTO_INSTRUMENTS)
         inst = CRYPTO_INSTRUMENTS[p.symbol]
+        if p.execution_mode == "testnet" and inst.market_kind == "crypto_spot":
+            raise RunFailed(
+                "Gate.io testnet execution is futures-only; "
+                "use spot_paper or dry_run for *_SPOT symbols."
+            )
+        if p.execution_mode == "spot_paper" and inst.market_kind != "crypto_spot":
+            raise RunFailed("Spot paper execution is for *_SPOT symbols only.")
         tf = spec.timeframe
         session = StrategySession(strategy, inst, tf, registry=registry)
 
@@ -784,11 +837,12 @@ class DeskJobRunner:
 
         reporter.log(f"loading {p.bars_source} {p.symbol} {tf} bars for {spec.name}")
         reporter.checkpoint()
+        bar_category: GateCategory = "spot" if inst.market_kind == "crypto_spot" else "linear"
         if p.bars_source == "live":
             fetch_limit = max(500, min(1000, session.warmup_bars + 50))
             try:
                 bars = self._gateio_factory().fetch_klines(
-                    p.symbol, tf, limit=fetch_limit, category="linear"
+                    p.symbol, tf, limit=fetch_limit, category=bar_category
                 )
             except GateMarketDataError as exc:
                 raise RunFailed(f"Live Gate.io bars unavailable: {exc}") from exc
@@ -809,6 +863,24 @@ class DeskJobRunner:
         last_closed_bar_time = pd.DatetimeIndex(closed_bars.index)[-1].to_pydatetime()
         reporter.progress(0.4)
         reporter.checkpoint()
+
+        if p.execution_mode == "spot_paper":
+            return self._crypto_run_step_spot_paper(
+                request=request,
+                reporter=reporter,
+                policy=policy,
+                spec_name=spec.name,
+                tf=tf,
+                session=session,
+                closed_bars=closed_bars,
+                last_closed_bar_time=last_closed_bar_time,
+                now=now,
+                crypto_kill_check=crypto_kill_check,
+                global_kill_check=global_kill_check,
+                engage_crypto_kill=engage_crypto_kill,
+                api_key=api_key,
+                api_secret=api_secret,
+            )
 
         broker_positions: tuple[BrokerOpenPosition, ...] = ()
         equity_dec = Decimal("10000")
@@ -1387,6 +1459,130 @@ class DeskJobRunner:
                 None,
             )
 
+        if inst.market_kind == "crypto_spot":
+            if decision.entry.side is Side.SELL:
+                step_res = live_runner.step((), book, run_prefix=run_prefix)
+                reasons = ["spot_long_only"]
+                if step_res.halt_reason:
+                    reasons.insert(0, step_res.halt_reason)
+                scrubbing_journal.record(
+                    CryptoDecisionEntry(
+                        time=now,
+                        strategy=spec.name,
+                        symbol=p.symbol,
+                        side=decision.entry.side,
+                        client_order_id=deterministic_cid,
+                        outcome="rejected",
+                        qty=Decimal(0),
+                        entry_price=entry_dec,
+                        stop_loss=stop_dec,
+                        bull_case=(
+                            f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf}"
+                        ),
+                        bear_case="Rejected: spot instruments are long-only",
+                        reasons=tuple(reasons),
+                        kill_switch_triggered=step_res.halted,
+                    )
+                )
+                reporter.progress(1.0)
+                return JobOutcome(
+                    CryptoRunStepResult(
+                        strategy=spec.name,
+                        symbol=p.symbol,
+                        timeframe=str(tf),
+                        execution_mode=p.execution_mode,
+                        bars_source=p.bars_source,
+                        bars_evaluated=len(closed_bars),
+                        last_closed_bar_time=last_closed_bar_time,
+                        equity_usdt=str(equity_dec),
+                        halted=step_res.halted,
+                        halt_reason=step_res.halt_reason,
+                        warming_up=False,
+                        signal_found=True,
+                        signal_side="sell",
+                        outcome="rejected",
+                        qty="0",
+                        entry_price=str(entry_dec),
+                        stop_loss=str(stop_dec),
+                        client_order_id=deterministic_cid,
+                        reasons=reasons,
+                    ),
+                    None,
+                )
+
+            per_side_fee, _, _ = self._fetch_spot_fee_and_mins(p.symbol)
+            target_dec = _planned_spot_target(
+                closed_bars,
+                tf,
+                entry_dec=entry_dec,
+                stop_dec=stop_dec,
+                quant=quant,
+                min_rr=policy.micro_mode.min_reward_risk,
+            )
+            gate_ok, gate_reasons = passes_fee_and_rr_gate(
+                side=decision.entry.side,
+                entry=entry_dec,
+                stop=stop_dec,
+                target=target_dec,
+                round_trip_fee_rate=per_side_fee * Decimal("2"),
+                min_fee_multiple=policy.micro_mode.min_fee_multiple,
+                min_reward_risk=policy.micro_mode.min_reward_risk,
+            )
+            if not gate_ok:
+                step_res = live_runner.step((), book, run_prefix=run_prefix)
+                reasons = list(gate_reasons)
+                if step_res.halt_reason:
+                    reasons.insert(0, step_res.halt_reason)
+                scrubbing_journal.record(
+                    CryptoDecisionEntry(
+                        time=now,
+                        strategy=spec.name,
+                        symbol=p.symbol,
+                        side=decision.entry.side,
+                        client_order_id=deterministic_cid,
+                        outcome="rejected",
+                        qty=Decimal(0),
+                        entry_price=entry_dec,
+                        stop_loss=stop_dec,
+                        bull_case=(
+                            f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf} "
+                            f"(planned target={target_dec})"
+                        ),
+                        bear_case=f"Rejected by fee & R:R gate: {'; '.join(gate_reasons)}",
+                        reasons=tuple(reasons),
+                        kill_switch_triggered=step_res.halted,
+                    )
+                )
+                reporter.log(
+                    f"{spec.name} on {p.symbol} {tf} ({p.execution_mode}): "
+                    f"rejected by fee/RR gate ({'; '.join(gate_reasons)})"
+                )
+                reporter.progress(1.0)
+                return JobOutcome(
+                    CryptoRunStepResult(
+                        strategy=spec.name,
+                        symbol=p.symbol,
+                        timeframe=str(tf),
+                        execution_mode=p.execution_mode,
+                        bars_source=p.bars_source,
+                        bars_evaluated=len(closed_bars),
+                        last_closed_bar_time=last_closed_bar_time,
+                        equity_usdt=str(equity_dec),
+                        halted=step_res.halted,
+                        halt_reason=step_res.halt_reason,
+                        warming_up=False,
+                        signal_found=True,
+                        signal_side="buy",
+                        outcome="rejected",
+                        qty="0",
+                        entry_price=str(entry_dec),
+                        stop_loss=str(stop_dec),
+                        client_order_id=deterministic_cid,
+                        reasons=reasons,
+                    ),
+                    None,
+                )
+
         signal = CryptoSignal(
             strategy=spec.name,
             symbol=p.symbol,
@@ -1476,6 +1672,758 @@ class DeskJobRunner:
             None,
         )
 
+    def _fetch_spot_fee_and_mins(self, symbol: str) -> tuple[Decimal, Decimal, Decimal | None]:
+        inst = CRYPTO_INSTRUMENTS[symbol]
+        try:
+            rules = self._gateio_factory().fetch_spot_pair_rules(symbol)
+            return rules.fee_rate, rules.min_quote_amount, rules.min_base_amount
+        except Exception:
+            return Decimal("0.002"), Decimal("3"), inst.min_qty
+
+    def _crypto_run_step_spot_paper(
+        self,
+        *,
+        request: CryptoRunStepJob,
+        reporter: Reporter,
+        policy: CryptoRiskPolicy,
+        spec_name: str,
+        tf: Timeframe,
+        session: StrategySession,
+        closed_bars: pd.DataFrame,
+        last_closed_bar_time: datetime,
+        now: datetime,
+        crypto_kill_check: Callable[[], bool],
+        global_kill_check: Callable[[], bool],
+        engage_crypto_kill: Callable[[str, datetime], None],
+        api_key: str,
+        api_secret: str,
+    ) -> JobOutcome:
+        p = request.params
+        inst = CRYPTO_INSTRUMENTS[p.symbol]
+        quant = Decimal(10) ** -inst.digits
+        per_side_fee, min_quote_amount, min_base_amount = self._fetch_spot_fee_and_mins(p.symbol)
+
+        paper_broker = SpotPaperBroker(
+            self._crypto_journal_path.parent / "spot_paper_state.json",
+            kill_switch_check=lambda: crypto_kill_check() or global_kill_check(),
+        )
+        raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
+        scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)
+        deterministic_cid = _deterministic_client_order_id(
+            spec_name, p.symbol, last_closed_bar_time
+        )
+
+        # 1. Mark-to-market open SpotPaperBroker positions first (auto-closing SL/TP hits)
+        raw_close = float(closed_bars["bid_close"].iloc[-1])
+        last_close_valid = math.isfinite(raw_close) and raw_close > 0
+        last_close_dec = Decimal(str(raw_close)).quantize(quant) if last_close_valid else None
+        try:
+            paper_snap = (
+                paper_broker.mark_to_market(
+                    {p.symbol: last_close_dec},
+                    now=now,
+                    fee_rate=per_side_fee,
+                )
+                if last_close_dec is not None
+                else paper_broker.snapshot()
+            )
+        except SpotPaperError as exc:
+            raise RunFailed(str(exc)) from exc
+
+        equity_dec = paper_snap.equity_usdt
+        if not equity_dec.is_finite() or equity_dec <= 0:
+            raise RunFailed("Spot paper account equity must be positive")
+
+        # Roll UTC risk book with spot paper equity & open positions
+        risk_positions = _to_spot_risk_positions(paper_snap.positions, fee_rate=per_side_fee)
+        risk_book_store = JsonCryptoRiskBookStore(
+            self._crypto_journal_path.parent / "crypto_risk_book_spot_paper.json"
+        )
+        try:
+            book = risk_book_store.load_and_roll(
+                equity=Money(amount=equity_dec, currency="USDT"),
+                now=now,
+                open_positions=risk_positions,
+            )
+            if paper_snap.peak_equity_usdt > book.peak_equity:
+                book = book.model_copy(update={"peak_equity": paper_snap.peak_equity_usdt})
+            risk_book_store.save(book)
+        except CryptoRiskBookStoreError as exc:
+            raise RunFailed(str(exc)) from exc
+
+        eff_limits = effective_crypto_limits(policy, book)
+        if book.peak_equity > 0:
+            dd_pct = (book.peak_equity - book.equity.amount) / book.peak_equity * Decimal("100")
+            if dd_pct >= eff_limits.max_drawdown_pct:
+                engage_crypto_kill(
+                    f"spot paper drawdown {dd_pct:.2f}% >= {eff_limits.max_drawdown_pct}% limit",
+                    now,
+                )
+
+        killed_global = global_kill_check()
+        killed_crypto = crypto_kill_check()
+        halted = killed_global or killed_crypto
+        halt_reason: str | None = None
+        if killed_global and killed_crypto:
+            halt_reason = "global_kill_switch, crypto_kill_switch"
+        elif killed_global:
+            halt_reason = "global_kill_switch"
+        elif killed_crypto:
+            halt_reason = "crypto_kill_switch"
+
+        reporter.progress(0.75)
+        reporter.checkpoint()
+
+        # 2. If a spot paper position is already open for this symbol, manage or hold it
+        existing_pos = next((pos for pos in paper_snap.positions if pos.symbol == p.symbol), None)
+        if existing_pos is not None:
+            entry_ts = pd.Timestamp(existing_pos.opened_at)
+            entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
+            entry_idx = max(0, min(entry_idx, len(closed_bars) - 1))
+            since_entry = closed_bars.iloc[entry_idx:]
+            best_price = float(since_entry["bid_high"].max())
+            trade_state = TradeState(
+                side=Side.BUY,
+                signal_index=entry_idx - 1,
+                entry_index=entry_idx,
+                entry_price=float(existing_pos.entry_price),
+                initial_stop=float(existing_pos.stop_loss),
+                stop=float(existing_pos.stop_loss),
+                target=float(existing_pos.take_profit) if existing_pos.take_profit else None,
+                best_price=best_price,
+            )
+            pos_decision = session.on_bar_close(
+                closed_bars, position=trade_state, state=SessionState()
+            )
+            if pos_decision.warming_up:
+                reasons = ["warming_up"]
+                if halt_reason:
+                    reasons.insert(0, halt_reason)
+                reporter.progress(1.0)
+                return JobOutcome(
+                    CryptoRunStepResult(
+                        strategy=spec_name,
+                        symbol=p.symbol,
+                        timeframe=str(tf),
+                        execution_mode="spot_paper",
+                        bars_source=p.bars_source,
+                        bars_evaluated=len(closed_bars),
+                        last_closed_bar_time=last_closed_bar_time,
+                        equity_usdt=str(equity_dec),
+                        halted=halted,
+                        halt_reason=halt_reason,
+                        warming_up=True,
+                        position_action="hold",
+                        signal_found=False,
+                        reasons=reasons,
+                    ),
+                    None,
+                )
+
+            if not halted and pos_decision.close and last_close_dec is not None:
+                close_reason = pos_decision.close_reason or "strategy_exit"
+                try:
+                    closed_trade = paper_broker.close_position(
+                        p.symbol,
+                        exit_price=last_close_dec,
+                        now=now,
+                        reason=close_reason,
+                        fee_rate=per_side_fee,
+                    )
+                except SpotPaperError as exc:
+                    raise RunFailed(str(exc)) from exc
+                close_msg = f"position_closed: {close_reason}"
+                scrubbing_journal.record(
+                    CryptoDecisionEntry(
+                        time=now,
+                        strategy=spec_name,
+                        symbol=p.symbol,
+                        side=Side.BUY,
+                        client_order_id=deterministic_cid,
+                        outcome="filled",
+                        qty=closed_trade.qty,
+                        entry_price=closed_trade.exit_price,
+                        stop_loss=existing_pos.stop_loss,
+                        bull_case=f"Open spot_paper buy position on {p.symbol} {tf}",
+                        bear_case=f"Strategy exit triggered ({close_reason})",
+                        reasons=(close_msg,),
+                        kill_switch_triggered=False,
+                    )
+                )
+                reporter.log(f"{spec_name} on {p.symbol} {tf} (spot_paper): {close_msg}")
+                reporter.progress(1.0)
+                return JobOutcome(
+                    CryptoRunStepResult(
+                        strategy=spec_name,
+                        symbol=p.symbol,
+                        timeframe=str(tf),
+                        execution_mode="spot_paper",
+                        bars_source=p.bars_source,
+                        bars_evaluated=len(closed_bars),
+                        last_closed_bar_time=last_closed_bar_time,
+                        equity_usdt=str(paper_broker.snapshot().equity_usdt),
+                        halted=False,
+                        halt_reason=None,
+                        warming_up=False,
+                        position_action="closed",
+                        signal_found=False,
+                        outcome="filled",
+                        qty=str(closed_trade.qty),
+                        entry_price=str(closed_trade.exit_price),
+                        stop_loss=str(existing_pos.stop_loss),
+                        client_order_id=deterministic_cid,
+                        reasons=[close_msg],
+                    ),
+                    None,
+                )
+
+            reasons = ["open_position_already_exists"]
+            if halt_reason:
+                reasons.insert(0, halt_reason)
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    warming_up=False,
+                    position_action="hold",
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        # 3. Evaluate strategy for a new entry signal
+        decision = session.on_bar_close(closed_bars, position=None, state=SessionState())
+        if decision.warming_up:
+            reasons = ["warming_up"]
+            if halt_reason:
+                reasons.insert(0, halt_reason)
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    warming_up=True,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        if decision.entry is None:
+            reasons = [s.reason for s in decision.skips]
+            if halt_reason:
+                reasons.insert(0, halt_reason)
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        already_processed = any(
+            entry.strategy == spec_name
+            and entry.symbol == p.symbol
+            and entry.client_order_id == deterministic_cid
+            and entry.outcome in ("filled", "emergency_closed")
+            for entry in raw_journal.read_all()
+        )
+        if already_processed:
+            reasons = ["bar_already_processed"]
+            if halt_reason:
+                reasons.insert(0, halt_reason)
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        if not last_close_valid or last_close_dec is None:
+            reasons = ["invalid_entry_price"]
+            if halt_reason:
+                reasons.insert(0, halt_reason)
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=decision.entry.side,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=Decimal(0),
+                    stop_loss=Decimal(0),
+                    bull_case=f"{spec_name} {decision.entry.side.value} signal on {p.symbol} {tf}",
+                    bear_case=f"Rejected: invalid entry price ({raw_close})",
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=halted,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        entry_dec = last_close_dec
+        raw_stop = decision.entry.stop_for(float(entry_dec))
+        stop_valid = math.isfinite(raw_stop) and raw_stop > 0
+        stop_dec = Decimal(str(raw_stop)).quantize(quant) if stop_valid else Decimal(0)
+        signal_side: Literal["buy", "sell"] = (
+            "buy" if decision.entry.side.value == "buy" else "sell"
+        )
+
+        # Rule 8: kill switch always wins before acting
+        if halted:
+            reasons = [f"halted: {halt_reason}"]
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=decision.entry.side,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=f"{spec_name} {signal_side} signal on {p.symbol} {tf}",
+                    bear_case=f"Halted by kill switch ({halt_reason})",
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=True,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=True,
+                    halt_reason=halt_reason,
+                    warming_up=False,
+                    signal_found=True,
+                    signal_side=signal_side,
+                    outcome="rejected",
+                    qty="0",
+                    entry_price=str(entry_dec),
+                    stop_loss=str(stop_dec),
+                    client_order_id=deterministic_cid,
+                    reasons=reasons,
+                    kill_switch_triggered=True,
+                ),
+                None,
+            )
+
+        # Spot is strictly long-only
+        if decision.entry.side is Side.SELL:
+            reasons = ["spot_long_only"]
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=Side.SELL,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=f"{spec_name} sell signal on {p.symbol} {tf}",
+                    bear_case="Rejected: spot instruments are long-only",
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=False,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=False,
+                    halt_reason=None,
+                    warming_up=False,
+                    signal_found=True,
+                    signal_side="sell",
+                    outcome="rejected",
+                    qty="0",
+                    entry_price=str(entry_dec),
+                    stop_loss=str(stop_dec),
+                    client_order_id=deterministic_cid,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        # Rule 5: mandatory valid stop-loss below entry
+        if not stop_valid or entry_dec - stop_dec <= 0:
+            reasons = ["invalid_stop_distance"]
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=Side.BUY,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=f"{spec_name} buy signal on {p.symbol} {tf}",
+                    bear_case=(
+                        f"Rejected: invalid stop distance (entry={entry_dec}, stop={stop_dec})"
+                    ),
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=False,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=False,
+                    halt_reason=None,
+                    warming_up=False,
+                    signal_found=False,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        # Fee & R:R gate (8x round-trip fee and >= min_reward_risk)
+        target_dec = _planned_spot_target(
+            closed_bars,
+            tf,
+            entry_dec=entry_dec,
+            stop_dec=stop_dec,
+            quant=quant,
+            min_rr=policy.micro_mode.min_reward_risk,
+        )
+        gate_ok, gate_reasons = passes_fee_and_rr_gate(
+            side=Side.BUY,
+            entry=entry_dec,
+            stop=stop_dec,
+            target=target_dec,
+            round_trip_fee_rate=per_side_fee * Decimal("2"),
+            min_fee_multiple=policy.micro_mode.min_fee_multiple,
+            min_reward_risk=policy.micro_mode.min_reward_risk,
+        )
+        if not gate_ok:
+            reasons = list(gate_reasons)
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=Side.BUY,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=(
+                        f"{spec_name} buy signal on {p.symbol} {tf} (planned target={target_dec})"
+                    ),
+                    bear_case=f"Rejected by fee & R:R gate: {'; '.join(gate_reasons)}",
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=False,
+                )
+            )
+            reporter.log(
+                f"{spec_name} on {p.symbol} {tf} (spot_paper): "
+                f"rejected by fee/RR gate ({'; '.join(gate_reasons)})"
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=False,
+                    halt_reason=None,
+                    warming_up=False,
+                    signal_found=True,
+                    signal_side="buy",
+                    outcome="rejected",
+                    qty="0",
+                    entry_price=str(entry_dec),
+                    stop_loss=str(stop_dec),
+                    client_order_id=deterministic_cid,
+                    reasons=reasons,
+                ),
+                None,
+            )
+
+        # Rule 3: Risk manager runs last and has final say
+        limits = effective_crypto_limits(policy, book)
+        verdict = evaluate_crypto_risk(
+            policy,
+            book,
+            symbol=p.symbol,
+            side=Side.BUY,
+            entry=entry_dec,
+            stop=stop_dec,
+            multiplier=Decimal("1"),
+            crypto_killed=killed_crypto,
+            global_killed=killed_global,
+            slippage_bps=Decimal("5"),
+            entry_fee_rate=per_side_fee,
+            exit_fee_rate=per_side_fee,
+            cash_cap_usdt=paper_snap.cash_usdt,
+            min_quote_amount=min_quote_amount,
+        )
+        if verdict.triggers_kill_switch:
+            engage_crypto_kill("; ".join(verdict.reasons) or "crypto risk limit hit", now)
+
+        if not verdict.approved:
+            reasons = list(verdict.reasons)
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=Side.BUY,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=(
+                        f"{spec_name} buy signal on {p.symbol} {tf} "
+                        f"(fee_gate=ok, target={target_dec}, risk_pct={limits.risk_pct}%)"
+                    ),
+                    bear_case=f"Rejected by risk manager: {'; '.join(reasons)}",
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=verdict.triggers_kill_switch,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=verdict.triggers_kill_switch,
+                    halt_reason="; ".join(reasons) if verdict.triggers_kill_switch else None,
+                    warming_up=False,
+                    signal_found=True,
+                    signal_side="buy",
+                    outcome="rejected",
+                    qty="0",
+                    entry_price=str(entry_dec),
+                    stop_loss=str(stop_dec),
+                    client_order_id=deterministic_cid,
+                    reasons=reasons,
+                    kill_switch_triggered=verdict.triggers_kill_switch,
+                ),
+                None,
+            )
+
+        # Open long via SpotPaperBroker
+        try:
+            pos = paper_broker.open_long(
+                symbol=p.symbol,
+                strategy=spec_name,
+                qty=verdict.qty,
+                price=entry_dec,
+                stop_loss=stop_dec,
+                take_profit=target_dec,
+                fee_rate=per_side_fee,
+                slippage_bps=Decimal("5"),
+                min_quote_amount=min_quote_amount,
+                min_base_amount=min_base_amount,
+                now=now,
+            )
+        except SpotPaperError as exc:
+            err_msg = f"spot_paper_rejected: {exc}"
+            scrubbing_journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    side=Side.BUY,
+                    client_order_id=deterministic_cid,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=f"{spec_name} buy signal on {p.symbol} {tf}",
+                    bear_case=err_msg,
+                    reasons=(err_msg,),
+                    kill_switch_triggered=False,
+                )
+            )
+            reporter.progress(1.0)
+            return JobOutcome(
+                CryptoRunStepResult(
+                    strategy=spec_name,
+                    symbol=p.symbol,
+                    timeframe=str(tf),
+                    execution_mode="spot_paper",
+                    bars_source=p.bars_source,
+                    bars_evaluated=len(closed_bars),
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=str(equity_dec),
+                    halted=False,
+                    halt_reason=None,
+                    warming_up=False,
+                    signal_found=True,
+                    signal_side="buy",
+                    outcome="rejected",
+                    qty="0",
+                    entry_price=str(entry_dec),
+                    stop_loss=str(stop_dec),
+                    client_order_id=deterministic_cid,
+                    reasons=[err_msg],
+                ),
+                None,
+            )
+
+        fill_reasons = [
+            f"fee_gate_passed: target={target_dec}, fee={per_side_fee}",
+            f"risk_approved: qty={pos.qty}, risk_pct={limits.risk_pct}%",
+        ]
+        scrubbing_journal.record(
+            CryptoDecisionEntry(
+                time=now,
+                strategy=spec_name,
+                symbol=p.symbol,
+                side=Side.BUY,
+                client_order_id=deterministic_cid,
+                outcome="filled",
+                qty=pos.qty,
+                entry_price=pos.entry_price,
+                stop_loss=pos.stop_loss,
+                bull_case=(
+                    f"{spec_name} buy signal on {p.symbol} {tf} "
+                    f"bar close {last_closed_bar_time.isoformat()} "
+                    f"(target={target_dec}, micro={limits.is_micro_active})"
+                ),
+                bear_case=(
+                    f"Stop-loss at {pos.stop_loss} on {p.symbol} "
+                    f"(spot_paper, fee_rate={per_side_fee})"
+                ),
+                reasons=tuple(fill_reasons),
+                kill_switch_triggered=False,
+            )
+        )
+        reporter.log(
+            f"{spec_name} on {p.symbol} {tf} (spot_paper): filled qty={pos.qty} "
+            f"entry={pos.entry_price} sl={pos.stop_loss} tp={target_dec}"
+        )
+        reporter.progress(1.0)
+        return JobOutcome(
+            CryptoRunStepResult(
+                strategy=spec_name,
+                symbol=p.symbol,
+                timeframe=str(tf),
+                execution_mode="spot_paper",
+                bars_source=p.bars_source,
+                bars_evaluated=len(closed_bars),
+                last_closed_bar_time=last_closed_bar_time,
+                equity_usdt=str(paper_broker.snapshot().equity_usdt),
+                halted=False,
+                halt_reason=None,
+                warming_up=False,
+                signal_found=True,
+                signal_side="buy",
+                outcome="filled",
+                qty=str(pos.qty),
+                entry_price=str(pos.entry_price),
+                stop_loss=str(pos.stop_loss),
+                client_order_id=deterministic_cid,
+                reasons=fill_reasons,
+                kill_switch_triggered=False,
+            ),
+            None,
+        )
+
 
 class _ScrubbingCryptoJournal:
     """Scrubs credentials from decision text before delegating to the JSONL journal."""
@@ -1500,6 +2448,59 @@ def _deterministic_client_order_id(strategy: str, symbol: str, bar_time: datetim
     bar_ts = bar_time.astimezone(UTC).strftime("%Y%m%dT%H%M")
     spec_hash6 = hashlib.sha256(f"{strategy}:{symbol}".encode()).hexdigest()[:6]
     return f"d-{symbol[:6].lower()}-{bar_ts}-{spec_hash6}"
+
+
+def _planned_spot_target(
+    closed_bars: pd.DataFrame,
+    tf: Timeframe,
+    *,
+    entry_dec: Decimal,
+    stop_dec: Decimal,
+    quant: Decimal,
+    min_rr: Decimal,
+) -> Decimal:
+    """Nearest causal resistance zone >= min_rr * R above entry, else max(2, min_rr) * R."""
+    risk_dist = entry_dec - stop_dec
+    min_target = entry_dec + min_rr * risk_dist
+    mm = build_market_map(closed_bars, timeframe=tf)
+    qualifying = [z.low for z in mm.zones if z.kind.value == "resistance" and z.low >= min_target]
+    if qualifying:
+        return min(qualifying).quantize(quant)
+    fallback_mult = max(Decimal("2"), min_rr)
+    return (entry_dec + fallback_mult * risk_dist).quantize(quant)
+
+
+def _to_spot_risk_positions(
+    positions: tuple[SpotPaperPosition, ...],
+    *,
+    fee_rate: Decimal,
+) -> tuple[RiskOpenPosition, ...]:
+    risk_positions: list[RiskOpenPosition] = []
+    for pos in positions:
+        pos_inst = CRYPTO_INSTRUMENTS.get(pos.symbol)
+        if pos_inst is not None and pos.entry_price > pos.stop_loss:
+            per_unit = crypto_stop_out_loss_per_unit(
+                pos_inst,
+                "USDT",
+                side=Side.BUY,
+                entry=pos.entry_price,
+                stop=pos.stop_loss,
+                slippage_bps=Decimal("5"),
+                entry_fee_rate=fee_rate,
+                exit_fee_rate=fee_rate,
+            )
+            risk_amt = pos.qty * per_unit
+        else:
+            risk_amt = pos.qty * pos.entry_price
+        risk_positions.append(
+            RiskOpenPosition(
+                symbol=pos.symbol,
+                side=Side.BUY,
+                qty=pos.qty,
+                risk_amount=max(Decimal(0), risk_amt),
+            )
+        )
+    return tuple(risk_positions)
 
 
 def _to_risk_positions(

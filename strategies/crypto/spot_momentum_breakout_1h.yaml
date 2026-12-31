@@ -1,0 +1,28 @@
+name: spot_momentum_breakout_1h
+version: 1
+source: "Crypto micro-strategy S4: 1H spot volume-confirmed momentum breakout during EU/US hours"
+pairs: [BTCUSDT_SPOT, ETHUSDT_SPOT, SOLUSDT_SPOT]
+timeframe: H1
+direction: long
+entry:
+  block: volume_breakout
+  params: {period: 20, volume_multiple: 1.5}
+filters:
+  - block: session_window
+    params: {start: "07:00", end: "20:00"}
+  - block: crowding_filter
+    params: {crowded_long_funding_rate: 0.0005, crowded_short_funding_rate: -0.0005, squeeze_oi_change_pct: 5.0, squeeze_price_change_pct: 2.0, lookback_bars: 24}
+stop:
+  block: zone_stop
+  params: {swing_window: 2, atr_period: 14, cluster_atr_multiple: 0.5, buffer_atr: 0.25, fallback_atr_multiple: 1.8}
+exits:
+  - block: time_stop
+    params: {bars: 12}
+  - block: atr_trailing
+    params: {period: 14, multiple: 2.5}
+tunable:
+  entry.params.period: [10, 40]
+  entry.params.volume_multiple: [1.2, 2.5]
+  exits.0.params.bars: [6, 24]
+  exits.1.params.multiple: [1.5, 4.0]
+missing_blocks: []

@@ -84,6 +84,7 @@ export function baseRoutes(overrides: Record<string, unknown> = {}) {
     "GET /api/crypto/account": { body: fx.cryptoAccount },
     "GET /api/crypto/funding": { body: fx.cryptoFundingBtc },
     "GET /api/crypto/bars": { body: fx.cryptoBarsBtc },
+    "GET /api/crypto/market-map": { body: fx.cryptoMarketMap },
     "GET /api/crypto/journal": { body: fx.cryptoJournal },
     "GET /api/crypto/spot-rules": { body: fx.cryptoSpotRules },
     "GET /api/crypto/paper": { body: fx.cryptoPaper },

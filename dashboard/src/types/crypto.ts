@@ -248,3 +248,39 @@ export type CryptoDepositCreateRequest =
 
 export type CryptoDepositCreateResponse =
   components["schemas"]["CryptoDepositCreateResponse"];
+
+export type CryptoSymbol = CryptoRunStepParams["symbol"];
+
+export type CryptoMarketMapResponse =
+  components["schemas"]["CryptoMarketMapResponse"];
+
+export type CryptoMarketMapTimeframe = CryptoMarketMapResponse["timeframe"];
+
+export type CryptoZoneView = components["schemas"]["CryptoZoneView"];
+
+export type CryptoStructureBreakView =
+  components["schemas"]["CryptoStructureBreakView"];
+
+export type CryptoSwingView = components["schemas"]["CryptoSwingView"];
+
+export type CryptoVolumeView = components["schemas"]["CryptoVolumeView"];
+
+export type CryptoPositioningView =
+  components["schemas"]["CryptoPositioningView"];
+
+export type CryptoMomentumView = components["schemas"]["CryptoMomentumView"];
+
+export type CryptoMtfView = components["schemas"]["CryptoMtfView"];
+
+export type AblationItem = components["schemas"]["AblationItem"];
+
+export type RandomEntryBenchmarkResult =
+  components["schemas"]["RandomEntryBenchmarkResult"];
+
+export interface CryptoMarketMapQuery {
+  symbol?: string;
+  timeframe?: CryptoMarketMapTimeframe;
+  source?: CryptoBarsSource;
+  limit?: number;
+  includeMtf?: boolean;
+}
