@@ -1,10 +1,12 @@
 """/api/crypto/ledger and /api/crypto/scorecard, offline (stubbed Gate.io and spot paper state)."""
 
+import json
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from desk.market_data.infrastructure.gateio_public import GateMarketDataError, GatePublicMarketData
@@ -59,7 +61,7 @@ def close_row(hours_ago: float, *, exit_price: str = "71000", pnl: str = "9.4") 
         "contract": "BTC_USDT",
         "side": "long",
         "pnl": pnl,
-        "pnl_pnl": "10",
+        "pnl_pnl": str((Decimal(exit_price) - Decimal(70000)) * Decimal("0.01")),
         "pnl_fund": "0",
         "pnl_fee": "-0.6",
         "text": "api",
@@ -95,13 +97,20 @@ class Exchange:
         return GateBroker(account_mode="testnet", credentials=creds, http_request=http)
 
 
-def public_gate(*, fail: bool = False) -> GatePublicMarketData:
+def public_gate(*, fail: bool = False, taker: str | None = None) -> GatePublicMarketData:
     def get(url: str, params: dict[str, Any]) -> Any:
         del params
         if fail:
             raise GateMarketDataError("public api down")
         if url.endswith("/futures/usdt/contracts/BTC_USDT"):
-            return {"name": "BTC_USDT", "quanto_multiplier": "0.0001", "order_size_min": 1}
+            spec: dict[str, Any] = {
+                "name": "BTC_USDT",
+                "quanto_multiplier": "0.0001",
+                "order_size_min": 1,
+            }
+            if taker is not None:
+                spec["taker_fee_rate"] = taker
+            return spec
         if url.endswith("/spot/currency_pairs/BTC_USDT"):
             return {
                 "id": "BTC_USDT",
@@ -210,7 +219,7 @@ def test_when_the_exchange_is_unreachable_the_journal_estimates_the_trade_and_wa
     (trade,) = body["trades"]
     assert trade["source"] == "journal_estimate"
     assert trade["exit_reason"] == "time"
-    assert trade["fees_usdt"] is None
+    assert trade["fees_usdt"] is not None  # an estimate, net of the modelled round-trip fee
     assert any("exchange" in w.lower() for w in body["warnings"])
     assert "gate exploded" in " ".join(body["warnings"])
 
@@ -222,7 +231,8 @@ def test_without_credentials_the_exchange_is_not_called_and_the_owner_is_told(
     exchange = Exchange([close_row(4)])
     body = client_for(tmp_path, exchange, with_env=False).get("/api/crypto/ledger").json()
     assert exchange.calls == []
-    assert any("credentials" in w.lower() for w in body["warnings"])
+    assert any("keys are missing" in w for w in body["warnings"])
+    assert any("Risk preflight" in w for w in body["warnings"])
 
 
 def test_live_mode_never_calls_the_exchange(tmp_path: Path) -> None:
@@ -230,6 +240,125 @@ def test_live_mode_never_calls_the_exchange(tmp_path: Path) -> None:
     exchange = Exchange([close_row(4)])
     client_for(tmp_path, exchange, mode="live").get("/api/crypto/ledger")
     assert exchange.calls == []
+
+
+def test_a_paper_mode_never_calls_the_exchange(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 8)
+    exchange = Exchange([close_row(4)])
+    body = client_for(tmp_path, exchange, mode="paper").get("/api/crypto/ledger").json()
+    assert exchange.calls == []
+    assert any("testnet" in w.lower() for w in body["warnings"])
+
+
+def test_reading_the_ledger_never_rewrites_the_spot_paper_state(tmp_path: Path) -> None:
+    broker = SpotPaperBroker(runtime(tmp_path) / "spot_paper_state.json")
+    broker.open_long(
+        symbol="BTCUSDT_SPOT",
+        strategy="spot_pullback_zone_1h",
+        qty=Decimal("0.0002"),
+        price=Decimal("60000"),
+        stop_loss=Decimal("59000"),
+        take_profit=Decimal("63000"),
+        now=NOW - timedelta(hours=6),
+    )
+    state_path = runtime(tmp_path) / "spot_paper_state.json"
+    state = json.loads(state_path.read_text())
+    state["peak_equity_usdt"] = "1"  # a poll that computes a new peak would save it
+    state_path.write_text(json.dumps(state))
+    before = state_path.read_bytes()
+    client = client_for(tmp_path, Exchange())
+
+    assert client.get("/api/crypto/ledger").status_code == 200
+    assert client.get("/api/crypto/scorecard").status_code == 200
+
+    assert state_path.read_bytes() == before
+
+
+def test_a_bad_exchange_row_is_reported_as_a_warning_and_the_rest_kept(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 8)
+    rows = [close_row(4), close_row(3) | {"long_price": "junk"}]
+    body = client_for(tmp_path, Exchange(rows)).get("/api/crypto/ledger").json()
+    assert body["count"] == 1
+    assert any("BTC_USDT" in w and "skipped" in w for w in body["warnings"])
+
+
+def test_swapped_gate_price_fields_raise_a_ledger_warning(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 8)
+    swapped = close_row(4) | {"long_price": "71000", "short_price": "70000"}
+    body = client_for(tmp_path, Exchange([swapped])).get("/api/crypto/ledger").json()
+    assert any("Gate price fields may be swapped" in w for w in body["warnings"])
+    assert body["trades"][0]["warnings"]
+
+
+def test_a_close_of_a_different_size_is_kept_with_warnings(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 8)
+    body = (
+        client_for(tmp_path, Exchange([close_row(4) | {"accum_size": "200"}]))
+        .get("/api/crypto/ledger")
+        .json()
+    )
+    (trade,) = body["trades"]
+    assert any("quantity" in w for w in trade["warnings"])
+    assert any("quantity" in w for w in body["warnings"])
+
+
+def test_a_close_inside_a_flatten_in_the_audit_log_is_labelled_flatten(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 8)
+    audit = runtime(tmp_path) / "audit.log"
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    audit.write_text(
+        json.dumps(
+            {
+                "time": (NOW - timedelta(hours=4) + timedelta(seconds=15)).isoformat(),
+                "event": "crypto_positions_flattened",
+                "closed": "BTC_USDT",
+            }
+        )
+        + "\n{not json}\n"
+    )
+    body = client_for(tmp_path, Exchange([close_row(4)])).get("/api/crypto/ledger").json()
+    assert body["trades"][0]["exit_reason"] == "flatten"
+
+
+def test_the_contract_taker_fee_drives_the_reality_fee_share(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 8)
+    client = _make_client(
+        tmp_path,
+        gateio_factory=lambda: public_gate(taker="0.001"),
+        gateio_preflight_factory=Exchange([close_row(4)]).factory,
+        env_path=_write_testnet_env(tmp_path),
+        crypto_policy_loader=lambda: _crypto_policy(),
+    )
+    body = client.get("/api/crypto/ledger").json()
+    # round trip 0.2% of 70000 = 140 over a 2000 stop distance
+    assert body["trades"][0]["reality"]["fee_share_of_r"] == pytest.approx(0.07, abs=0.0005)
+
+
+def test_the_scorecard_reports_what_it_models_and_what_is_missing(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), 30)
+    seed(runtime(tmp_path), 20)  # the first open is never closed: unresolved
+    seed(runtime(tmp_path), 10, outcome="emergency_closed")  # flatten with no exchange row
+    rows = [
+        close_row(25) | {"first_open_time": int((NOW - timedelta(hours=30)).timestamp())},
+    ]
+    body = client_for(tmp_path, Exchange(rows)).get("/api/crypto/scorecard").json()
+
+    assert "no concurrency or group-risk limits" in body["curve_model"]
+    assert "$20" in body["curve_model"]
+    assert body["unresolved"] == 1
+    assert body["unpriced_trades"] == 1
+    (row,) = body["rows"]
+    assert row["estimated_trades"] == 0
+    assert set(row["curve_skipped"]) == {
+        "unplaceable",
+        "fee_gate",
+        "unpriced",
+        "after_daily_stop",
+        "after_weekly_stop",
+        "after_drawdown_stop",
+    }
+    assert row["curve_skipped"]["unpriced"] == 1
+    assert row["curve_trades_skipped"] == 1
 
 
 def test_a_spot_paper_trade_is_mapped_with_its_excursions(tmp_path: Path) -> None:
@@ -324,3 +453,6 @@ def test_a_broken_public_api_falls_back_to_default_minimums(tmp_path: Path) -> N
     body = client.get("/api/crypto/ledger").json()
     assert body["trades"][0]["reality"]["placeable"] is True
     assert any("default" in w.lower() for w in body["warnings"])
+    # the fallback is cached, and its warning must come with it on every request
+    again = client.get("/api/crypto/ledger").json()
+    assert any("default" in w.lower() for w in again["warnings"])

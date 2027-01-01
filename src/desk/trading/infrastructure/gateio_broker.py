@@ -43,7 +43,7 @@ from desk.trading.application.crypto_ports import (
     CryptoUnprotectedPositionError,
     EmergencyCloseReport,
 )
-from desk.trading.domain.position_close import PositionClose
+from desk.trading.domain.position_close import PositionClose, PositionCloseFetch
 
 __all__ = [
     "DEFAULT_GATE_QUANTO_MULTIPLIERS",
@@ -89,6 +89,22 @@ HttpRequest = Callable[
     [str, str, dict[str, str], dict[str, Any] | None],
     Any,
 ]
+
+
+_PRICE_PNL_REL_TOLERANCE = Decimal("0.10")
+_PRICE_PNL_ABS_TOLERANCE = Decimal("0.01")
+
+
+def _price_mapping_suspect(
+    side: Side, entry: Decimal, exit_: Decimal, qty: Decimal, price_pnl: Decimal | None
+) -> bool:
+    """True when Gate's own price pnl disagrees with the pnl the mapped prices imply (wrong
+    sign, or off by more than the tolerance), which would mean long and short price are swapped."""
+    if price_pnl is None:
+        return False
+    expected = side.sign * (exit_ - entry) * qty
+    tolerance = max(abs(expected) * _PRICE_PNL_REL_TOLERANCE, _PRICE_PNL_ABS_TOLERANCE)
+    return abs(price_pnl - expected) > tolerance
 
 
 class GateBrokerError(RuntimeError):
@@ -594,13 +610,24 @@ class GateBroker:
     def position_close_history(
         self, *, since: datetime | None = None, page_size: int = 100, max_pages: int = 10
     ) -> tuple[PositionClose, ...]:
+        """Read-only: closed futures positions, newest first. See `fetch_position_close_history`
+        for the per-row warnings this drops."""
+        return self.fetch_position_close_history(
+            since=since, page_size=page_size, max_pages=max_pages
+        ).closes
+
+    def fetch_position_close_history(
+        self, *, since: datetime | None = None, page_size: int = 100, max_pages: int = 10
+    ) -> PositionCloseFetch:
         """Read-only: closed futures positions, newest first (`GET /futures/usdt/position_close`).
 
-        Rows for contracts this adapter has no quanto multiplier for are skipped (the desk
-        never trades them). A malformed row or an error payload raises `GateBrokerError`."""
+        Rows for contracts this adapter has no quanto multiplier for are skipped silently (the
+        desk never trades them). A malformed row, or one without `accum_size`, is skipped with a
+        warning naming it; an error payload still raises `GateBrokerError`."""
         if page_size <= 0 or max_pages <= 0:
             raise ValueError("page_size and max_pages must be positive")
         closes: list[PositionClose] = []
+        warnings: list[str] = []
         for page in range(max_pages):
             params: dict[str, Any] = {"limit": page_size, "offset": page * page_size}
             if since is not None:
@@ -609,12 +636,17 @@ class GateBroker:
             if not isinstance(payload, list):
                 raise GateBrokerError("/futures/usdt/position_close: payload must be a JSON list")
             for item in payload:
-                parsed = self._parse_position_close(item)
+                try:
+                    parsed = self._parse_position_close(item)
+                except GateBrokerError as exc:
+                    label = item.get("contract") if isinstance(item, dict) else None
+                    warnings.append(f"Gate position-close row for {label or '?'} skipped ({exc}).")
+                    continue
                 if parsed is not None:
                     closes.append(parsed)
             if len(payload) < page_size:
                 break
-        return tuple(closes)
+        return PositionCloseFetch(closes=tuple(closes), warnings=tuple(warnings))
 
     def _parse_position_close(self, item: Any) -> PositionClose | None:
         if not isinstance(item, dict):
@@ -627,11 +659,13 @@ class GateBroker:
             return None
         side_raw = item.get("side")
         if side_raw not in ("long", "short"):
-            raise GateBrokerError(f"/futures/usdt/position_close: bad side {side_raw!r}")
+            raise GateBrokerError(f"{contract}: bad side {side_raw!r}")
         side = Side.BUY if side_raw == "long" else Side.SELL
-        contracts = abs(_parse_decimal(item.get("accum_size") or item.get("max_size"), "size"))
+        if item.get("accum_size") in ("", None):
+            raise GateBrokerError(f"{contract}: no accum_size")
+        contracts = abs(_parse_decimal(item.get("accum_size"), "accum_size"))
         if contracts == 0:
-            raise GateBrokerError("/futures/usdt/position_close: zero size")
+            raise GateBrokerError(f"{contract}: zero size")
         long_price = _parse_decimal(item.get("long_price"), "long_price")
         short_price = _parse_decimal(item.get("short_price"), "short_price")
         # A long is opened with a buy (long_price) and closed with a sell (short_price).
@@ -641,6 +675,11 @@ class GateBroker:
             raw = item.get(name)
             return Decimal(0) if raw in ("", None) else _parse_decimal(raw, name)
 
+        price_pnl_raw = item.get("pnl_pnl")
+        price_pnl = (
+            None if price_pnl_raw in ("", None) else _parse_decimal(price_pnl_raw, "pnl_pnl")
+        )
+        qty = contracts * quanto
         opened_raw = item.get("first_open_time")
         try:
             closed_at = datetime.fromtimestamp(float(item["time"]), tz=UTC)
@@ -650,23 +689,26 @@ class GateBroker:
                 else None
             )
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
-            raise GateBrokerError(f"/futures/usdt/position_close: bad time ({exc})") from exc
+            raise GateBrokerError(f"{contract}: bad time ({exc})") from exc
         try:
             return PositionClose(
                 symbol=_from_gate_contract(contract),
                 side=side,
                 opened_at=opened_at,
                 closed_at=closed_at,
-                qty=contracts * quanto,
+                qty=qty,
                 entry_price=entry,
                 exit_price=exit_,
                 pnl_usdt=money("pnl"),
-                fees_usdt=abs(money("pnl_fee")),
+                # Gate reports fees as negative pnl_fee; keep the sign so a rebate stays a rebate.
+                fees_usdt=Decimal(0) - money("pnl_fee"),
                 funding_usdt=money("pnl_fund"),
                 text=str(item.get("text") or ""),
+                price_pnl_usdt=price_pnl,
+                price_mapping_suspect=_price_mapping_suspect(side, entry, exit_, qty, price_pnl),
             )
         except ValueError as exc:
-            raise GateBrokerError(f"/futures/usdt/position_close: invalid row ({exc})") from exc
+            raise GateBrokerError(f"{contract}: invalid row ({exc})") from exc
 
     def place_market_order(
         self,

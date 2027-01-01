@@ -21,6 +21,7 @@ class StrategyScorecard(Record):
     strategy: str
     trades: int  # closed trades with an R multiple (what the statistics count)
     unpriced_trades: int  # closed trades the exchange could not price
+    estimated_trades: int  # priced trades estimated from the journal (net of an estimated fee)
     stats: TradeStats
     fee_share_of_r: float | None
     best_mfe_r: float | None
@@ -66,6 +67,7 @@ def _scorecard(
         strategy=strategy,
         trades=len(priced),
         unpriced_trades=len(rows) - len(priced),
+        estimated_trades=sum(1 for t in priced if t.source == "journal_estimate"),
         stats=stats,
         fee_share_of_r=_mean(fee_shares),
         best_mfe_r=max(mfe) if mfe else None,

@@ -140,7 +140,7 @@ def test_an_open_position_is_reported_open_not_as_a_trade() -> None:
     assert open_trade.initial_stop == Decimal("59000")
 
 
-def test_journal_close_row_alone_gives_an_estimated_trade_without_fees() -> None:
+def test_journal_close_row_alone_gives_an_estimated_trade_net_of_an_estimated_fee() -> None:
     opened = entry(T0)
     row = entry(T0 + timedelta(hours=4), reasons=("position_closed: time_stop",), price="59500")
 
@@ -149,9 +149,10 @@ def test_journal_close_row_alone_gives_an_estimated_trade_without_fees() -> None
     assert trade.source == "journal_estimate"
     assert trade.exit_reason == "time"
     assert trade.exit_price == Decimal("59500")
-    assert trade.fees_usdt is None
-    assert trade.pnl_usdt == Decimal("-5.00")  # -500 * 0.01
-    assert trade.r_multiple == Decimal("-0.5000")
+    # gross -500 * 0.01 = -5.00; fee 0.00055 * (60000 + 59500) * 0.01 = 0.65725
+    assert trade.fees_usdt == Decimal("0.65725")
+    assert trade.pnl_usdt == Decimal("-5.65725")
+    assert trade.r_multiple == Decimal("-0.5657")
 
 
 def test_a_later_open_proves_the_earlier_one_closed_even_without_data() -> None:
@@ -284,3 +285,185 @@ def test_rebuilding_from_duplicated_sources_gives_the_same_ledger() -> None:
 
     assert again == once
     assert len(again.trades) == 1
+
+
+def test_a_journal_estimate_is_lower_than_gross_r_by_the_fee_share() -> None:
+    opened = entry(T0)
+    row = entry(
+        T0 + timedelta(hours=4), reasons=("position_closed: opposite_signal",), price="61000"
+    )
+
+    (trade,) = build_testnet_trades([opened, row], []).trades
+
+    gross_r = Decimal("1.0000")  # 1000 * 0.01 over a 10 USDT risk
+    fee_share = Decimal("0.00055") * (Decimal(60000) + Decimal(61000)) * Decimal("0.01") / 10
+    assert trade.source == "journal_estimate"
+    assert trade.r_multiple is not None
+    assert trade.r_multiple < gross_r
+    assert abs((gross_r - trade.r_multiple) - fee_share) < Decimal("0.0001")
+
+
+def test_the_estimate_uses_the_fee_rate_the_caller_supplies() -> None:
+    opened = entry(T0)
+    row = entry(
+        T0 + timedelta(hours=4), reasons=("position_closed: opposite_signal",), price="61000"
+    )
+
+    (trade,) = build_testnet_trades(
+        [opened, row], [], fee_rate_for=lambda symbol: Decimal("0.001")
+    ).trades
+
+    assert trade.fees_usdt == Decimal("1.21")  # 0.001 * 121000 * 0.01
+
+
+def test_an_earlier_trades_tightened_stop_does_not_label_a_later_stop_out() -> None:
+    first = entry(T0, price="60000", stop="59000", side=Side.BUY)
+    tightened = entry(
+        T0 + timedelta(hours=1),
+        side=Side.BUY,
+        reasons=("stop_tightened: 59000 -> 60500",),
+        stop="60500",
+    )
+    first_close = close(T0 + timedelta(hours=2), exit_price="60490", pnl="4", fees="0.6")
+    # A later short at a much lower price, stopped out on the exchange with no journal row.
+    second = entry(T0 + timedelta(hours=10), side=Side.SELL, price="50000", stop="51000")
+    second_close = close(
+        T0 + timedelta(hours=12),
+        side=Side.SELL,
+        opened=T0 + timedelta(hours=10),
+        entry_price="50000",
+        exit_price="51010",
+        pnl="-10.7",
+        fees="0.6",
+    )
+
+    build = build_testnet_trades([first, tightened, second], [first_close, second_close])
+
+    assert [t.exit_reason for t in build.trades] == ["stop", "stop"]
+    assert build.trades[1].side is Side.SELL
+
+
+def test_another_strategys_tightened_stop_is_not_used() -> None:
+    opened = entry(T0, price="60000", stop="59000")
+    other = entry(
+        T0 + timedelta(hours=1),
+        strategy="someone_else",
+        reasons=("stop_tightened: 59000 -> 60900",),
+        stop="60900",
+    )
+    hit = close(T0 + timedelta(hours=2), exit_price="60000", pnl="0", fees="0.6")
+
+    (trade,) = build_testnet_trades([opened, other], [hit]).trades
+
+    assert trade.exit_reason == "unknown"  # the other strategy's stop 60900 would say "stop"
+
+
+def test_a_close_of_a_position_opened_after_this_entry_is_not_its_close() -> None:
+    opened = entry(T0)
+    later = close(T0 + timedelta(hours=3), opened=T0 + timedelta(hours=2))
+
+    build = build_testnet_trades([opened], [later])
+
+    assert build.trades == ()
+    assert len(build.open_trades) == 1
+
+
+def test_a_matched_close_of_a_different_size_keeps_the_trade_and_warns() -> None:
+    opened = entry(T0, qty="0.01")
+    oversized = close(T0 + timedelta(hours=1), qty="0.02", pnl="18.8")
+
+    build = build_testnet_trades([opened], [oversized])
+
+    (trade,) = build.trades
+    assert trade.qty == Decimal("0.02")
+    assert len(trade.warnings) == 1 and "quantity" in trade.warnings[0]
+    assert any("quantity" in w for w in build.warnings)
+
+
+def test_a_close_within_the_quantity_tolerance_does_not_warn() -> None:
+    opened = entry(T0, qty="0.01")
+    near = close(T0 + timedelta(hours=1), qty="0.0096", pnl="9")
+
+    build = build_testnet_trades([opened], [near])
+
+    assert build.trades[0].warnings == ()
+    assert build.warnings == ()
+
+
+def test_a_price_mapping_suspect_close_warns_on_the_trade_and_the_build() -> None:
+    opened = entry(T0)
+    suspect = close(T0 + timedelta(hours=1)).model_copy(update={"price_mapping_suspect": True})
+
+    build = build_testnet_trades([opened], [suspect])
+
+    assert any("swapped" in w for w in build.trades[0].warnings)
+    assert any("Gate price fields may be swapped" in w for w in build.warnings)
+
+
+def test_a_revised_close_row_is_counted_once() -> None:
+    opened = entry(T0)
+    first = close(T0 + timedelta(hours=1), pnl="9.4")
+    revised = close(T0 + timedelta(hours=1), pnl="9.0")
+
+    build = build_testnet_trades([opened], [first, revised])
+
+    (trade,) = build.trades
+    assert trade.pnl_usdt == Decimal("9.0")
+    assert trade.close_records == 1
+
+
+def test_a_liquidation_text_labels_the_close_a_liquidation() -> None:
+    opened = entry(T0)
+    hit = close(T0 + timedelta(hours=1), exit_price="58000", pnl="-20").model_copy(
+        update={"text": "liq-123456"}
+    )
+
+    (trade,) = build_testnet_trades([opened], [hit]).trades
+
+    assert trade.exit_reason == "liquidation"
+
+
+def test_an_auto_deleverage_text_and_a_manual_text_are_recognised() -> None:
+    adl = close(T0 + timedelta(hours=1)).model_copy(update={"text": "auto_deleveraging"})
+    manual = close(T0 + timedelta(hours=1), exit_price="60400", pnl="3").model_copy(
+        update={"text": "web"}
+    )
+
+    (adl_trade,) = build_testnet_trades([entry(T0)], [adl]).trades
+    (manual_trade,) = build_testnet_trades([entry(T0)], [manual]).trades
+
+    assert adl_trade.exit_reason == "auto_deleverage"
+    assert manual_trade.exit_reason == "manual"
+
+
+def test_the_desks_own_api_text_does_not_decide_the_reason() -> None:
+    hit = close(T0 + timedelta(hours=1), exit_price="60400", pnl="3").model_copy(
+        update={"text": "api"}
+    )
+    (trade,) = build_testnet_trades([entry(T0)], [hit]).trades
+    assert trade.exit_reason == "unknown"
+
+
+def test_a_close_inside_a_flatten_window_is_labelled_flatten() -> None:
+    opened = entry(T0)
+    flat = close(T0 + timedelta(hours=1), exit_price="60400", pnl="3")
+    audited = flat.closed_at + timedelta(seconds=20)  # the audit row is written after the closes
+
+    (inside,) = build_testnet_trades([opened], [flat], flatten_times=[audited]).trades
+    (outside,) = build_testnet_trades(
+        [opened], [flat], flatten_times=[flat.closed_at + timedelta(hours=1)]
+    ).trades
+
+    assert inside.exit_reason == "flatten"
+    assert outside.exit_reason == "unknown"
+
+
+def test_the_exit_reason_helpers_are_pure_and_recognise_gate_texts() -> None:
+    from desk.operations.domain.trade_ledger import classify_exchange_close_text
+
+    assert classify_exchange_close_text("liq-9") == "liquidation"
+    assert classify_exchange_close_text("auto_deleveraging") == "auto_deleverage"
+    assert classify_exchange_close_text("web") == "manual"
+    assert classify_exchange_close_text("app") == "manual"
+    assert classify_exchange_close_text("api") is None
+    assert classify_exchange_close_text("") is None

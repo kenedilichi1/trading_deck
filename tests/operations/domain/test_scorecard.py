@@ -125,3 +125,11 @@ def test_trades_needed_counts_down_to_the_minimum_track_record() -> None:
 
 def test_an_empty_ledger_has_no_scorecards() -> None:
     assert build_scorecards([], RULES) == ()
+
+
+def test_estimated_trades_are_counted_per_row() -> None:
+    (card,) = build_scorecards(
+        [row(0, "1", source="journal_estimate"), row(1, "1"), row(2, "-1", source="unpriced")],
+        RULES,
+    )
+    assert card.estimated_trades == 1

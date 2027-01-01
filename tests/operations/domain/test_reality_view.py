@@ -8,6 +8,7 @@ from desk.operations.domain.reality_view import (
     TradeReality,
     VenueMinimums,
     build_capital_curve,
+    curve_model_text,
     reprice_trade,
 )
 from desk.operations.domain.trade_ledger import LedgerTrade
@@ -82,9 +83,10 @@ def test_a_small_futures_trade_is_placeable_and_repriced_at_the_minimum_lot_step
     # round-trip fee per unit (0.0011 * 60000) over the 1000 risk per unit
     assert result.fee_share_of_r == pytest.approx(Decimal("0.066"), abs=Decimal("0.0001"))
     assert result.fee_gate_passes is True
-    # gross 0.2 less fees 0.00055 * (60000 + 61000) * 0.0002 = 0.01331 -> 0.18669 over 0.2 risk
-    assert result.pnl_usdt == pytest.approx(Decimal("0.18669"), abs=Decimal("0.00001"))
-    assert result.r_multiple == pytest.approx(Decimal("0.9334"), abs=Decimal("0.0002"))
+    # 5 bps slippage against us on both fills: (61000 * 0.9995 - 60000 * 1.0005) * 0.0002 = 0.1879
+    # less fees 0.00055 * (60000 + 61000) * 0.0002 = 0.01331 -> 0.17459 over 0.2 risk
+    assert result.pnl_usdt == pytest.approx(Decimal("0.17459"), abs=Decimal("0.00001"))
+    assert result.r_multiple == pytest.approx(Decimal("0.8730"), abs=Decimal("0.0002"))
 
 
 def test_a_trade_that_needs_more_than_the_max_risk_at_the_minimum_size_is_unplaceable() -> None:
@@ -138,14 +140,16 @@ def test_a_trade_without_an_exit_price_gets_no_pnl_but_keeps_placeability() -> N
     assert result.r_multiple is None
 
 
-def _reality(pnl: str | None, *, placeable: bool = True) -> TradeReality:
+def _reality(
+    pnl: str | None, *, placeable: bool = True, fee_gate_passes: bool = True
+) -> TradeReality:
     return TradeReality(
         placeable=placeable,
         reason=None if placeable else "too big",
         qty=Decimal("0.0002"),
         effective_risk_pct=Decimal("1"),
         fee_share_of_r=Decimal("0.1"),
-        fee_gate_passes=True,
+        fee_gate_passes=fee_gate_passes,
         pnl_usdt=None if pnl is None else Decimal(pnl),
         r_multiple=None,
     )
@@ -176,6 +180,8 @@ def test_the_curve_applies_placeable_trades_in_close_order_and_skips_the_rest() 
     assert curve.points[1].time == b.closed_at
     assert curve.trades_taken == 2
     assert curve.trades_skipped == 2
+    assert curve.skips.unplaceable == 1
+    assert curve.skips.unpriced == 1
     assert curve.stopped_at is None
 
 
@@ -197,3 +203,88 @@ def test_the_curve_stops_at_the_micro_drawdown_limit() -> None:
     assert curve.stopped_at == second.closed_at
     assert curve.trades_taken == 2
     assert curve.trades_skipped == 1
+    assert curve.skips.after_drawdown_stop == 1
+
+
+def test_a_trade_whose_fee_gate_fails_is_not_placed_on_the_curve() -> None:
+    ok = trade(at=T0)
+    gated = trade(at=T0 + timedelta(days=1))
+    curve = build_capital_curve(
+        [(ok, _reality("1")), (gated, _reality("5", fee_gate_passes=False))], RULES, start=T0
+    )
+
+    assert [p.equity_usdt for p in curve.points] == [Decimal("20"), Decimal("21")]
+    assert curve.skips.fee_gate == 1
+    assert curve.trades_skipped == 1
+
+
+def test_trades_opened_after_the_daily_loss_limit_is_hit_are_skipped_that_utc_day() -> None:
+    loser = trade(at=T0)  # opens Mon 08:00, closes 12:00, -1.3 >= 6% of 20 (1.2)
+    same_day = trade(at=T0 + timedelta(hours=6))  # opens Mon 14:00, after the limit
+    next_day = trade(at=T0 + timedelta(days=1))
+    curve = build_capital_curve(
+        [(loser, _reality("-1.3")), (same_day, _reality("1")), (next_day, _reality("0.5"))],
+        RULES,
+        start=T0,
+    )
+
+    assert [p.equity_usdt for p in curve.points] == [
+        Decimal("20"),
+        Decimal("18.7"),
+        Decimal("19.2"),
+    ]
+    assert curve.skips.after_daily_stop == 1
+    assert curve.trades_taken == 2
+
+
+def test_a_trade_opened_before_the_loss_is_realised_is_not_blocked_by_it() -> None:
+    loser = trade(at=T0)  # closes 12:00
+    concurrent = trade(at=T0 + timedelta(hours=2))  # opened 10:00, before the loss closed
+    curve = build_capital_curve(
+        [(loser, _reality("-1.3")), (concurrent, _reality("1"))], RULES, start=T0
+    )
+    assert curve.trades_taken == 2
+    assert curve.skips.after_daily_stop == 0
+
+
+def test_trades_after_the_weekly_loss_limit_are_skipped_until_monday_utc() -> None:
+    # 12% of 20 = 2.4; -1.0, -1.0, -0.5 on Mon-Wed never hit the 6% daily limit
+    days = [
+        (trade(at=T0), "-1.0"),
+        (trade(at=T0 + timedelta(days=1)), "-1.0"),
+        (trade(at=T0 + timedelta(days=2)), "-0.5"),
+        (trade(at=T0 + timedelta(days=3)), "2"),  # Thursday: after the weekly stop
+        (trade(at=T0 + timedelta(days=7)), "0.5"),  # next Monday 00:00 rolls the week
+    ]
+    curve = build_capital_curve([(t, _reality(p)) for t, p in days], RULES, start=T0)
+
+    assert curve.skips.after_weekly_stop == 1
+    assert curve.skips.after_daily_stop == 0
+    assert curve.trades_taken == 4
+    assert curve.points[-1].equity_usdt == Decimal("18.0")
+
+
+def test_a_trade_opened_the_next_week_at_monday_midnight_is_not_blocked() -> None:
+    sunday_loss = trade(at=T0 + timedelta(days=6, hours=-8))  # Sun 00:00 - opens, closes 04:00...
+    monday = trade(at=T0 + timedelta(days=7, hours=-8))  # opens Mon 00:00
+    curve = build_capital_curve(
+        [(sunday_loss, _reality("-2.5")), (monday, _reality("1"))], RULES, start=T0
+    )
+    assert curve.skips.after_weekly_stop == 0
+    assert curve.trades_taken == 2
+
+
+def test_the_curve_model_text_says_what_is_and_is_not_modelled() -> None:
+    text = curve_model_text(RULES)
+    assert "$20" in text
+    assert "daily and weekly loss stops" in text
+    assert "no concurrency or group-risk limits" in text
+
+
+def test_a_target_that_cannot_exist_makes_the_trade_unplaceable_not_an_error() -> None:
+    short = trade(entry="100", stop="300", exit_price="90").model_copy(update={"side": Side.SELL})
+
+    result = reprice_trade(short, BTC_PERP, RULES)
+
+    assert result.placeable is False
+    assert result.reason is not None and "target" in result.reason

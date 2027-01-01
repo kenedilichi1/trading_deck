@@ -1253,6 +1253,7 @@ def test_position_close_history_is_a_signed_read_only_get_and_parses_rows() -> N
                 pnl_fund="0",
                 max_size="10",
                 accum_size="10",
+                pnl_pnl="-10",
                 long_price="3100",  # a short closes with a buy: the exit
                 short_price="3000",  # the entry
             ),
@@ -1317,13 +1318,6 @@ def test_position_close_history_fails_closed_on_malformed_payload() -> None:
     )
     with pytest.raises(GateBrokerError):
         broker.position_close_history()
-    broker = GateBroker(
-        credentials=_creds(),
-        http_request=lambda m, u, h, d: [_close_row(long_price="not-a-number")],
-        clock=lambda: FIXED_NOW,
-    )
-    with pytest.raises(GateBrokerError):
-        broker.position_close_history()
 
 
 def test_position_close_history_skips_contracts_it_cannot_size() -> None:
@@ -1335,3 +1329,69 @@ def test_position_close_history_skips_contracts_it_cannot_size() -> None:
     )
     closes = broker.position_close_history()
     assert [c.symbol for c in closes] == ["BTCUSDT"]
+
+
+def _fetch(rows: list[dict[str, Any]]) -> Any:
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: rows if d and d["offset"] == 0 else [],
+        clock=lambda: FIXED_NOW,
+    )
+    return broker.fetch_position_close_history()
+
+
+def test_a_malformed_row_is_skipped_with_a_warning_and_the_rest_are_kept() -> None:
+    result = _fetch([_close_row(long_price="not-a-number"), _close_row(time=1_780_000_700)])
+
+    assert len(result.closes) == 1
+    assert len(result.warnings) == 1
+    assert "BTC_USDT" in result.warnings[0]
+
+
+def test_a_row_without_accum_size_is_skipped_not_sized_from_max_size() -> None:
+    row = _close_row(max_size="100")
+    del row["accum_size"]
+
+    result = _fetch([row, _close_row(accum_size="")])
+
+    assert result.closes == ()
+    assert len(result.warnings) == 2
+    assert all("accum_size" in w for w in result.warnings)
+
+
+def test_a_maker_rebate_keeps_its_sign() -> None:
+    (rebate,) = _fetch([_close_row(pnl_fee="0.30")]).closes
+    (fee,) = _fetch([_close_row(pnl_fee="-0.70")]).closes
+
+    assert rebate.fees_usdt == Decimal("-0.30")
+    assert fee.fees_usdt == Decimal("0.70")
+
+
+def test_price_pnl_is_parsed_and_a_consistent_row_is_not_suspect() -> None:
+    (ok,) = _fetch([_close_row()]).closes
+
+    assert ok.price_pnl_usdt == Decimal("10.00")
+    assert ok.price_mapping_suspect is False
+
+
+def test_swapped_price_fields_flag_the_record_instead_of_raising() -> None:
+    # The row says the long made +10 (pnl_pnl) but the mapped prices say it lost 10.
+    (suspect,) = _fetch([_close_row(long_price="61000.0", short_price="60000.0")]).closes
+
+    assert suspect.price_mapping_suspect is True
+
+
+def test_a_price_pnl_of_the_wrong_size_is_suspect() -> None:
+    (suspect,) = _fetch([_close_row(pnl_pnl="100")]).closes
+
+    assert suspect.price_mapping_suspect is True
+
+
+def test_a_row_without_price_pnl_cannot_be_checked_and_is_not_flagged() -> None:
+    row = _close_row()
+    del row["pnl_pnl"]
+
+    (close,) = _fetch([row]).closes
+
+    assert close.price_pnl_usdt is None
+    assert close.price_mapping_suspect is False

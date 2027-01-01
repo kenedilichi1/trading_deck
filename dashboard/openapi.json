@@ -4505,6 +4505,44 @@
         "title": "CurvePointView",
         "type": "object"
       },
+      "CurveSkippedView": {
+        "properties": {
+          "after_daily_stop": {
+            "title": "After Daily Stop",
+            "type": "integer"
+          },
+          "after_drawdown_stop": {
+            "title": "After Drawdown Stop",
+            "type": "integer"
+          },
+          "after_weekly_stop": {
+            "title": "After Weekly Stop",
+            "type": "integer"
+          },
+          "fee_gate": {
+            "title": "Fee Gate",
+            "type": "integer"
+          },
+          "unplaceable": {
+            "title": "Unplaceable",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unplaceable",
+          "fee_gate",
+          "unpriced",
+          "after_daily_stop",
+          "after_weekly_stop",
+          "after_drawdown_stop"
+        ],
+        "title": "CurveSkippedView",
+        "type": "object"
+      },
       "DashboardPreferences": {
         "properties": {
           "account_balance": {
@@ -6053,6 +6091,13 @@
           "trade_id": {
             "title": "Trade Id",
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -6076,6 +6121,7 @@
           "regime",
           "source",
           "close_records",
+          "warnings",
           "reality"
         ],
         "title": "LedgerTradeView",
@@ -8045,12 +8091,24 @@
             "title": "Capital Usdt",
             "type": "number"
           },
+          "curve_model": {
+            "title": "Curve Model",
+            "type": "string"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/ScorecardRowView"
             },
             "title": "Rows",
             "type": "array"
+          },
+          "unpriced_trades": {
+            "title": "Unpriced Trades",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
           },
           "warnings": {
             "items": {
@@ -8062,6 +8120,9 @@
         },
         "required": [
           "capital_usdt",
+          "curve_model",
+          "unresolved",
+          "unpriced_trades",
           "rows"
         ],
         "title": "ScorecardResponse",
@@ -8109,6 +8170,9 @@
             "title": "Curve",
             "type": "array"
           },
+          "curve_skipped": {
+            "$ref": "#/components/schemas/CurveSkippedView"
+          },
           "curve_start_usdt": {
             "title": "Curve Start Usdt",
             "type": "number"
@@ -8140,6 +8204,10 @@
             ],
             "title": "Desk",
             "type": "string"
+          },
+          "estimated_trades": {
+            "title": "Estimated Trades",
+            "type": "integer"
           },
           "expectancy_r": {
             "anyOf": [
@@ -8281,6 +8349,7 @@
           "strategy",
           "trades",
           "unpriced_trades",
+          "estimated_trades",
           "expectancy_r",
           "win_rate",
           "avg_win_r",
@@ -8301,6 +8370,7 @@
           "curve",
           "curve_trades_taken",
           "curve_trades_skipped",
+          "curve_skipped",
           "curve_stopped_at"
         ],
         "title": "ScorecardRowView",

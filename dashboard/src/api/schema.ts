@@ -2962,6 +2962,21 @@ export interface components {
              */
             time: string;
         };
+        /** CurveSkippedView */
+        CurveSkippedView: {
+            /** After Daily Stop */
+            after_daily_stop: number;
+            /** After Drawdown Stop */
+            after_drawdown_stop: number;
+            /** After Weekly Stop */
+            after_weekly_stop: number;
+            /** Fee Gate */
+            fee_gate: number;
+            /** Unplaceable */
+            unplaceable: number;
+            /** Unpriced */
+            unpriced: number;
+        };
         /** DashboardPreferences */
         DashboardPreferences: {
             /**
@@ -3562,6 +3577,8 @@ export interface components {
             symbol: string;
             /** Trade Id */
             trade_id: string;
+            /** Warnings */
+            warnings: string[];
         };
         /**
          * LimitGauge
@@ -4246,8 +4263,14 @@ export interface components {
         ScorecardResponse: {
             /** Capital Usdt */
             capital_usdt: number;
+            /** Curve Model */
+            curve_model: string;
             /** Rows */
             rows: components["schemas"]["ScorecardRowView"][];
+            /** Unpriced Trades */
+            unpriced_trades: number;
+            /** Unresolved */
+            unresolved: number;
             /** Warnings */
             warnings?: string[];
         };
@@ -4261,6 +4284,7 @@ export interface components {
             best_mfe_r: number | null;
             /** Curve */
             curve: components["schemas"]["CurvePointView"][];
+            curve_skipped: components["schemas"]["CurveSkippedView"];
             /** Curve Start Usdt */
             curve_start_usdt: number;
             /** Curve Stopped At */
@@ -4274,6 +4298,8 @@ export interface components {
              * @enum {string}
              */
             desk: "testnet" | "spot_paper";
+            /** Estimated Trades */
+            estimated_trades: number;
             /** Expectancy R */
             expectancy_r: number | null;
             /** Fee Share Of R */

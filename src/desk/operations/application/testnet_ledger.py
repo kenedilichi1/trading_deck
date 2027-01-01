@@ -8,16 +8,21 @@ How a trade is found:
   Its window runs to the next opening row on the same symbol: the desk holds one position per
   symbol, so a later open proves the earlier position is gone.
 - The exchange closes for the same symbol and side that fall in the window (and that were
-  opened at about the same time) are combined, oldest first, until they cover the opened
-  quantity. Each exchange close belongs to one trade only.
-- A `position_closed:` journal row by the same strategy names the exit reason. Without one, an
-  exit at (or through) the latest stop is a `stop`; anything else is `unknown`.
-- With no exchange data but a journal close row, the trade is estimated from the row.
+  opened at about the same time, neither before nor after the entry) are combined, oldest
+  first, until they cover the opened quantity. Each exchange close belongs to one trade only.
+  A matched quantity more than 5% off the opened quantity keeps the trade but warns.
+- The exit reason comes from, in order: an opening that was an emergency close, a liquidation
+  or auto-deleverage text on the exchange close, a `position_closed:` journal row by the same
+  strategy, a close inside a dashboard flatten window (from the audit log), a manual text on the
+  exchange close, then an exit at (or through) the latest stop of this trade (`stop`), else
+  `unknown`.
+- With no exchange data but a journal close row, the trade is estimated from the row, net of an
+  estimated round-trip fee.
 - With neither, the last open on a symbol is an open trade and an earlier one is `unresolved`.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -31,6 +36,7 @@ from desk.operations.domain.trade_ledger import (
     LedgerBuild,
     LedgerTrade,
     OpenTrade,
+    classify_exchange_close_text,
     classify_exit_reason,
 )
 from desk.trading.domain.position_close import PositionClose
@@ -41,6 +47,11 @@ _STOP_PREFIX: Final = "stop_tightened:"
 _OPEN_TOLERANCE: Final = timedelta(minutes=2)
 _STOP_BAND: Final = Decimal("0.15")  # an exit within 0.15 R of the stop (or beyond) is the stop
 _COVERED: Final = Decimal("0.999")
+_QTY_TOLERANCE: Final = Decimal("0.05")
+_DEFAULT_FEE_RATE: Final = Decimal("0.00055")  # the executor's default taker fee per side
+_FLATTEN_BEFORE: Final = timedelta(minutes=5)  # the audit row is written after the closes
+_FLATTEN_AFTER: Final = timedelta(minutes=1)
+_SWAPPED_WARNING: Final = "Gate price fields may be swapped; check the first testnet close."
 
 
 def _is_futures(entry: CryptoDecisionEntry) -> bool:
@@ -78,10 +89,14 @@ def _dedupe(entries: Iterable[CryptoDecisionEntry]) -> list[CryptoDecisionEntry]
 def _latest_stop(
     opening: CryptoDecisionEntry, rows: list[CryptoDecisionEntry], before: datetime
 ) -> Decimal:
+    """The stop in force at `before`: the last tightening of this trade (same strategy and side,
+    after the entry), else the initial stop."""
     stop = opening.stop_loss
     for row in rows:
         if (
-            row.time <= before
+            opening.time < row.time <= before
+            and row.strategy == opening.strategy
+            and row.side is opening.side
             and _reason_after(row, _STOP_PREFIX) is not None
             and row.stop_loss > 0
         ):
@@ -105,7 +120,9 @@ def _matching_closes(
             continue
         if window_end is not None and candidate.closed_at >= window_end:
             continue
-        if candidate.opened_at is not None and candidate.opened_at < opening.time - _OPEN_TOLERANCE:
+        if candidate.opened_at is not None and not (
+            opening.time - _OPEN_TOLERANCE <= candidate.opened_at <= opening.time + _OPEN_TOLERANCE
+        ):
             continue
         chosen.append((idx, candidate))
         covered += candidate.qty
@@ -115,10 +132,19 @@ def _matching_closes(
 
 
 def build_testnet_trades(
-    entries: Iterable[CryptoDecisionEntry], closes: Iterable[PositionClose]
+    entries: Iterable[CryptoDecisionEntry],
+    closes: Iterable[PositionClose],
+    *,
+    fee_rate_for: Callable[[str], Decimal] | None = None,
+    flatten_times: Sequence[datetime] = (),
 ) -> LedgerBuild:
+    """Rebuild the testnet trades. `fee_rate_for(symbol)` is the per-side taker fee used to
+    estimate a journal-only trade (the fee gate's model); `flatten_times` are the times of the
+    dashboard's emergency flattens, read from the audit log."""
+    rate_of = fee_rate_for if fee_rate_for is not None else (lambda _symbol: _DEFAULT_FEE_RATE)
     rows = _dedupe(entries)
-    exchange = sorted(set(closes), key=lambda c: (c.closed_at, c.symbol))
+    by_key = {c.natural_key: c for c in closes}  # a revised row replaces the earlier one
+    exchange = sorted(by_key.values(), key=lambda c: c.sort_key)
     openings_by_symbol: dict[str, list[CryptoDecisionEntry]] = defaultdict(list)
     management_by_symbol: dict[str, list[CryptoDecisionEntry]] = defaultdict(list)
     for row in rows:
@@ -155,11 +181,16 @@ def build_testnet_trades(
                 used.update(idx for idx, _ in matched)
                 trades.append(
                     _from_exchange(
-                        opening, [c for _, c in matched], close_row, management, flattened
+                        opening,
+                        [c for _, c in matched],
+                        close_row,
+                        management,
+                        flattened,
+                        flatten_times,
                     )
                 )
             elif close_row is not None:
-                trades.append(_from_journal(opening, close_row))
+                trades.append(_from_journal(opening, close_row, rate_of(opening.symbol)))
             elif flattened:
                 trades.append(_unpriced_flatten(opening))
             elif window_end is None:
@@ -179,21 +210,45 @@ def build_testnet_trades(
                 unresolved += 1
     trades.sort(key=lambda t: (t.opened_at, t.symbol))
     open_trades.sort(key=lambda t: (t.opened_at, t.symbol))
-    return LedgerBuild(trades=tuple(trades), open_trades=tuple(open_trades), unresolved=unresolved)
+    warnings = tuple(dict.fromkeys(w for t in trades for w in t.warnings if w == _SWAPPED_WARNING))
+    qty_warnings = tuple(
+        f"{t.symbol} {t.strategy}: {w}" for t in trades for w in t.warnings if w != _SWAPPED_WARNING
+    )
+    return LedgerBuild(
+        trades=tuple(trades),
+        open_trades=tuple(open_trades),
+        unresolved=unresolved,
+        warnings=(*warnings, *qty_warnings),
+    )
 
 
 def _exit_reason(
     opening: CryptoDecisionEntry,
+    closes: list[PositionClose],
     close_row: CryptoDecisionEntry | None,
     management: list[CryptoDecisionEntry],
     exit_price: Decimal,
     closed_at: datetime,
     flattened: bool,
+    flatten_times: Sequence[datetime],
 ) -> ExitReason:
     if flattened:
         return "flatten"
+    texts = [r for c in closes if (r := classify_exchange_close_text(c.text)) is not None]
+    if "liquidation" in texts:
+        return "liquidation"
+    if "auto_deleverage" in texts:
+        return "auto_deleverage"
     if close_row is not None:
         return classify_exit_reason(_reason_after(close_row, _CLOSE_PREFIX))
+    if any(
+        t - _FLATTEN_BEFORE <= c.closed_at <= t + _FLATTEN_AFTER
+        for c in closes
+        for t in flatten_times
+    ):
+        return "flatten"
+    if "manual" in texts:
+        return "manual"
     risk = abs(opening.entry_price - opening.stop_loss)
     stop = _latest_stop(opening, management, closed_at)
     if risk > 0 and opening.side.sign * (exit_price - stop) <= _STOP_BAND * risk:
@@ -207,6 +262,7 @@ def _from_exchange(
     close_row: CryptoDecisionEntry | None,
     management: list[CryptoDecisionEntry],
     flattened: bool,
+    flatten_times: Sequence[datetime],
 ) -> LedgerTrade:
     qty = sum((c.qty for c in closes), Decimal(0))
     entry_price = sum((c.entry_price * c.qty for c in closes), Decimal(0)) / qty
@@ -214,6 +270,14 @@ def _from_exchange(
     pnl = sum((c.pnl_usdt for c in closes), Decimal(0))
     fees = sum((c.fees_usdt for c in closes), Decimal(0))
     closed_at = max(c.closed_at for c in closes)
+    warnings: list[str] = []
+    if abs(qty - opening.qty) > opening.qty * _QTY_TOLERANCE:
+        warnings.append(
+            f"the matched exchange close quantity {qty} differs from the opened quantity "
+            f"{opening.qty}; check this trade"
+        )
+    if any(c.price_mapping_suspect for c in closes):
+        warnings.append(_SWAPPED_WARNING)
     return LedgerTrade(
         trade_id=opening.client_order_id,
         desk="testnet",
@@ -225,20 +289,29 @@ def _from_exchange(
         entry_price=entry_price,
         initial_stop=opening.stop_loss,
         exit_price=exit_price,
-        exit_reason=_exit_reason(opening, close_row, management, exit_price, closed_at, flattened),
+        exit_reason=_exit_reason(
+            opening, closes, close_row, management, exit_price, closed_at, flattened, flatten_times
+        ),
         qty=qty,
         fees_usdt=fees,
         pnl_usdt=pnl,
         r_multiple=_r_multiple(pnl, entry_price, opening.stop_loss, qty),
         source="exchange",
         close_records=len(closes),
+        warnings=tuple(warnings),
     )
 
 
-def _from_journal(opening: CryptoDecisionEntry, close_row: CryptoDecisionEntry) -> LedgerTrade:
+def _from_journal(
+    opening: CryptoDecisionEntry, close_row: CryptoDecisionEntry, fee_rate: Decimal
+) -> LedgerTrade:
+    """Estimate a trade the exchange history no longer holds. The exchange's R is net of fees, so
+    the estimate subtracts a round-trip fee (the same `fee * (entry + exit) * qty` model the
+    reality view uses) to stay comparable."""
     exit_price = close_row.entry_price
     qty = close_row.qty if close_row.qty > 0 else opening.qty
-    pnl = opening.side.sign * (exit_price - opening.entry_price) * qty
+    fees = fee_rate * (opening.entry_price + exit_price) * qty
+    pnl = opening.side.sign * (exit_price - opening.entry_price) * qty - fees
     return LedgerTrade(
         trade_id=opening.client_order_id,
         desk="testnet",
@@ -252,7 +325,7 @@ def _from_journal(opening: CryptoDecisionEntry, close_row: CryptoDecisionEntry) 
         exit_price=exit_price,
         exit_reason=classify_exit_reason(_reason_after(close_row, _CLOSE_PREFIX)),
         qty=qty,
-        fees_usdt=None,
+        fees_usdt=fees,
         pnl_usdt=pnl,
         r_multiple=_r_multiple(pnl, opening.entry_price, opening.stop_loss, qty),
         source="journal_estimate",

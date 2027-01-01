@@ -579,3 +579,8 @@ class SpotPaperBroker:
             self._save(updated)
             return self._snapshot_from_state(updated, prices)
         return snap
+
+    def read_snapshot(self, prices: Mapping[str, Decimal] | None = None) -> SpotPaperSnapshot:
+        """Like `snapshot`, but strictly read-only: it never writes the state file, so a reader
+        cannot race the runner that saves fills. A new peak is reported but not stored."""
+        return self._snapshot_from_state(self._load(), prices)

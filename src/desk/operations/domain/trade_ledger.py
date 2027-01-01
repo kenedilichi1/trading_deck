@@ -8,7 +8,17 @@ from desk.shared.domain.primitives import Side
 from desk.shared.domain.record import Record
 from desk.shared.domain.time import UtcDatetime
 
-ExitReason = Literal["target", "stop", "strategy_exit", "time", "flatten", "manual", "unknown"]
+ExitReason = Literal[
+    "target",
+    "stop",
+    "strategy_exit",
+    "time",
+    "flatten",
+    "manual",
+    "liquidation",
+    "auto_deleverage",
+    "unknown",
+]
 TradeSource = Literal["spot_paper", "exchange", "journal_estimate", "unpriced"]
 R_PLACES: Final = Decimal("0.0001")
 
@@ -35,6 +45,7 @@ class LedgerTrade(Record):
     regime: str | None = None
     source: TradeSource
     close_records: int = 1
+    warnings: tuple[str, ...] = ()
 
 
 class OpenTrade(Record):
@@ -52,6 +63,7 @@ class LedgerBuild(Record):
     trades: tuple[LedgerTrade, ...]
     open_trades: tuple[OpenTrade, ...]
     unresolved: int
+    warnings: tuple[str, ...] = ()
 
 
 _STOP_WORDS: Final = ("stop_loss", "stop_gap")
@@ -76,3 +88,17 @@ def classify_exit_reason(text: str | None) -> ExitReason:
     if any(word in reason for word in _FLATTEN_WORDS):
         return "flatten"
     return "strategy_exit"
+
+
+def classify_exchange_close_text(text: str | None) -> ExitReason | None:
+    """Read Gate's `PositionClose.text`. Only a liquidation (`liq-...`), an auto-deleverage
+    (`auto_deleveraging`) or a close from the exchange's own web or app (`web`, `app`) says
+    anything; `api` is what the desk's own stops and closes carry, so it decides nothing."""
+    value = (text or "").strip().lower()
+    if value.startswith("liq"):
+        return "liquidation"
+    if value.startswith(("auto_deleverag", "adl")):
+        return "auto_deleverage"
+    if value in ("web", "app") or value.startswith(("web-", "app-")):
+        return "manual"
+    return None

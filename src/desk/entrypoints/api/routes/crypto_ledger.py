@@ -6,59 +6,28 @@ and the exchange's position-close history), so a restart or a repeated read can 
 a trade. The close history is also merged into `runtime/gate_position_closes.jsonl`, because the
 exchange only keeps a limited history."""
 
-from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Final, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
-from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
+from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
 from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
-from desk.operations.application.testnet_ledger import build_testnet_trades
 from desk.operations.domain.crypto_autopilot import AutopilotDesk
 from desk.operations.domain.reality_view import (
-    RealityRules,
+    CurveSkips,
     TradeReality,
-    VenueMinimums,
-    reprice_trade,
+    curve_model_text,
 )
 from desk.operations.domain.scorecard import StrategyScorecard, build_scorecards
-from desk.operations.domain.trade_ledger import (
-    LedgerBuild,
-    LedgerTrade,
-    OpenTrade,
-    classify_exit_reason,
-)
-from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
-from desk.operations.infrastructure.position_close_store import JsonlPositionCloseStore
-from desk.risk.domain.crypto_policy import CryptoMicroMode, CryptoRealityView, CryptoRiskPolicy
-from desk.risk.infrastructure.crypto_policy_file import CryptoRiskPolicyError
+from desk.operations.domain.trade_ledger import LedgerTrade, OpenTrade
+from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.shared.domain.primitives import Side
-from desk.trading.domain.position_close import PositionClose
-from desk.trading.infrastructure.gateio_broker import (
-    GateBroker,
-    GateBrokerError,
-    GateCredentials,
-)
-from desk.trading.infrastructure.spot_paper_broker import (
-    SpotPaperBroker,
-    SpotPaperClosedTrade,
-    SpotPaperError,
-)
-
-_CLOSE_CACHE_TTL: Final = timedelta(seconds=60)
-_MINIMUMS_TTL: Final = timedelta(hours=1)
-_FALLBACK_TTL: Final = timedelta(minutes=5)
-_PERP_FEE_RATE: Final = Decimal("0.00055")  # the executor's default taker fee per side
-_SPOT_FALLBACK_FEE_RATE: Final = Decimal("0.002")
-_SPOT_FALLBACK_MIN_QUOTE: Final = Decimal("3")
-_GENERIC_MINIMUMS: Final = VenueMinimums(
-    min_qty=Decimal(1), qty_step=Decimal(1), fee_rate=_PERP_FEE_RATE
-)
+from desk.trading.infrastructure.gateio_broker import GateBroker, GateCredentials
 
 
 class TradeRealityView(BaseModel):
@@ -94,6 +63,7 @@ class LedgerTradeView(BaseModel):
     regime: str | None
     source: str
     close_records: int
+    warnings: list[str]
     reality: TradeRealityView
 
 
@@ -121,11 +91,21 @@ class CurvePointView(BaseModel):
     equity_usdt: float
 
 
+class CurveSkippedView(BaseModel):
+    unplaceable: int
+    fee_gate: int
+    unpriced: int
+    after_daily_stop: int
+    after_weekly_stop: int
+    after_drawdown_stop: int
+
+
 class ScorecardRowView(BaseModel):
     desk: AutopilotDesk
     strategy: str
     trades: int
     unpriced_trades: int
+    estimated_trades: int
     expectancy_r: float | None
     win_rate: float | None
     avg_win_r: float | None
@@ -146,38 +126,17 @@ class ScorecardRowView(BaseModel):
     curve: list[CurvePointView]
     curve_trades_taken: int
     curve_trades_skipped: int
+    curve_skipped: CurveSkippedView
     curve_stopped_at: datetime | None
 
 
 class ScorecardResponse(BaseModel):
     capital_usdt: float
+    curve_model: str
+    unresolved: int
+    unpriced_trades: int
     rows: list[ScorecardRowView]
     warnings: list[str] = Field(default_factory=list)
-
-
-def spot_trade_to_ledger(trade: SpotPaperClosedTrade) -> LedgerTrade:
-    """Map a closed spot paper trade (long-only) onto a ledger record."""
-    return LedgerTrade(
-        trade_id=trade.position_id,
-        desk="spot_paper",
-        strategy=trade.strategy,
-        symbol=trade.symbol,
-        side=Side.BUY,
-        opened_at=trade.opened_at,
-        closed_at=trade.closed_at,
-        entry_price=trade.entry_price,
-        initial_stop=trade.stop_loss,
-        exit_price=trade.exit_price,
-        exit_reason=classify_exit_reason(trade.exit_reason),
-        qty=trade.qty,
-        take_profit=trade.take_profit,
-        fees_usdt=trade.fees_usdt,
-        pnl_usdt=trade.net_pnl_usdt,
-        r_multiple=trade.r_multiple,
-        mfe_r=trade.mfe_r,
-        mae_r=trade.mae_r,
-        source="spot_paper",
-    )
 
 
 def _f(value: Decimal | None) -> float | None:
@@ -188,7 +147,9 @@ def _side(side: Side) -> Literal["buy", "sell"]:
     return "buy" if side is Side.BUY else "sell"
 
 
-def _trade_view(trade: LedgerTrade, reality: TradeReality, rules: RealityRules) -> LedgerTradeView:
+def _trade_view(
+    trade: LedgerTrade, reality: TradeReality, capital_usdt: Decimal
+) -> LedgerTradeView:
     return LedgerTradeView(
         trade_id=trade.trade_id,
         desk=trade.desk,
@@ -210,8 +171,9 @@ def _trade_view(trade: LedgerTrade, reality: TradeReality, rules: RealityRules) 
         regime=trade.regime,
         source=trade.source,
         close_records=trade.close_records,
+        warnings=list(trade.warnings),
         reality=TradeRealityView(
-            capital_usdt=float(rules.capital_usdt),
+            capital_usdt=float(capital_usdt),
             placeable=reality.placeable,
             reason=reality.reason,
             qty=None if reality.qty is None else str(reality.qty),
@@ -237,6 +199,10 @@ def _open_view(trade: OpenTrade) -> OpenTradeView:
     )
 
 
+def _skips_view(skips: CurveSkips) -> CurveSkippedView:
+    return CurveSkippedView(**skips.model_dump())
+
+
 def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
     stats = card.stats
     return ScorecardRowView(
@@ -244,6 +210,7 @@ def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
         strategy=card.strategy,
         trades=card.trades,
         unpriced_trades=card.unpriced_trades,
+        estimated_trades=card.estimated_trades,
         expectancy_r=stats.expectancy_r,
         win_rate=stats.win_rate,
         avg_win_r=stats.avg_win_r,
@@ -266,6 +233,7 @@ def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
         ],
         curve_trades_taken=card.curve.trades_taken,
         curve_trades_skipped=card.curve.trades_skipped,
+        curve_skipped=_skips_view(card.curve.skips),
         curve_stopped_at=card.curve.stopped_at,
     )
 
@@ -274,6 +242,7 @@ def crypto_ledger_router(
     *,
     crypto_journal_path: Path,
     runtime_dir: Path,
+    audit_path: Path,
     clock: Callable[[], datetime],
     crypto_policy_loader: Callable[[], CryptoRiskPolicy],
     gateio_factory: Callable[[], GatePublicMarketData],
@@ -281,161 +250,16 @@ def crypto_ledger_router(
     env_path: Path,
 ) -> APIRouter:
     router = APIRouter()
-    journal = JsonlCryptoDecisionJournal(crypto_journal_path)
-    close_store = JsonlPositionCloseStore(runtime_dir / "gate_position_closes.jsonl")
-    spot_state_path = runtime_dir / "spot_paper_state.json"
-    close_cache: dict[str, tuple[datetime, tuple[PositionClose, ...]]] = {}
-    minimums_cache: dict[str, tuple[datetime, VenueMinimums]] = {}
-
-    def policy_or_none(warnings: list[str]) -> CryptoRiskPolicy | None:
-        try:
-            return crypto_policy_loader()
-        except CryptoRiskPolicyError as exc:
-            warnings.append(f"The crypto risk policy could not be read ({exc}); using defaults.")
-            return None
-
-    def exchange_closes(
-        policy: CryptoRiskPolicy | None, warnings: list[str]
-    ) -> tuple[PositionClose, ...]:
-        """Closes from the exchange (merged into the store), or what the store already holds."""
-        now = clock()
-        cached = close_cache.get("closes")
-        if cached is not None and now - cached[0] < _CLOSE_CACHE_TTL:
-            return cached[1]
-        stored = close_store.read_all()
-        if policy is None or policy.account_mode == "live":
-            warnings.append("Exchange close history was not fetched (not in testnet mode).")
-            return stored
-        env = read_dotenv(env_path)
-        api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
-        api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
-        if not api_key or not api_secret:
-            warnings.append(
-                "Exchange close history was not fetched: no Gate.io testnet credentials in .env."
-            )
-            return stored
-        creds = GateCredentials(api_key=api_key, api_secret=api_secret)
-        broker = (
-            gateio_preflight_factory(creds)
-            if gateio_preflight_factory is not None
-            else GateBroker(account_mode="testnet", credentials=creds, timeout=10.0)
-        )
-        if broker.account_mode == "live":
-            warnings.append("Exchange close history was not fetched (broker is in live mode).")
-            return stored
-        try:
-            merged = close_store.merge(broker.position_close_history())
-        except (GateBrokerError, OSError) as exc:
-            warnings.append(
-                "Exchange close history could not be fetched; using stored closes and the "
-                f"journal only ({scrub_credentials(str(exc), api_secret, api_key)})."
-            )
-            return stored
-        close_cache["closes"] = (now, merged)
-        return merged
-
-    def spot_ledger(warnings: list[str]) -> tuple[list[LedgerTrade], list[OpenTrade]]:
-        if not spot_state_path.exists():
-            return [], []
-        try:
-            snap = SpotPaperBroker(spot_state_path).snapshot()
-        except SpotPaperError as exc:
-            warnings.append(f"Spot paper state could not be read: {exc}")
-            return [], []
-        opens = [
-            OpenTrade(
-                desk="spot_paper",
-                strategy=pos.strategy,
-                symbol=pos.symbol,
-                side=Side.BUY,
-                opened_at=pos.opened_at,
-                entry_price=pos.entry_price,
-                initial_stop=pos.stop_loss,
-                qty=pos.qty,
-            )
-            for pos in snap.positions
-        ]
-        return [spot_trade_to_ledger(t) for t in snap.closed_trades], opens
-
-    def load(policy: CryptoRiskPolicy | None, warnings: list[str]) -> LedgerBuild:
-        testnet = build_testnet_trades(journal.read_all(), exchange_closes(policy, warnings))
-        spot_trades, spot_opens = spot_ledger(warnings)
-        return LedgerBuild(
-            trades=(*testnet.trades, *spot_trades),
-            open_trades=(*testnet.open_trades, *spot_opens),
-            unresolved=testnet.unresolved,
-        )
-
-    def reality_rules(policy: CryptoRiskPolicy | None) -> RealityRules:
-        micro = policy.micro_mode if policy is not None else CryptoMicroMode()
-        view = policy.reality_view if policy is not None else CryptoRealityView()
-        return RealityRules(
-            capital_usdt=view.capital_usdt,
-            base_risk_pct=micro.base_risk_pct,
-            max_risk_pct=micro.max_risk_pct,
-            min_fee_multiple=micro.min_fee_multiple,
-            min_reward_risk=micro.min_reward_risk,
-            max_drawdown_pct=micro.max_drawdown_pct,
-        )
-
-    def minimums_for(
-        symbol: str, policy: CryptoRiskPolicy | None, warnings: list[str]
-    ) -> VenueMinimums:
-        now = clock()
-        cached = minimums_cache.get(symbol)
-        if cached is not None and now < cached[0]:
-            return cached[1]
-        inst = CRYPTO_INSTRUMENTS.get(symbol)
-        if inst is None or inst.min_qty is None or inst.qty_step is None:
-            return _GENERIC_MINIMUMS
-        spot = inst.market_kind == "crypto_spot"
-        try:
-            client = gateio_factory()
-            if spot:
-                rules = client.fetch_spot_pair_rules(symbol)
-                found = VenueMinimums(
-                    min_qty=rules.min_base_amount,
-                    qty_step=Decimal(1).scaleb(-rules.amount_precision),
-                    min_notional_usdt=rules.min_quote_amount,
-                    fee_rate=rules.fee_rate,
-                )
-            else:
-                spec = client.fetch_futures_contract_spec(symbol)
-                found = VenueMinimums(
-                    min_qty=spec.min_qty,
-                    qty_step=spec.quanto_multiplier,
-                    fee_rate=_PERP_FEE_RATE,
-                    max_leverage=(
-                        policy.leverage.max_leverage if policy is not None else Decimal(1)
-                    ),
-                )
-            minimums_cache[symbol] = (now + _MINIMUMS_TTL, found)
-            return found
-        except Exception as exc:
-            warnings.append(
-                f"{symbol}: exchange order minimums unavailable ({exc}); using default minimums."
-            )
-            fallback = VenueMinimums(
-                min_qty=inst.min_qty,
-                qty_step=inst.qty_step,
-                min_notional_usdt=_SPOT_FALLBACK_MIN_QUOTE if spot else Decimal(0),
-                fee_rate=_SPOT_FALLBACK_FEE_RATE if spot else _PERP_FEE_RATE,
-                max_leverage=(
-                    Decimal(1) if spot or policy is None else policy.leverage.max_leverage
-                ),
-            )
-            minimums_cache[symbol] = (now + _FALLBACK_TTL, fallback)
-            return fallback
-
-    def priced(
-        trades: Sequence[LedgerTrade],
-        policy: CryptoRiskPolicy | None,
-        rules: RealityRules,
-        warnings: list[str],
-    ) -> list[tuple[LedgerTrade, TradeReality]]:
-        return [
-            (t, reprice_trade(t, minimums_for(t.symbol, policy, warnings), rules)) for t in trades
-        ]
+    service = CryptoLedgerService(
+        crypto_journal_path=crypto_journal_path,
+        runtime_dir=runtime_dir,
+        audit_path=audit_path,
+        clock=clock,
+        crypto_policy_loader=crypto_policy_loader,
+        gateio_factory=gateio_factory,
+        gateio_preflight_factory=gateio_preflight_factory,
+        env_path=env_path,
+    )
 
     def unique(warnings: list[str]) -> list[str]:
         return list(dict.fromkeys(warnings))
@@ -449,22 +273,22 @@ def crypto_ledger_router(
         """Round-trip trades of both desks, newest first, each re-priced on the reference
         capital (the $20 reality view). Open positions are listed apart, not as trades."""
         warnings: list[str] = []
-        policy = policy_or_none(warnings)
-        rules = reality_rules(policy)
-        build = load(policy, warnings)
+        policy = service.policy(warnings)
+        rules = service.rules(policy)
+        build = service.load(policy, warnings)
 
         def keep(d: AutopilotDesk, strat: str) -> bool:
             return (desk is None or d == desk) and (strategy is None or strat == strategy)
 
         trades = sorted(
             (t for t in build.trades if keep(t.desk, t.strategy)),
-            key=lambda t: t.closed_at,
+            key=lambda t: (t.closed_at, t.symbol, t.side.value, t.opened_at),
             reverse=True,
         )
-        shown = priced(trades[:limit], policy, rules, warnings)
+        shown = service.price(trades[:limit], policy, rules, warnings)
         return LedgerResponse(
             count=len(trades),
-            trades=[_trade_view(t, r, rules) for t, r in shown],
+            trades=[_trade_view(t, r, rules.capital_usdt) for t, r in shown],
             open_trades=[_open_view(o) for o in build.open_trades if keep(o.desk, o.strategy)],
             unresolved=build.unresolved,
             warnings=unique(warnings),
@@ -475,13 +299,16 @@ def crypto_ledger_router(
         """One row per (desk, strategy): the statistics in R, the fee share, the share of
         trades placeable on the reference capital, and the curve of that small account."""
         warnings: list[str] = []
-        policy = policy_or_none(warnings)
-        rules = reality_rules(policy)
-        build = load(policy, warnings)
+        policy = service.policy(warnings)
+        rules = service.rules(policy)
+        build = service.load(policy, warnings)
         trades = [t for t in build.trades if desk is None or t.desk == desk]
-        cards = build_scorecards(priced(trades, policy, rules, warnings), rules)
+        cards = build_scorecards(service.price(trades, policy, rules, warnings), rules)
         return ScorecardResponse(
             capital_usdt=float(rules.capital_usdt),
+            curve_model=curve_model_text(rules),
+            unresolved=build.unresolved if desk in (None, "testnet") else 0,
+            unpriced_trades=sum(c.unpriced_trades for c in cards),
             rows=[_scorecard_view(c) for c in cards],
             warnings=unique(warnings),
         )
