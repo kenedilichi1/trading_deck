@@ -93,3 +93,26 @@ A lane runs only on the symbols its strategy file lists in `pairs`, so the lane 
 ## 5. Execution
 
 Branch `feat/m10-crypto-autopilot`; `backend` (test-first) → `frontend` (test-first) → `risk-officer` audit → `reviewer` audit → full checks → PR → merge when CI is green.
+
+## 6. Follow-up: separate desk controls and position ownership (owner request, 2027-01-01)
+
+### Separate Start/Stop per desk
+
+- Two independent autopilots: **Gate.io Futures Testnet** and **Spot Paper**. Each has its own **Start** and **Stop** buttons, state, counters, lanes and halt reason, and one can run while the other is stopped.
+- Each Start dialog lists that desk's strategies as checkboxes, all ticked by default, so the owner runs any subset.
+- API: `GET /api/crypto/autopilot` returns `{testnet, spot_paper}`; `POST /api/crypto/autopilot/{desk}/start` takes `{strategies: [...]}`; `POST /api/crypto/autopilot/{desk}/stop`.
+- The kill switches still stop both. The testnet desk needs `account_mode: testnet` and a passing preflight; neither desk runs in live mode.
+
+### One owner per open position
+
+Two strategies on the same coin used to act on one shared position: strategy B's exits and trailing stop could close or move strategy A's trade.
+
+- The strategy that opened a position **owns** it until it closes. Only the owner runs exits and stop tightening on it.
+- While a coin has an open position, other strategies on that coin **skip new entries**. Each skip is journaled with the reason (`position_held_by:<strategy>`).
+- Once the position closes, any strategy on that coin may enter again.
+- **An open position with no known owner** (opened outside the desk, or its journal entry is missing) is left alone: no strategy manages it, no strategy enters, and its exchange or paper stop-loss stays in place. The skip reason says so.
+- **Finding the owner:** spot paper positions already carry `strategy`. A testnet futures position's owner is the strategy of the most recent opening fill for that symbol in the crypto journal.
+
+**Why not the other two options**
+- *One strategy per coin* throws away the learning data from three of the four spot strategies.
+- *Tagging and letting each strategy hold its own position* breaks on Gate.io futures, which nets one position per contract. On spot it would stack exposure on one coin within a $20 budget.
