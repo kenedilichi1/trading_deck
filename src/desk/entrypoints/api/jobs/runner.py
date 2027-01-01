@@ -23,6 +23,7 @@ from desk.entrypoints.api.jobs.models import (
     CryptoFundingCaptureJob,
     CryptoFundingCaptureJobResult,
     CryptoRunStepJob,
+    CryptoRunStepParams,
     CryptoRunStepResult,
     CryptoValidateJob,
     CryptoValidateJobResult,
@@ -71,10 +72,16 @@ from desk.market_data.infrastructure.gateio_public import (
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.crypto_executor import (
     CryptoDecisionEntry,
+    CryptoDecisionOutcome,
     CryptoExecutor,
     CryptoSignal,
 )
 from desk.operations.application.crypto_runner import CryptoLiveRunner
+from desk.operations.application.position_ownership import (
+    has_loss_side_stop,
+    ownership_skip_reason,
+    position_owner_entry,
+)
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.operations.infrastructure.crypto_risk_book_store import (
     CryptoRiskBookStoreError,
@@ -987,31 +994,61 @@ class DeskJobRunner:
             None,
         )
         if existing_pos is not None:
-            entry_outcomes = ("filled",) if p.execution_mode == "testnet" else ("dry_run", "filled")
-            management_prefixes = (
-                "position_closed:",
-                "dry_run_close:",
-                "stop_tightened:",
-                "dry_run_stop_tightened:",
+            entry_outcomes: tuple[CryptoDecisionOutcome, ...] = (
+                ("filled",) if p.execution_mode == "testnet" else ("dry_run", "filled")
             )
-            entry_record = next(
-                (
-                    entry
-                    for entry in raw_journal.read_all()
-                    if entry.strategy == spec.name
-                    and entry.symbol == p.symbol
-                    and entry.side is existing_pos.side
-                    and entry.outcome in entry_outcomes
-                    and not any(r.startswith(management_prefixes) for r in entry.reasons)
-                ),
-                None,
+            # One owner per open position: the strategy of the newest opening fill manages it.
+            # Everyone else (or nobody, when no fill is on record) leaves it alone.
+            entry_record = position_owner_entry(
+                raw_journal.read_all(),
+                symbol=p.symbol,
+                side=existing_pos.side,
+                outcomes=entry_outcomes,
             )
-            if entry_record is not None:
-                entry_ts = pd.Timestamp(entry_record.time)
-                entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
-                entry_idx = min(entry_idx, len(closed_bars) - 1)
-            else:
-                entry_idx = len(closed_bars) - 1
+            owner = entry_record.strategy if entry_record is not None else None
+            skip_reason = ownership_skip_reason(owner, spec.name)
+            if skip_reason is not None:
+                # Nobody here may manage this position, so one without a stop-loss on its
+                # losing side would sit unprotected: fail closed (the owner flattens it from
+                # Safety, then resumes).
+                reasons = [skip_reason]
+                stop_missing = not has_loss_side_stop(
+                    existing_pos.side, existing_pos.avg_price, existing_pos.stop_loss
+                )
+                if stop_missing:
+                    engage_crypto_kill(
+                        f"{p.symbol} position has no verified stop-loss and no strategy here may "
+                        "manage it; use Safety → Flatten, then Resume Crypto",
+                        now,
+                    )
+                    reasons.insert(0, "position_stop_missing")
+                step_res = live_runner.step((), book, run_prefix=run_prefix)
+                if step_res.halt_reason:
+                    reasons.insert(0, step_res.halt_reason)
+                return _skip_behind_position_owner(
+                    reporter=reporter,
+                    raw_journal=raw_journal,
+                    journal=scrubbing_journal,
+                    session=session,
+                    params=p,
+                    spec_name=spec.name,
+                    timeframe=tf,
+                    closed_bars=closed_bars,
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=equity_dec,
+                    now=now,
+                    client_order_id=deterministic_cid,
+                    owner=owner,
+                    skip_reason=skip_reason,
+                    reasons=reasons,
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    kill_engaged=stop_missing,
+                )
+            assert entry_record is not None  # past the ownership gate the owner is known
+            entry_ts = pd.Timestamp(entry_record.time)
+            entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
+            entry_idx = min(entry_idx, len(closed_bars) - 1)
 
             since_entry = closed_bars.iloc[max(0, entry_idx) :]
             best_price = (
@@ -1021,7 +1058,7 @@ class DeskJobRunner:
             )
             init_stop = (
                 float(entry_record.stop_loss)
-                if entry_record is not None and entry_record.stop_loss > 0
+                if entry_record.stop_loss > 0
                 else (
                     float(existing_pos.stop_loss)
                     if existing_pos.stop_loss is not None
@@ -1777,6 +1814,31 @@ class DeskJobRunner:
         # 2. If a spot paper position is already open for this symbol, manage or hold it
         existing_pos = next((pos for pos in paper_snap.positions if pos.symbol == p.symbol), None)
         if existing_pos is not None:
+            skip_reason = ownership_skip_reason(existing_pos.strategy, spec_name)
+            if skip_reason is not None:
+                reasons = [skip_reason]
+                if halt_reason:
+                    reasons.insert(0, halt_reason)
+                return _skip_behind_position_owner(
+                    reporter=reporter,
+                    raw_journal=raw_journal,
+                    journal=scrubbing_journal,
+                    session=session,
+                    params=p,
+                    spec_name=spec_name,
+                    timeframe=tf,
+                    closed_bars=closed_bars,
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=equity_dec,
+                    now=now,
+                    client_order_id=deterministic_cid,
+                    owner=existing_pos.strategy,
+                    skip_reason=skip_reason,
+                    reasons=reasons,
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    kill_engaged=False,
+                )
             entry_ts = pd.Timestamp(existing_pos.opened_at)
             entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
             entry_idx = max(0, min(entry_idx, len(closed_bars) - 1))
@@ -2441,6 +2503,108 @@ class _ScrubbingCryptoJournal:
             }
         )
         self._inner.record(scrubbed)
+
+
+def _skip_behind_position_owner(
+    *,
+    reporter: Reporter,
+    raw_journal: JsonlCryptoDecisionJournal,
+    journal: _ScrubbingCryptoJournal,
+    session: StrategySession,
+    params: CryptoRunStepParams,
+    spec_name: str,
+    timeframe: Timeframe,
+    closed_bars: pd.DataFrame,
+    last_closed_bar_time: datetime,
+    equity_usdt: Decimal,
+    now: datetime,
+    client_order_id: str,
+    owner: str | None,
+    skip_reason: str,
+    reasons: list[str],
+    halted: bool,
+    halt_reason: str | None,
+    kill_engaged: bool,
+) -> JobOutcome:
+    """A strategy that does not own the coin's open position leaves it alone and places nothing.
+
+    It still evaluates its entry signal as if flat. Only when it would have entered does it
+    journal (Rule 10) one `rejected` row (the outcome type has no neutral value) carrying the
+    proposed entry and stop, the signal's bull case and a bear case naming the owner. No signal,
+    no row, exactly like a flat run. One row per bar: a re-run, or a later halt, adds none."""
+    symbol = params.symbol
+    inst = CRYPTO_INSTRUMENTS[symbol]
+    decision = session.on_bar_close(closed_bars, position=None, state=SessionState())
+    entry = decision.entry
+    if not decision.warming_up and entry is not None:
+        quant = Decimal(10) ** -inst.digits
+        raw_close = float(closed_bars["bid_close"].iloc[-1])
+        raw_stop = entry.stop_for(raw_close) if math.isfinite(raw_close) and raw_close > 0 else 0.0
+        entry_dec = Decimal(str(raw_close)).quantize(quant) if raw_close > 0 else Decimal(0)
+        stop_valid = math.isfinite(raw_stop) and raw_stop > 0
+        stop_dec = Decimal(str(raw_stop)).quantize(quant) if stop_valid else Decimal(0)
+        enterable = (
+            entry_dec > 0
+            and stop_valid
+            and entry.side.sign * (entry_dec - stop_dec) > 0
+            and not (inst.market_kind == "crypto_spot" and entry.side is Side.SELL)
+        )
+        already_journaled = any(
+            row.strategy == spec_name
+            and row.symbol == symbol
+            and row.client_order_id == client_order_id
+            and row.outcome == "rejected"
+            and skip_reason in row.reasons
+            for row in raw_journal.read_all()
+        )
+        if enterable and not already_journaled:
+            held = f"held by {owner}" if owner else "held by an unknown owner"
+            journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=symbol,
+                    side=entry.side,
+                    client_order_id=client_order_id,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=(
+                        f"{spec_name} {entry.side.value} signal on {symbol} {timeframe} "
+                        f"bar close {last_closed_bar_time.isoformat()}"
+                    ),
+                    bear_case=(
+                        f"No entry placed: {symbol} is {held}, and only its owner manages it"
+                    ),
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=halted or kill_engaged,
+                )
+            )
+    reporter.log(
+        f"{spec_name} on {symbol} {timeframe} ({params.execution_mode}): {skip_reason}; skipping"
+    )
+    reporter.progress(1.0)
+    return JobOutcome(
+        CryptoRunStepResult(
+            strategy=spec_name,
+            symbol=symbol,
+            timeframe=str(timeframe),
+            execution_mode=params.execution_mode,
+            bars_source=params.bars_source,
+            bars_evaluated=len(closed_bars),
+            last_closed_bar_time=last_closed_bar_time,
+            equity_usdt=str(equity_usdt),
+            halted=halted,
+            halt_reason=halt_reason,
+            warming_up=False,
+            position_action="none",
+            signal_found=False,
+            reasons=reasons,
+            kill_switch_triggered=kill_engaged,
+        ),
+        None,
+    )
 
 
 def _deterministic_client_order_id(strategy: str, symbol: str, bar_time: datetime) -> str:

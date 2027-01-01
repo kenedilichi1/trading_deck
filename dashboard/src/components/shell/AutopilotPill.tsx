@@ -1,21 +1,29 @@
 import { Badge } from "@mantine/core";
 import { useCryptoAutopilot } from "@/features/crypto/hooks/useCryptoAutopilot";
-import { autopilotStateView } from "@/features/crypto/utils/autopilot";
+import { pillLabel } from "@/features/crypto/utils/autopilot";
 
-/** Top-bar status of the crypto autopilot; only rendered in the Crypto scope. */
+/** Top-bar status of both crypto autopilot desks; only rendered in the Crypto scope. */
 export function AutopilotPill() {
-  const { status } = useCryptoAutopilot();
-  if (!status) return null;
-  const view = autopilotStateView(status.state);
+  const { desks } = useCryptoAutopilot();
+  if (!desks) return null;
+  const all = [desks.testnet, desks.spot_paper];
+  const reasons = all
+    .filter((d) => d.state === "halted" && d.halt_reason)
+    .map((d) => d.halt_reason);
+  const anyHalted = all.some((d) => d.state === "halted");
+  const anyRunning = all.some(
+    (d) => d.state === "running" || d.state === "starting",
+  );
+  const color = anyHalted ? "red" : anyRunning ? "teal" : "gray";
   return (
     <Badge
       data-testid="autopilot-pill"
-      color={view.color}
+      color={color}
       variant="light"
-      title={status.halt_reason ?? undefined}
+      title={reasons.length > 0 ? reasons.join(" | ") : undefined}
       style={{ whiteSpace: "nowrap" }}
     >
-      Autopilot: {view.label}
+      {pillLabel(desks)}
     </Badge>
   );
 }

@@ -1,6 +1,8 @@
 import type {
-  AutopilotLaneStatus,
+  AutopilotDesk,
   AutopilotState,
+  CryptoAutopilotCatalogue,
+  CryptoAutopilotDesks,
 } from "@/types/crypto";
 
 /** Time left until `nextRunAt` ("1h 05m 15s", "5m 15s", "9s"), "due now" once past, "—" if unknown. */
@@ -22,24 +24,15 @@ export function countdownLabel(
   return `${s}s`;
 }
 
-export interface LaneGroup {
-  title: "Testnet" | "Spot Paper";
-  lanes: AutopilotLaneStatus[];
+export function deskTitle(desk: AutopilotDesk): string {
+  return desk === "testnet" ? "Gate.io Futures Testnet" : "Spot Paper";
 }
 
-/** Lanes grouped by how they execute; empty groups are left out. */
-export function groupLanes(lanes: AutopilotLaneStatus[]): LaneGroup[] {
-  const groups: LaneGroup[] = [
-    {
-      title: "Testnet",
-      lanes: lanes.filter((l) => l.lane.execution_mode === "testnet"),
-    },
-    {
-      title: "Spot Paper",
-      lanes: lanes.filter((l) => l.lane.execution_mode === "spot_paper"),
-    },
-  ];
-  return groups.filter((g) => g.lanes.length > 0);
+/** Compact top-bar text for both desks, e.g. "Testnet: Running · Spot: Stopped". */
+export function pillLabel(desks: CryptoAutopilotDesks): string {
+  const testnet = autopilotStateView(desks.testnet.state).label;
+  const spot = autopilotStateView(desks.spot_paper.state).label;
+  return `Testnet: ${testnet} · Spot: ${spot}`;
 }
 
 export function autopilotStateView(state: AutopilotState): {
@@ -56,4 +49,14 @@ export function autopilotStateView(state: AutopilotState): {
     case "stopped":
       return { label: "Stopped", color: "gray" };
   }
+}
+
+/** Display name of a lane's strategy: the catalogue name, else the spec filename without `.yaml`. */
+export function laneStrategyName(
+  spec: string,
+  desk: AutopilotDesk,
+  catalogue: CryptoAutopilotCatalogue | null,
+): string {
+  const hit = catalogue?.[desk].find((s) => s.spec === spec && !s.error);
+  return hit?.name ?? spec.replace(/\.yaml$/, "");
 }

@@ -84,11 +84,12 @@ Tags:
 - [ ] **[No broker needed]** **Automated calendar & rate refresh:** Reduce reliance on manual CSV/JSON calendar uploads using official free release schedules (Fed, BLS, ECB, Eurostat).
 - [ ] **[Needs cTrader approval]** **Slippage & spread drift report:** Compare expected price vs actual demo fill price and feed real broker spread/commission/slippage/swap back into the backtester.
 - [ ] **[Needs cTrader approval]** **Stored broker quotes:** Enable per-position unrealised P&L and tightened-stop history on the dashboard.
-- [ ] **[Owner action]** **Position ownership per strategy (crypto).**
-  - The crypto runner finds an open position by symbol only (`runner.py` `_crypto_run_step_inner` and `_crypto_run_step_spot_paper`).
-  - When two strategies trade the same symbol, strategy B's exit and trailing rules can close or tighten strategy A's trade. Sizing can't grow (no second entry, `max_open_positions` still applies), but live results then match neither strategy's backtest.
-  - The M10 autopilot runs 2 testnet and 4 spot strategies per symbol, so this now happens routinely (risk-officer finding N2).
-  - Owner to choose: one strategy per symbol, or tag positions with their owning strategy.
+- [x] **[No broker needed]** **Position ownership per strategy (crypto).** Done in M10 follow-up: one owner per open position (docs/M10-CRYPTO-AUTOPILOT.md §6).
+- [ ] **[No broker needed]** **Check every open testnet position's stop, not only the ones a lane touches.**
+  - The run step fails closed on a skipped position without a stop. But nothing checks a futures position on a symbol no running testnet strategy lists (e.g. SOLUSDT), or any position while the testnet desk is stopped.
+  - An owned position whose exchange stop is later cancelled by hand is managed with no stop. `crypto_range_1h` has no trailing rule, so it can hold such a position with no stop for up to ~24 bars.
+  - **Fix:** testnet Start, and each autopilot tick, checks every open `linear` position with `has_loss_side_stop` and refuses or halts when one fails.
+  - Until then, the dashboard's `stop_loss_verified=false` is the only signal (risk-officer notes, M10 follow-up).
 - [ ] **[No broker needed]** **Drawdown throttling:** Gradually lower `size_multiplier` inside drawdown bands before hitting the hard 10% kill switch (Rule 4 compliant).
 
 ---

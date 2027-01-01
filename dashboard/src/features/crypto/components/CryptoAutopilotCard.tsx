@@ -4,34 +4,39 @@ import {
   Button,
   Card,
   Group,
-  List,
-  Modal,
   SimpleGrid,
   Stack,
-  Switch,
   Table,
   Text,
   Title,
 } from "@mantine/core";
 import {
   IconAlertTriangle,
-  IconPlayerPause,
   IconPlayerPlay,
+  IconPlayerStop,
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Stat } from "@/components/ui/Layout";
-import { useCryptoAutopilot } from "@/features/crypto/hooks/useCryptoAutopilot";
+import { AutopilotStartDialog } from "@/features/crypto/components/AutopilotStartDialog";
+import { type DeskAction, useCryptoAutopilot } from "@/features/crypto/hooks/useCryptoAutopilot";
 import {
   autopilotStateView,
   countdownLabel,
-  groupLanes,
+  deskTitle,
+  laneStrategyName,
 } from "@/features/crypto/utils/autopilot";
+import { api } from "@/api/client";
+import type {
+  AutopilotDesk,
+  CryptoAutopilotCatalogue,
+  CryptoAutopilotStatus,
+} from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
 export interface CryptoAutopilotCardProps {
   hasSession: boolean;
   effectiveKilled: boolean;
-  /** Called when the autopilot finishes a cycle, so other cards can refresh. */
+  /** Called when a desk finishes a cycle, so other cards can refresh. */
   onCycle: () => void;
   activeIntervalMs?: number;
   idleIntervalMs?: number;
@@ -50,6 +55,123 @@ function useNow(): Date {
   return now;
 }
 
+interface DeskPanelProps {
+  desk: AutopilotDesk;
+  status: CryptoAutopilotStatus;
+  now: Date;
+  hasSession: boolean;
+  effectiveKilled: boolean;
+  busy: DeskAction | null;
+  catalogue: CryptoAutopilotCatalogue | null;
+  onStart: () => void;
+  onStop: () => void;
+}
+
+function DeskPanel({
+  desk,
+  status,
+  now,
+  hasSession,
+  effectiveKilled,
+  busy,
+  catalogue,
+  onStart,
+  onStop,
+}: DeskPanelProps) {
+  const view = autopilotStateView(status.state);
+  const running = status.state === "running" || status.state === "starting";
+  const stopped = status.state === "stopped";
+  return (
+    <Stack gap="sm" data-testid={`autopilot-desk-${desk}`}>
+      <Group justify="space-between" wrap="wrap" gap="xs">
+        <Group gap="xs">
+          <Title order={5}>{deskTitle(desk)}</Title>
+          <Badge
+            data-testid={`autopilot-state-${desk}`}
+            color={view.color}
+            variant="light"
+          >
+            {view.label}
+          </Badge>
+        </Group>
+        <Group gap="xs">
+          <Button
+            size="xs"
+            leftSection={<IconPlayerPlay size={16} />}
+            disabled={!hasSession || effectiveKilled || running || busy !== null}
+            onClick={onStart}
+          >
+            Start
+          </Button>
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconPlayerStop size={16} />}
+            loading={busy === "stop"}
+            disabled={!hasSession || stopped}
+            onClick={onStop}
+          >
+            Stop
+          </Button>
+        </Group>
+      </Group>
+
+      {status.halt_reason && (
+        <Alert color="red" variant="light" role="alert" icon={<IconAlertTriangle size={16} />}>
+          Halted: {status.halt_reason}
+        </Alert>
+      )}
+      {status.last_error && (
+        <Alert color="orange" variant="light" role="status">
+          Last error: {status.last_error}
+        </Alert>
+      )}
+
+      <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="md">
+        <Stat
+          label="Next bar close"
+          value={running ? countdownLabel(status.next_run_at, now) : "—"}
+          hint={status.next_run_at ? utcLabel(status.next_run_at) : undefined}
+        />
+        <Stat
+          label="Last cycle"
+          value={status.last_cycle_at ? utcLabel(status.last_cycle_at) : "—"}
+        />
+        <div data-testid={`autopilot-cycles-${desk}`}>
+          <Stat label="Cycles" value={String(status.cycles_completed)} />
+        </div>
+        <Stat label="Filled" value={String(status.trades_filled)} />
+        <Stat label="Rejected" value={String(status.trades_rejected)} />
+      </SimpleGrid>
+
+      {status.lanes.length > 0 && (
+        <Table withRowBorders={false} verticalSpacing={4}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Symbol</Table.Th>
+              <Table.Th>Strategy</Table.Th>
+              <Table.Th>TF</Table.Th>
+              <Table.Th>Last bar</Table.Th>
+              <Table.Th>Outcome</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {status.lanes.map((l) => (
+              <Table.Tr key={`${l.lane.spec}-${l.lane.symbol}`}>
+                <Table.Td>{l.lane.symbol}</Table.Td>
+                <Table.Td>{laneStrategyName(l.lane.spec, desk, catalogue)}</Table.Td>
+                <Table.Td>{l.lane.timeframe}</Table.Td>
+                <Table.Td>{l.last_bar_time ? utcLabel(l.last_bar_time) : "—"}</Table.Td>
+                <Table.Td>{l.last_error ?? l.last_outcome ?? "—"}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+    </Stack>
+  );
+}
+
 export function CryptoAutopilotCard({
   hasSession,
   effectiveKilled,
@@ -57,217 +179,96 @@ export function CryptoAutopilotCard({
   activeIntervalMs,
   idleIntervalMs,
 }: CryptoAutopilotCardProps) {
-  const { status, error, busy, start, stop, clearActionError } =
+  const { desks, loadError, actionErrors, busy, start, stop, clearActionError } =
     useCryptoAutopilot({ onCycle, activeIntervalMs, idleIntervalMs });
+  const [catalogue, setCatalogue] = useState<CryptoAutopilotCatalogue | null>(null);
+  useEffect(() => {
+    let current = true;
+    api.getCryptoAutopilotCatalogue().then(
+      (c) => {
+        if (current) setCatalogue(c);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
   const now = useNow();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [testnet, setTestnet] = useState(true);
-  const [spotPaper, setSpotPaper] = useState(true);
+  const [dialogDesk, setDialogDesk] = useState<AutopilotDesk | null>(null);
 
-  const state = status?.state ?? "stopped";
-  const view = autopilotStateView(state);
-  const running = state === "running" || state === "starting";
-  const groups = groupLanes(status?.lanes ?? []);
-  const startBlocked = !hasSession || effectiveKilled || running || busy;
+  // The dialog owns its desk's action error; everything else shows here.
+  const cardError =
+    (dialogDesk === null ? loadError : null) ??
+    (["testnet", "spot_paper"] as const)
+      .filter((d) => d !== dialogDesk)
+      .map((d) => actionErrors[d])
+      .find((e) => e !== null) ??
+    null;
 
-  const openModal = () => {
-    setTestnet(true);
-    setSpotPaper(true);
-    clearActionError();
-    setModalOpen(true);
-  };
-
-  const confirm = async () => {
-    const ok = await start({
-      enable_testnet: testnet,
-      enable_spot_paper: spotPaper,
-    });
-    if (ok) setModalOpen(false);
+  const confirm = async (desk: AutopilotDesk, strategies: string[]) => {
+    if (await start(desk, strategies)) setDialogDesk(null);
   };
 
   return (
     <Card data-testid="crypto-autopilot-card">
       <Stack gap="md">
-        <Group justify="space-between" wrap="wrap" gap="xs">
-          <Stack gap={2}>
-            <Group gap="xs">
-              <Title order={4}>Autopilot</Title>
-              <Badge
-                data-testid="autopilot-state"
-                color={view.color}
-                variant="light"
-              >
-                {view.label}
-              </Badge>
-            </Group>
-            <Text size="sm" c="dimmed">
-              Runs every strategy lane at each bar close on Gate.io testnet and
-              the $20 spot paper desk. Never live.
-            </Text>
-          </Stack>
-          <Group gap="xs">
-            {running ? (
-              <Button
-                variant="default"
-                leftSection={<IconPlayerPause size={16} />}
-                loading={busy}
-                disabled={!hasSession}
-                onClick={() => {
-                  void stop();
-                }}
-              >
-                Pause autopilot
-              </Button>
-            ) : (
-              <Button
-                leftSection={<IconPlayerPlay size={16} />}
-                disabled={startBlocked}
-                onClick={openModal}
-              >
-                Start crypto desk
-              </Button>
-            )}
-          </Group>
-        </Group>
+        <Stack gap={2}>
+          <Title order={4}>Autopilot</Title>
+          <Text size="sm" c="dimmed">
+            Each desk runs its chosen strategies at every bar close, on its own
+            Start and Stop. Gate.io testnet and Spot Paper only, never live.
+          </Text>
+        </Stack>
 
         {effectiveKilled && (
-          <Alert
-            color="red"
-            variant="light"
-            role="alert"
-            icon={<IconAlertTriangle size={16} />}
-          >
-            Start is disabled: a kill switch is engaged. Use Safety → Resume
-            Crypto (or Resume Global) first.
+          <Alert color="red" variant="light" role="alert" icon={<IconAlertTriangle size={16} />}>
+            Start is disabled: a kill switch is engaged. Use Safety → Resume Crypto
+            (or Resume Global) first.
           </Alert>
         )}
 
-        {status?.halt_reason && (
-          <Alert
-            color="red"
-            variant="light"
-            role="alert"
-            icon={<IconAlertTriangle size={16} />}
-          >
-            Halted: {status.halt_reason}
-          </Alert>
-        )}
-        {status?.last_error && (
-          <Alert color="orange" variant="light" role="status">
-            Last error: {status.last_error}
-          </Alert>
-        )}
-        {!modalOpen && error && (
+        {cardError && (
           <Alert color="red" variant="light" role="alert">
-            {error}
+            {cardError}
           </Alert>
         )}
 
-        {status && (
-          <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="md">
-            <Stat
-              label="Next bar close"
-              value={running ? countdownLabel(status.next_run_at, now) : "—"}
-              hint={status.next_run_at ? utcLabel(status.next_run_at) : undefined}
+        {desks &&
+          (["testnet", "spot_paper"] as const).map((desk) => (
+            <DeskPanel
+              key={desk}
+              desk={desk}
+              status={desks[desk]}
+              now={now}
+              hasSession={hasSession}
+              effectiveKilled={effectiveKilled}
+              busy={busy[desk]}
+              catalogue={catalogue}
+              onStart={() => {
+                clearActionError(desk);
+                setDialogDesk(desk);
+              }}
+              onStop={() => {
+                void stop(desk);
+              }}
             />
-            <Stat
-              label="Last cycle"
-              value={status.last_cycle_at ? utcLabel(status.last_cycle_at) : "—"}
-            />
-            <div data-testid="autopilot-cycles">
-              <Stat label="Cycles" value={String(status.cycles_completed)} />
-            </div>
-            <Stat label="Filled" value={String(status.trades_filled)} />
-            <Stat label="Rejected" value={String(status.trades_rejected)} />
-          </SimpleGrid>
-        )}
-
-        {groups.map((group) => (
-          <Stack key={group.title} gap={4}>
-            <Text size="sm" fw={600}>
-              {group.title}
-            </Text>
-            <Table withRowBorders={false} verticalSpacing={4}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Symbol</Table.Th>
-                  <Table.Th>Strategy</Table.Th>
-                  <Table.Th>TF</Table.Th>
-                  <Table.Th>Last bar</Table.Th>
-                  <Table.Th>Outcome</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {group.lanes.map((l) => (
-                  <Table.Tr key={`${l.lane.spec}-${l.lane.symbol}`}>
-                    <Table.Td>{l.lane.symbol}</Table.Td>
-                    <Table.Td>{l.lane.spec}</Table.Td>
-                    <Table.Td>{l.lane.timeframe}</Table.Td>
-                    <Table.Td>
-                      {l.last_bar_time ? utcLabel(l.last_bar_time) : "—"}
-                    </Table.Td>
-                    <Table.Td>{l.last_error ?? l.last_outcome ?? "—"}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Stack>
-        ))}
+          ))}
       </Stack>
 
-      <Modal
-        opened={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-        }}
-        title="Start crypto desk"
-      >
-        <Stack gap="md">
-          <Switch
-            label="Run Gate.io Testnet (Futures)"
-            checked={testnet}
-            onChange={(e) => {
-              setTestnet(e.currentTarget.checked);
-            }}
-          />
-          <Switch
-            label="Run Spot Paper ($20)"
-            checked={spotPaper}
-            onChange={(e) => {
-              setSpotPaper(e.currentTarget.checked);
-            }}
-          />
-          <List size="sm" spacing={2}>
-            <List.Item>Testnet and paper only, never live.</List.Item>
-            <List.Item>Every order has a stop-loss.</List.Item>
-            <List.Item>Stop trading always wins over the autopilot.</List.Item>
-          </List>
-          {error && (
-            <Alert color="red" variant="light" role="alert">
-              {error}
-            </Alert>
-          )}
-          <Group justify="flex-end">
-            <Button
-              variant="default"
-              onClick={() => {
-                setModalOpen(false);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              loading={busy}
-              disabled={(!testnet && !spotPaper) || busy}
-              onClick={() => {
-                void confirm();
-              }}
-            >
-              Confirm start
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+      {dialogDesk && (
+        <AutopilotStartDialog
+          desk={dialogDesk}
+          busy={busy[dialogDesk] === "start"}
+          error={actionErrors[dialogDesk]}
+          onConfirm={(strategies) => {
+            void confirm(dialogDesk, strategies);
+          }}
+          onClose={() => {
+            setDialogDesk(null);
+          }}
+        />
+      )}
     </Card>
   );
 }

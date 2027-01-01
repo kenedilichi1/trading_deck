@@ -129,3 +129,32 @@ def test_the_built_frontend_is_served_at_the_root(runtime: Runtime, tmp_path: Pa
 
 def test_without_a_build_the_root_is_404(shared_client: TestClient) -> None:
     assert shared_client.get("/").status_code == 404
+
+
+def test_shutdown_signals_every_autopilot_before_joining_any() -> None:
+    from types import SimpleNamespace
+
+    from desk.entrypoints.api.app import _lifespan
+
+    calls: list[str] = []
+
+    class Stub:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def signal_stop(self) -> None:
+            calls.append(f"signal:{self.name}")
+
+        def join(self) -> None:
+            calls.append(f"join:{self.name}")
+
+    app = SimpleNamespace(state=SimpleNamespace(autopilots={"a": Stub("a"), "b": Stub("b")}))
+
+    async def run() -> None:
+        async with _lifespan(app):  # type: ignore[arg-type]
+            pass
+
+    import asyncio
+
+    asyncio.run(run())
+    assert calls == ["signal:a", "signal:b", "join:a", "join:b"]

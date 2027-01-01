@@ -1471,6 +1471,26 @@ def _decision_entry(
     )
 
 
+def _seed_owner(root: Path, strategy: str) -> None:
+    """Journal the opening fill that makes `strategy` the owner of the open BTCUSDT long."""
+    JsonlCryptoDecisionJournal(root / "runtime" / "crypto_journal.jsonl").record(
+        CryptoDecisionEntry(
+            time=NOW - timedelta(hours=20),
+            strategy=strategy,
+            symbol="BTCUSDT",
+            side=Side.BUY,
+            client_order_id=f"seed-{strategy}",
+            outcome="filled",
+            qty=Decimal("0.01"),
+            entry_price=Decimal("70000.00"),
+            stop_loss=Decimal("68000.00"),
+            bull_case="seeded owner",
+            bear_case="seeded stop",
+            reasons=(),
+        )
+    )
+
+
 def _bars_frame(
     count: int,
     *,
@@ -3031,6 +3051,7 @@ def test_crypto_run_step_blocks_new_entry_when_same_symbol_position_already_open
     bars = _breakout_bars(last_bar_open=NOW - timedelta(hours=4), trigger_breakout_on_last=True)
     ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
     env_file = _write_testnet_env(tmp_path)
+    _seed_owner(tmp_path, "crypto_fast_breakout")
     orders_placed: list[dict[str, Any]] = []
 
     def fake_http(
@@ -3876,6 +3897,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
         ),
     )
     ParquetBarStore(tmp_path / "exit_tn" / "data").write("BTCUSDT", Timeframe.H4, exit_bars)
+    _seed_owner(tmp_path / "exit_tn", "crypto_fast_breakout")
     r_ex = c_exit_tn.post(
         "/api/crypto/run-step",
         json={
@@ -3898,7 +3920,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
         for m, u, d in testnet_calls
     )
     j_ex = c_exit_tn.get("/api/crypto/journal").json()
-    assert j_ex["count"] == 1
+    assert j_ex["count"] == 2  # the seeded owner fill and the close
     assert j_ex["items"][0]["outcome"] == "filled"
 
     # Dry-run exit: zero exchange writes!
@@ -3925,6 +3947,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
         ),
     )
     ParquetBarStore(tmp_path / "exit_dry" / "data").write("BTCUSDT", Timeframe.H4, exit_bars)
+    _seed_owner(tmp_path / "exit_dry", "crypto_fast_breakout")
     r_ex_dry = c_exit_dry.post(
         "/api/crypto/run-step",
         json={
@@ -3940,7 +3963,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
     assert d_ex_dry["result"]["position_action"] == "dry_run_close"
     assert d_ex_dry["result"]["outcome"] == "dry_run"
     assert dry_writes == []
-    assert c_exit_dry.get("/api/crypto/journal").json()["count"] == 1
+    assert c_exit_dry.get("/api/crypto/journal").json()["count"] == 2
 
     # --- Case 2: ATR trailing proposes strictly tighter stop -> updates stop & journals ---
     # Last bar rises to high=74_000, close=73_800 -> trailing stop ~73_000 > existing 68_000.
@@ -4003,6 +4026,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
         ),
     )
     ParquetBarStore(tmp_path / "trail_tn" / "data").write("BTCUSDT", Timeframe.H4, trail_bars)
+    _seed_owner(tmp_path / "trail_tn", "crypto_fast_trail")
     r_tr = c_trail.post(
         "/api/crypto/run-step",
         json={
@@ -4026,7 +4050,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
     post_i = next(i for i, (m, u, _) in enumerate(sl_calls) if m == "POST")
     del_i = next(i for i, (m, u, _) in enumerate(sl_calls) if m == "DELETE")
     assert post_i < del_i
-    assert c_trail.get("/api/crypto/journal").json()["count"] == 1
+    assert c_trail.get("/api/crypto/journal").json()["count"] == 2
 
     # Dry-run stop tighten: zero writes!
     dry_sl_writes: list[tuple[str, str]] = []
@@ -4052,6 +4076,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
         ),
     )
     ParquetBarStore(tmp_path / "trail_dry" / "data").write("BTCUSDT", Timeframe.H4, trail_bars)
+    _seed_owner(tmp_path / "trail_dry", "crypto_fast_trail")
     r_tr_dry = c_trail_dry.post(
         "/api/crypto/run-step",
         json={
@@ -4067,7 +4092,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
     assert d_tr_dry["result"]["position_action"] == "dry_run_stop_tightened"
     assert d_tr_dry["result"]["outcome"] == "dry_run"
     assert dry_sl_writes == []
-    assert c_trail_dry.get("/api/crypto/journal").json()["count"] == 1
+    assert c_trail_dry.get("/api/crypto/journal").json()["count"] == 2
 
     # --- Case 3: Hold keeps position (position_action="hold", zero writes) ---
     hold_bars = _breakout_bars(
@@ -4096,6 +4121,7 @@ def test_crypto_run_step_manages_open_position_exit_tighter_stop_and_hold(tmp_pa
         ),
     )
     ParquetBarStore(tmp_path / "hold_tn" / "data").write("BTCUSDT", Timeframe.H4, hold_bars)
+    _seed_owner(tmp_path / "hold_tn", "crypto_fast_breakout")
     r_hold = c_hold.post(
         "/api/crypto/run-step",
         json={

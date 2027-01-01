@@ -2,7 +2,9 @@ import type { AuditEntry, BarsView, CalendarImportRequest, CalendarImportRespons
 import type { ChartBarsQuery, LiveTimeframe, LiveChartView, ChartBarsView } from "@/types/charts";
 import type {
   CryptoAccountResponse,
-  CryptoAutopilotStartRequest,
+  AutopilotDesk,
+  CryptoAutopilotCatalogue,
+  CryptoAutopilotDesks,
   CryptoAutopilotStatus,
   CryptoBacktestParams,
   CryptoBarsResponse,
@@ -228,11 +230,13 @@ export const api = {
   runCryptoStep: (params: CryptoRunStepParams) =>
     write<Job>("/api/crypto/run-step", params),
   getCryptoAutopilot: () =>
-    request<CryptoAutopilotStatus>("/api/crypto/autopilot"),
-  startCryptoAutopilot: (body: CryptoAutopilotStartRequest) =>
-    write<CryptoAutopilotStatus>("/api/crypto/autopilot/start", body),
-  stopCryptoAutopilot: () =>
-    write<CryptoAutopilotStatus>("/api/crypto/autopilot/stop", {}),
+    request<CryptoAutopilotDesks>("/api/crypto/autopilot"),
+  getCryptoAutopilotCatalogue: () =>
+    request<CryptoAutopilotCatalogue>("/api/crypto/autopilot/catalogue"),
+  startCryptoAutopilot: (desk: AutopilotDesk, strategies: string[]) =>
+    write<CryptoAutopilotStatus>(`/api/crypto/autopilot/${desk}/start`, { strategies }),
+  stopCryptoAutopilot: (desk: AutopilotDesk) =>
+    write<CryptoAutopilotStatus>(`/api/crypto/autopilot/${desk}/stop`, {}),
   closeCryptoPosition: (symbol: string) =>
     write<CryptoClosePositionResponse>(
       `/api/crypto/positions/${encodeURIComponent(symbol)}/close`,

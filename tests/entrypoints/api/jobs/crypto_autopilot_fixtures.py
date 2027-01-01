@@ -17,6 +17,11 @@ from desk.entrypoints.api.jobs.models import (
     JobRequest,
     JobResult,
 )
+from desk.operations.domain.crypto_autopilot import (
+    AutopilotConfig,
+    AutopilotDesk,
+    desk_strategies,
+)
 
 T0 = datetime(2026, 3, 20, 12, 0, 20, tzinfo=UTC)  # 20s after the 12:00 H1 and H4 close
 
@@ -158,11 +163,18 @@ def failing_preflight() -> PreflightOutcome:
     )
 
 
+def desk_config(desk: AutopilotDesk, *strategies: str) -> AutopilotConfig:
+    """The config for `desk`: the given strategies, or all of that desk's when none are given."""
+    chosen = strategies or tuple(s.spec for s in desk_strategies(desk))
+    return AutopilotConfig(desk=desk, strategies=chosen)
+
+
 class Rig:
     def __init__(
         self,
         tmp_path: Path,
         *,
+        desk: AutopilotDesk = "testnet",
         handler: Handler = ok_handler,
         preflight: Callable[[], PreflightOutcome] = passing_preflight,
         account_mode: str = "testnet",
@@ -171,6 +183,7 @@ class Rig:
         job_timeout_seconds: float = 900.0,
         join_timeout_seconds: float = 10.0,
     ) -> None:
+        self.desk: AutopilotDesk = desk
         self.clock = FakeClock()
         self.jobs = jobs or FakeJobs(handler)
         self.crypto_flag = tmp_path / "KILL_CRYPTO"
@@ -178,7 +191,24 @@ class Rig:
         self.preflight_calls = 0
         self.account_mode = account_mode
         self._preflight = preflight
-        self.autopilot = CryptoAutopilot(
+        self.desks: dict[AutopilotDesk, CryptoAutopilot] = {
+            d: self.build(d, job_timeout_seconds, join_timeout_seconds, spec_pairs)
+            for d in ("testnet", "spot_paper")
+        }
+        self.autopilot = self.desks[desk]  # both desks share the jobs, clock and kill flags
+
+    def config(self, *strategies: str) -> AutopilotConfig:
+        return desk_config(self.desk, *strategies)
+
+    def build(
+        self,
+        desk: AutopilotDesk,
+        job_timeout_seconds: float,
+        join_timeout_seconds: float,
+        spec_pairs: Callable[[str], frozenset[str]],
+    ) -> CryptoAutopilot:
+        return CryptoAutopilot(
+            desk=desk,
             jobs=self.jobs,
             clock=self.clock,
             crypto_flag=self.crypto_flag,

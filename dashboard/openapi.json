@@ -113,23 +113,32 @@
             "title": "Bar Close Buffer Seconds",
             "type": "integer"
           },
-          "enable_spot_paper": {
-            "default": true,
-            "title": "Enable Spot Paper",
-            "type": "boolean"
-          },
-          "enable_testnet": {
-            "default": true,
-            "title": "Enable Testnet",
-            "type": "boolean"
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
           },
           "max_consecutive_errors": {
             "default": 3,
             "minimum": 1.0,
             "title": "Max Consecutive Errors",
             "type": "integer"
+          },
+          "strategies": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Strategies",
+            "type": "array"
           }
         },
+        "required": [
+          "desk"
+        ],
         "title": "AutopilotConfig",
         "type": "object"
       },
@@ -707,6 +716,48 @@
         "title": "CalendarListResponse",
         "type": "object"
       },
+      "CatalogueStrategy": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pairs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "spec": {
+            "title": "Spec",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec",
+          "name",
+          "timeframe",
+          "pairs"
+        ],
+        "title": "CatalogueStrategy",
+        "type": "object"
+      },
       "ChartBarPoint": {
         "additionalProperties": false,
         "properties": {
@@ -1053,17 +1104,61 @@
         "title": "CryptoAccountResponse",
         "type": "object"
       },
+      "CryptoAutopilotCatalogueResponse": {
+        "properties": {
+          "spot_paper": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogueStrategy"
+            },
+            "title": "Spot Paper",
+            "type": "array"
+          },
+          "testnet": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogueStrategy"
+            },
+            "title": "Testnet",
+            "type": "array"
+          }
+        },
+        "required": [
+          "testnet",
+          "spot_paper"
+        ],
+        "title": "CryptoAutopilotCatalogueResponse",
+        "type": "object"
+      },
+      "CryptoAutopilotDesksResponse": {
+        "properties": {
+          "spot_paper": {
+            "$ref": "#/components/schemas/CryptoAutopilotStatusResponse"
+          },
+          "testnet": {
+            "$ref": "#/components/schemas/CryptoAutopilotStatusResponse"
+          }
+        },
+        "required": [
+          "testnet",
+          "spot_paper"
+        ],
+        "title": "CryptoAutopilotDesksResponse",
+        "type": "object"
+      },
       "CryptoAutopilotStartRequest": {
         "properties": {
-          "enable_spot_paper": {
-            "default": true,
-            "title": "Enable Spot Paper",
-            "type": "boolean"
-          },
-          "enable_testnet": {
-            "default": true,
-            "title": "Enable Testnet",
-            "type": "boolean"
+          "strategies": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategies"
           }
         },
         "title": "CryptoAutopilotStartRequest",
@@ -1071,7 +1166,7 @@
       },
       "CryptoAutopilotStatusResponse": {
         "additionalProperties": false,
-        "description": "The autopilot's state, counters, next bar close and lanes.",
+        "description": "One desk's autopilot: state, counters, next bar close and lanes.",
         "properties": {
           "config": {
             "$ref": "#/components/schemas/AutopilotConfig"
@@ -9121,7 +9216,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CryptoAutopilotStatusResponse"
+                  "$ref": "#/components/schemas/CryptoAutopilotDesksResponse"
                 }
               }
             },
@@ -9131,10 +9226,41 @@
         "summary": "Get Crypto Autopilot"
       }
     },
-    "/api/crypto/autopilot/start": {
+    "/api/crypto/autopilot/catalogue": {
+      "get": {
+        "operationId": "get_crypto_autopilot_catalogue_api_crypto_autopilot_catalogue_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoAutopilotCatalogueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Crypto Autopilot Catalogue"
+      }
+    },
+    "/api/crypto/autopilot/{desk}/start": {
       "post": {
-        "operationId": "start_crypto_autopilot_api_crypto_autopilot_start_post",
+        "operationId": "start_crypto_autopilot_api_crypto_autopilot__desk__start_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "desk",
+            "required": true,
+            "schema": {
+              "enum": [
+                "testnet",
+                "spot_paper"
+              ],
+              "title": "Desk",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "X-Desk-CSRF",
@@ -9210,10 +9336,23 @@
         "summary": "Start Crypto Autopilot"
       }
     },
-    "/api/crypto/autopilot/stop": {
+    "/api/crypto/autopilot/{desk}/stop": {
       "post": {
-        "operationId": "stop_crypto_autopilot_api_crypto_autopilot_stop_post",
+        "operationId": "stop_crypto_autopilot_api_crypto_autopilot__desk__stop_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "desk",
+            "required": true,
+            "schema": {
+              "enum": [
+                "testnet",
+                "spot_paper"
+              ],
+              "title": "Desk",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "X-Desk-CSRF",
