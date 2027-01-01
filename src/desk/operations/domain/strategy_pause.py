@@ -205,8 +205,18 @@ def paused_entry(
 
 
 def resumed_entry(entry: StrategyPauseEntry, *, reason: str, now: datetime) -> StrategyPauseEntry:
-    """The entry after the owner resumes it: the rule counts only trades closed after `now`.
-    Not paused: unchanged."""
+    """The entry after the owner resumes it: the rule counts only trades closed after `now`,
+    and any stale data-hold fields are cleared. Not paused: unchanged."""
     if not entry.paused:
         return entry
-    return _updated(entry, paused=False, resumed_at=now, resume_reason=reason, since=now)
+    return _updated(
+        entry,
+        paused=False,
+        resumed_at=now,
+        resume_reason=reason,
+        since=now,
+        data_hold=False,
+        unjudged_since=None,
+        failed_checks=0,
+        last_failed_bar=None,
+    )

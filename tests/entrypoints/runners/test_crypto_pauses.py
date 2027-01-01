@@ -715,3 +715,88 @@ def test_h4_reaches_a_hold_after_six_bars_or_24_hours(tmp_path: Path) -> None:
     assert other.check("testnet", STRAT, policy(), bar=four).paused is False
     clock2.now += timedelta(hours=24)
     assert other.check("testnet", STRAT, policy(), bar=four).paused is True  # two checks, 24 h
+
+
+# ---- fail closed when the pause records cannot be saved -----------------------------------
+
+
+def unwritable(tmp_path: Path) -> None:
+    """A file where the runtime folder should be: reads see nothing, every save fails."""
+    (tmp_path / "runtime").write_text("a file where the folder should be", encoding="utf-8")
+
+
+def test_every_save_failing_holds_from_the_first_unjudged_check(tmp_path: Path) -> None:
+    unwritable(tmp_path)
+    service, _, _, clock = make(tmp_path, None)
+    for hour in range(48):  # two days of hourly checks: never a moment without the hold
+        result = service.check("testnet", STRAT, policy())
+        assert result.paused is True and result.kind == "data_hold", hour
+        clock.now += timedelta(hours=1)
+    assert result.reason == "trade history unavailable and pause records can't be saved"
+    assert any("could not be saved" in w for w in result.warnings)
+
+
+def test_a_failed_save_does_not_hold_a_strategy_the_ledger_can_judge(tmp_path: Path) -> None:
+    unwritable(tmp_path)
+    service, _, _, _ = make(tmp_path, [])
+    assert service.check("testnet", STRAT, policy()).paused is False
+
+
+def test_a_hold_already_on_still_holds_when_a_later_save_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    assert service.check("testnet", STRAT, policy()).kind == "data_hold"
+
+    def broken(entry: object) -> None:
+        raise StrategyPauseStoreError("disk full")
+
+    monkeypatch.setattr(store, "save", broken)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "data_hold"
+
+
+def test_a_failed_reset_save_still_clears_the_hold_fields_from_the_pause_that_follows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    assert store.get("testnet", STRAT) is not None
+    ledger.trades = losing(10)  # the history is back, and it is bad
+    real_save = store.save
+    calls: list[bool] = []
+
+    def flaky(entry: object) -> None:
+        calls.append(True)
+        if len(calls) == 1:  # the reset save fails; the pause save after it works
+            raise StrategyPauseStoreError("disk hiccup")
+        real_save(entry)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(store, "save", flaky)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "pause"
+    assert any("could not be reset" in w for w in result.warnings)
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.paused is True
+    assert saved.data_hold is False and saved.failed_checks == 0 and saved.unjudged_since is None
+    resumed = service.resume("testnet", STRAT, "reviewed")
+    assert resumed.data_hold is False and resumed.failed_checks == 0
+    (row,) = [r for r in service.report(policy()).rows if r.strategy == STRAT]
+    assert row.data_hold is False and row.paused is False
+
+
+def test_a_failed_reset_save_alone_is_a_warning_and_the_strategy_trades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    ledger.trades = []
+
+    def broken(entry: object) -> None:
+        raise StrategyPauseStoreError("disk full")
+
+    monkeypatch.setattr(store, "save", broken)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is False
+    assert any("could not be reset" in w for w in result.warnings)

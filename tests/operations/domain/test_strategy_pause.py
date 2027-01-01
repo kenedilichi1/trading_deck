@@ -365,3 +365,55 @@ def test_a_success_clears_the_bar_marker_too() -> None:
     assert cleared.last_failed_bar is None and cleared.failed_checks == 0
     again, _ = unjudged(cleared, desk="testnet", strategy="s", now=T0 + timedelta(minutes=10))
     assert again.failed_checks == 1  # the same bar counts afresh after a success
+
+
+def test_an_h4_check_counts_as_a_new_bar_only_across_the_04_00_boundary() -> None:
+    before = datetime(2026, 6, 2, 3, 59, tzinfo=UTC)
+    first, _ = unjudged(None, desk="testnet", strategy="s", now=before, bar=FOUR_HOURS)
+    assert first.last_failed_bar == datetime(2026, 6, 2, 0, 0, tzinfo=UTC)
+    same, _ = unjudged(
+        first, desk="testnet", strategy="s", now=before.replace(second=59), bar=FOUR_HOURS
+    )
+    assert same.failed_checks == 1  # 03:59:59 is still the 00:00 bar
+    across, _ = unjudged(
+        same,
+        desk="testnet",
+        strategy="s",
+        now=datetime(2026, 6, 2, 4, 0, tzinfo=UTC),
+        bar=FOUR_HOURS,
+    )
+    assert across.failed_checks == 2
+    assert across.last_failed_bar == datetime(2026, 6, 2, 4, 0, tzinfo=UTC)
+
+
+def test_a_d1_bar_runs_from_midnight_to_midnight_utc() -> None:
+    day = timedelta(days=1)
+    late = datetime(2026, 6, 2, 23, 59, tzinfo=UTC)
+    first, _ = unjudged(None, desk="testnet", strategy="s", now=late, bar=day)
+    assert first.last_failed_bar == datetime(2026, 6, 2, 0, 0, tzinfo=UTC)
+    morning, _ = unjudged(
+        first, desk="testnet", strategy="s", now=datetime(2026, 6, 2, 0, 1, tzinfo=UTC), bar=day
+    )
+    assert morning.failed_checks == 1  # still the same day's bar
+    midnight, _ = unjudged(
+        first, desk="testnet", strategy="s", now=datetime(2026, 6, 3, 0, 0, tzinfo=UTC), bar=day
+    )
+    assert midnight.failed_checks == 2
+    assert midnight.last_failed_bar == datetime(2026, 6, 3, 0, 0, tzinfo=UTC)
+
+
+def test_resuming_clears_any_data_hold_fields_left_on_the_entry() -> None:
+    base = paused_entry(None, desk="testnet", strategy="s", reason="x", now=T0)
+    stale = StrategyPauseEntry.model_validate(
+        {
+            **base.model_dump(),
+            "data_hold": True,
+            "unjudged_since": T0 - timedelta(days=3),
+            "failed_checks": 9,
+            "last_failed_bar": T0 - timedelta(days=3),
+        }
+    )
+    resumed = resumed_entry(stale, reason="ok", now=T0 + timedelta(days=1))
+    assert resumed.paused is False
+    assert resumed.data_hold is False and resumed.failed_checks == 0
+    assert resumed.unjudged_since is None and resumed.last_failed_bar is None

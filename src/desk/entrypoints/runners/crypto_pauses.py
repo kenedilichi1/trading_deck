@@ -41,6 +41,9 @@ UNREADABLE = (
 )
 
 
+UNSAVED_HOLD = "trade history unavailable and pause records can't be saved"
+
+
 class ClosedTradeSource(Protocol):
     def closed_trades(
         self,
@@ -204,13 +207,16 @@ class StrategyPauseService:
         warnings: list[str],
     ) -> PauseCheck:
         """A check that could not judge the strategy: count it, and hold new entries once the
-        thresholds are reached. If the count cannot be saved, a hold already on still stands."""
+        thresholds are reached. Fails closed: if the count cannot be saved (a read-only or full
+        volume), nothing would ever accumulate toward a hold, so the strategy is held for this
+        step instead, and the same happens on every later check until the records can be saved."""
         updated, newly_held = unjudged_entry(entry, desk=desk, strategy=strategy, now=now, bar=bar)
         reason = data_hold_reason(updated)
         try:
             self._store.save(updated)
         except StrategyPauseStoreError as exc:
             warnings.append(f"The trade-history count for {strategy} could not be saved ({exc}).")
+            return PauseCheck(True, UNSAVED_HOLD, tuple(warnings), kind="data_hold")
         else:
             if newly_held:
                 self._audit(
@@ -240,7 +246,7 @@ class StrategyPauseService:
             warnings.append(
                 f"The trade-history count for {entry.strategy} could not be reset ({exc})."
             )
-            return entry
+            return cleared  # a pause built from this must not carry the stale hold fields
         if lifted:
             self._audit(
                 {

@@ -21,6 +21,7 @@ from desk.risk.domain.crypto_policy import CryptoAutoPause, CryptoRiskPolicy, Cr
 from desk.trading.infrastructure.gateio_broker import GateBroker
 from desk.trading.infrastructure.spot_paper_broker import SpotPaperBroker
 from tests.entrypoints.api.routes.test_crypto import (
+    _TRAIL_STOP_SPEC,
     NOW,
     _breakout_bars,
     _breakout_spot_bars,
@@ -485,3 +486,158 @@ def test_spot_the_hold_lifts_by_itself_when_the_history_is_readable(tmp_path: Pa
     assert res["outcome"] == "filled"
     cleared = saved(tmp_path, "spot_paper", SPOT_STRATEGY)
     assert cleared.data_hold is False and cleared.failed_checks == 0
+
+
+# ---- a paused or held strategy still manages and exits what it holds ----------------------
+
+_SPOT_EXIT_SPEC = """
+name: spot_exit_breakout
+version: 1
+source: test
+pairs: [BTCUSDT_SPOT]
+timeframe: H4
+direction: both
+entry:
+  block: channel_breakout
+  params:
+    lookback: 5
+filters: []
+stop:
+  block: atr_stop
+  params:
+    period: 5
+    multiple: 1.0
+exits:
+  - block: opposite_signal
+    params: {}
+tunable:
+  entry.params.lookback: [3, 20]
+missing_blocks: []
+"""
+SPOT_EXIT = "spot_exit_breakout"
+
+
+def spot_holder(tmp_path: Path) -> TestClient:
+    """A spot paper long held by `spot_exit_breakout`, and a last bar that breaks down: the
+    strategy's own opposite-signal exit."""
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    crypto_dir.mkdir(parents=True, exist_ok=True)
+    (crypto_dir / "spot_exit.yaml").write_text(_SPOT_EXIT_SPEC.strip() + "\n", encoding="utf-8")
+    ParquetBarStore(tmp_path / "data").write(
+        "BTCUSDT_SPOT",
+        Timeframe.H4,
+        _breakout_spot_bars(base_price=100.0, range_half=2.0, breakout_jump=-5.0),
+    )
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _spot_policy(),
+        gateio_factory=lambda: GatePublicMarketData(http_get=_rules_http),
+        env_path=tmp_path / "missing.env",
+    )
+    assert (
+        client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "50"}).status_code == 200
+    )
+    SpotPaperBroker(tmp_path / "runtime" / "spot_paper_state.json").open_long(
+        symbol="BTCUSDT_SPOT",
+        strategy=SPOT_EXIT,
+        qty=Decimal("0.1"),
+        price=Decimal("100"),
+        stop_loss=Decimal("50"),
+        take_profit=Decimal("300"),
+        now=NOW - timedelta(hours=40),
+    )
+    return client
+
+
+def spot_exit_step(client: TestClient) -> dict[str, Any]:
+    return run_step(client, "spot_exit.yaml", "spot_paper", "BTCUSDT_SPOT")
+
+
+def test_spot_an_unblocked_strategy_exits_on_its_opposite_signal(tmp_path: Path) -> None:
+    res = spot_exit_step(spot_holder(tmp_path))
+    assert res["position_action"] == "closed"
+
+
+def test_spot_a_paused_strategy_still_exits_its_open_position(tmp_path: Path) -> None:
+    pause(tmp_path, "spot_paper", SPOT_EXIT)
+    client = spot_holder(tmp_path)
+    res = spot_exit_step(client)
+    assert res["position_action"] == "closed" and res["outcome"] == "filled"
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+
+
+def test_spot_a_data_held_strategy_still_exits_its_open_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "spot_paper", SPOT_EXIT, 6)
+    client = spot_holder(tmp_path)
+    res = spot_exit_step(client)
+    assert res["position_action"] == "closed" and res["outcome"] == "filled"
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+    assert saved(tmp_path, "spot_paper", SPOT_EXIT).data_hold is True  # still held for entries
+
+
+# Stop tightening exists on the testnet path only: the spot paper path manages a position by
+# its fixed stop and target plus the strategy's exit, and never moves a stop.
+
+TRAIL = "crypto_fast_trail"
+
+
+def trail_client(tmp_path: Path, exchange: Exchange) -> TestClient:
+    client = tn_client(tmp_path, exchange, entry_bars())
+    (tmp_path / "strategies" / "crypto" / "crypto_fast_trail.yaml").write_text(
+        _TRAIL_STOP_SPEC, encoding="utf-8"
+    )
+    bars = _breakout_bars(
+        last_bar_open=NOW - timedelta(hours=4), count=150, trigger_breakout_on_last=False
+    )
+    bars.iloc[-1] = {
+        "bid_open": 73_200.0,
+        "bid_high": 74_000.0,
+        "bid_low": 73_000.0,
+        "bid_close": 73_800.0,
+        "ask_open": 73_210.0,
+        "ask_high": 74_010.0,
+        "ask_low": 73_010.0,
+        "ask_close": 73_810.0,
+        "volume": 80.0,
+    }
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    seed(tmp_path / "runtime", TRAIL, 20)
+    return client
+
+
+def tighten_step(client: TestClient) -> dict[str, Any]:
+    return run_step(client, "crypto_fast_trail.yaml")
+
+
+def test_testnet_an_unblocked_strategy_tightens_its_stop(tmp_path: Path) -> None:
+    res = tighten_step(trail_client(tmp_path, Exchange()))
+    assert res["position_action"] == "stop_tightened"
+
+
+def test_testnet_a_paused_strategy_still_tightens_its_stop(tmp_path: Path) -> None:
+    pause(tmp_path, "testnet", TRAIL)
+    exchange = Exchange()
+    res = tighten_step(trail_client(tmp_path, exchange))
+    assert res["position_action"] == "stop_tightened"
+    assert ("POST", "/futures/usdt/price_orders") in [
+        (m, u.split("/api/v4")[-1]) for m, u in exchange.writes
+    ]
+
+
+def test_testnet_a_data_held_strategy_still_tightens_its_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", TRAIL, 6)
+    exchange = Exchange()
+    res = tighten_step(trail_client(tmp_path, exchange))
+    assert res["position_action"] == "stop_tightened"
+    assert ("POST", "/futures/usdt/price_orders") in [
+        (m, u.split("/api/v4")[-1]) for m, u in exchange.writes
+    ]
+    assert saved(tmp_path, "testnet", TRAIL).data_hold is True
