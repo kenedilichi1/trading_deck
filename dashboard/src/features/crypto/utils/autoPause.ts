@@ -1,4 +1,5 @@
 import { fmtR } from "@/features/crypto/utils/scorecard";
+import { utcLabel } from "@/utils/utcLabel";
 import type { CryptoStrategyPauseRow } from "@/types/crypto";
 
 export const RESUME_WORD = "RESUME";
@@ -23,6 +24,19 @@ export function expectancyText(row: CryptoStrategyPauseRow, minTrades: number): 
   const r = fmtR(row.expectancy_r);
   const left = minTrades - (row.trades_since_resume ?? 0);
   return left > 0 ? `${r} (needs ${String(minTrades)} trades, ${String(left)} to go)` : r;
+}
+
+/** "trade history unavailable since 1 Jan 08:00 UTC · 6 bars unjudged · lifts by itself …" */
+export function holdText(row: CryptoStrategyPauseRow): string {
+  const since = row.unjudged_since ? ` since ${utcLabel(row.unjudged_since)}` : "";
+  const bars = `${String(row.failed_checks)} ${row.failed_checks === 1 ? "bar" : "bars"} unjudged`;
+  return `trade history unavailable${since} · ${bars} · lifts by itself when the history can be read again`;
+}
+
+/** "incl. 2 unpriced counted as −1R", or empty when none were assumed. */
+export function assumedLossText(row: CryptoStrategyPauseRow): string {
+  const n = row.assumed_loss_trades ?? 0;
+  return n > 0 ? `incl. ${String(n)} unpriced counted as \u22121R` : "";
 }
 
 export function canConfirmResume(word: string, reason: string): boolean {

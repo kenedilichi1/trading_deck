@@ -176,4 +176,38 @@ describe("AutoPauseCard", () => {
     const banner = await within(card).findByTestId("auto-pause-attention");
     expect(banner).toHaveTextContent(attention);
   });
+
+  it("shows a data hold as Held, when it started and how many bars failed, with no Resume", async () => {
+    const held = fx.pauseRow({
+      evaluated: false,
+      data_hold: true,
+      unjudged_since: "2027-01-01T08:00:00Z",
+      failed_checks: 6,
+      trades_since_resume: null,
+      cumulative_r: null,
+      drawdown_r: null,
+      expectancy_r: null,
+      assumed_loss_trades: null,
+    });
+    mockApi({ [PAUSES]: { body: { ...fx.cryptoStrategyPauses, rows: [held], unevaluated: 1, data_holds: 1 } } });
+    renderAt(<AutoPauseCard hasSession />, "/crypto");
+    const row = await screen.findByTestId("auto-pause-row-testnet-crypto_trend_4h");
+    expect(within(row).getByText("Held")).toBeInTheDocument();
+    expect(row).toHaveTextContent("trade history unavailable since");
+    expect(row).toHaveTextContent("6 bars unjudged");
+    expect(row).toHaveTextContent("lifts by itself");
+    expect(within(row).queryByText("Active")).toBeNull();
+    expect(within(row).queryByRole("button", { name: /resume/i })).toBeNull();
+  });
+
+  it("says when unpriced trades are counted as losses", async () => {
+    mockApi({
+      [PAUSES]: {
+        body: { ...fx.cryptoStrategyPauses, rows: [fx.pauseRow({ assumed_loss_trades: 2 })] },
+      },
+    });
+    renderAt(<AutoPauseCard hasSession />, "/crypto");
+    const row = await screen.findByTestId("auto-pause-row-testnet-crypto_trend_4h");
+    expect(row).toHaveTextContent("incl. 2 unpriced counted as \u22121R");
+  });
 });

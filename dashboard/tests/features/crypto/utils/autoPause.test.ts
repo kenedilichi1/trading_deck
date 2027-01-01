@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  assumedLossText,
   canConfirmResume,
   drawdownText,
   expectancyText,
+  holdText,
   NOT_EVALUATED_TEXT,
   pauseRuleText,
 } from "@/features/crypto/utils/autoPause";
@@ -37,5 +39,22 @@ describe("autoPause utils", () => {
     expect(canConfirmResume("RESUME", "checked the fills")).toBe(true);
     expect(canConfirmResume("resume", "x")).toBe(false);
     expect(canConfirmResume("RESUME", "   ")).toBe(false);
+  });
+});
+
+describe("data hold and assumed losses", () => {
+  it("describes a data hold with its start, bar count and that it lifts by itself", () => {
+    const text = holdText(
+      pauseRow({ data_hold: true, unjudged_since: "2027-01-01T08:00:00Z", failed_checks: 1 }),
+    );
+    expect(text).toMatch(/^trade history unavailable since .+ · 1 bar unjudged · lifts by itself/);
+  });
+
+  it("mentions unpriced trades counted as losses only when there are some", () => {
+    expect(assumedLossText(pauseRow({ assumed_loss_trades: 3 }))).toBe(
+      "incl. 3 unpriced counted as \u22121R",
+    );
+    expect(assumedLossText(pauseRow({ assumed_loss_trades: 0 }))).toBe("");
+    expect(assumedLossText(pauseRow({ assumed_loss_trades: null }))).toBe("");
   });
 });

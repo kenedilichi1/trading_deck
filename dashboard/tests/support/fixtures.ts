@@ -1515,6 +1515,10 @@ export function pauseRow(overrides: Partial<CryptoStrategyPauseRow> = {}): Crypt
     max_drawdown_r: 4.5, // the deepest fall since resume, not the limit
     expectancy_r: 0.125,
     resumable: false,
+    assumed_loss_trades: 0,
+    data_hold: false,
+    unjudged_since: null,
+    failed_checks: 0,
     ...overrides,
   };
 }
@@ -1539,6 +1543,7 @@ export const cryptoStrategyPauses: CryptoStrategyPauses = {
   min_trades_for_expectancy: 40,
   rows: [pauseRow(), pausedRow],
   unevaluated: 0,
+  data_holds: 0,
   attention: null,
   warnings: [],
 };
