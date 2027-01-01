@@ -9603,6 +9603,10 @@
             ],
             "title": "Reason"
           },
+          "resumable": {
+            "title": "Resumable",
+            "type": "boolean"
+          },
           "resume_reason": {
             "anyOf": [
               {
@@ -9668,13 +9672,25 @@
           "cumulative_r",
           "drawdown_r",
           "max_drawdown_r",
-          "expectancy_r"
+          "expectancy_r",
+          "resumable"
         ],
         "title": "StrategyPauseRow",
         "type": "object"
       },
       "StrategyPausesResponse": {
         "properties": {
+          "attention": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention"
+          },
           "max_drawdown_r": {
             "title": "Max Drawdown R",
             "type": "number"
@@ -9690,6 +9706,10 @@
             "title": "Rows",
             "type": "array"
           },
+          "unevaluated": {
+            "title": "Unevaluated",
+            "type": "integer"
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -9701,6 +9721,8 @@
         "required": [
           "max_drawdown_r",
           "min_trades_for_expectancy",
+          "unevaluated",
+          "attention",
           "rows"
         ],
         "title": "StrategyPausesResponse",
@@ -12352,7 +12374,7 @@
     },
     "/api/crypto/strategies/{desk}/{strategy}/resume": {
       "post": {
-        "description": "Resume a paused strategy (the owner's typed RESUME and a reason). OWNER ONLY: agents\nmust never call this. The strategy's rule then counts only trades that close after\nnow. Not paused: 409.",
+        "description": "Resume a paused strategy (the owner's typed RESUME and a reason). OWNER ONLY: agents\nmust never call this. The strategy's rule then counts only trades that close after\nnow. Not paused: 409. The audit row is written first: if that fails, or the pause\nrecords cannot be read, nothing is resumed (503).",
         "operationId": "resume_strategy_api_crypto_strategies__desk___strategy__resume_post",
         "parameters": [
           {

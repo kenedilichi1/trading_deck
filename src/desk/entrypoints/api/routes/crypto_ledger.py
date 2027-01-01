@@ -6,10 +6,8 @@ and the exchange's position-close history), so a restart or a repeated read can 
 a trade. The close history is also merged into `runtime/gate_position_closes.jsonl`, because the
 exchange only keeps a limited history."""
 
-from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Query
@@ -17,7 +15,6 @@ from pydantic import BaseModel, Field
 
 from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
 from desk.entrypoints.runners.crypto_pauses import UNREADABLE, StrategyPauseService
-from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
 from desk.operations.domain.crypto_autopilot import AutopilotDesk
 from desk.operations.domain.reality_view import (
     CurveSkips,
@@ -27,9 +24,7 @@ from desk.operations.domain.reality_view import (
 from desk.operations.domain.scorecard import StrategyScorecard, build_scorecards
 from desk.operations.domain.strategy_pause import StrategyPauseEntry
 from desk.operations.domain.trade_ledger import LedgerTrade, OpenTrade
-from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.shared.domain.primitives import Side
-from desk.trading.infrastructure.gateio_broker import GateBroker, GateCredentials
 
 
 class TradeRealityView(BaseModel):
@@ -278,29 +273,9 @@ def _scorecard_view(
 
 
 def crypto_ledger_router(
-    *,
-    crypto_journal_path: Path,
-    runtime_dir: Path,
-    audit_path: Path,
-    clock: Callable[[], datetime],
-    crypto_policy_loader: Callable[[], CryptoRiskPolicy],
-    gateio_factory: Callable[[], GatePublicMarketData],
-    gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None,
-    env_path: Path,
-    service: CryptoLedgerService | None = None,
-    pauses: StrategyPauseService | None = None,
+    *, service: CryptoLedgerService, pauses: StrategyPauseService
 ) -> APIRouter:
     router = APIRouter()
-    service = service or CryptoLedgerService(
-        crypto_journal_path=crypto_journal_path,
-        runtime_dir=runtime_dir,
-        audit_path=audit_path,
-        clock=clock,
-        crypto_policy_loader=crypto_policy_loader,
-        gateio_factory=gateio_factory,
-        gateio_preflight_factory=gateio_preflight_factory,
-        env_path=env_path,
-    )
 
     def unique(warnings: list[str]) -> list[str]:
         return list(dict.fromkeys(warnings))
@@ -345,7 +320,7 @@ def crypto_ledger_router(
         build = service.load(policy, warnings)
         trades = [t for t in build.trades if desk is None or t.desk == desk]
         cards = build_scorecards(service.price(trades, policy, rules, warnings), rules)
-        states = pauses.persisted() if pauses is not None else {}
+        states = pauses.persisted()
         if states is None:
             warnings.append(f"Strategy pause state: {UNREADABLE}.")
         return ScorecardResponse(

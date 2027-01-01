@@ -66,8 +66,7 @@ def test_a_drawdown_just_under_the_limit_keeps_trading() -> None:
 def test_a_drawdown_at_the_limit_pauses() -> None:
     result = evaluate_auto_pause(rs("3", "-5", "-5"), RULE)
     assert result.pause_reason is not None
-    assert "drawdown 10.00R" in result.pause_reason
-    assert ">= 10R" in result.pause_reason
+    assert result.pause_reason == "fell 10.0R below its peak (limit 10R)"
 
 
 def test_a_deep_drawdown_that_recovered_still_pauses() -> None:
@@ -84,7 +83,7 @@ def test_negative_expectancy_needs_the_minimum_sample() -> None:
     forty = rs(*["-0.1"] * 40)
     result = evaluate_auto_pause(forty, RULE)
     assert result.pause_reason is not None
-    assert "expectancy" in result.pause_reason and "40 trades" in result.pause_reason
+    assert result.pause_reason == "average \u22120.10R after 40 trades (must be positive)"
 
 
 def test_zero_or_positive_expectancy_at_the_sample_keeps_trading() -> None:
@@ -97,7 +96,7 @@ def test_zero_or_positive_expectancy_at_the_sample_keeps_trading() -> None:
 
 def test_the_drawdown_reason_wins_when_both_apply() -> None:
     result = evaluate_auto_pause(rs(*["-0.5"] * 40), RULE)  # 20R down and negative
-    assert result.pause_reason is not None and "drawdown" in result.pause_reason
+    assert result.pause_reason is not None and "below its peak" in result.pause_reason
 
 
 def test_custom_thresholds_apply() -> None:

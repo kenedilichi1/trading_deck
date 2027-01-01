@@ -3,10 +3,9 @@
 Auto-pause is reduce-only (a paused strategy keeps managing its open position and opens nothing
 new). Pausing happens in the run step; the only way back is the owner's resume here."""
 
-import json
 from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from desk.entrypoints.runners.crypto_pauses import (
     PauseStatus,
+    ResumeNotAudited,
     StrategyNotPaused,
     StrategyPauseService,
 )
@@ -38,11 +38,14 @@ class StrategyPauseRow(BaseModel):
     drawdown_r: float | None  # now, from the peak
     max_drawdown_r: float | None  # the deepest fall since the baseline (what the rule reads)
     expectancy_r: float | None
+    resumable: bool  # True only for a normally paused row with readable pause records
 
 
 class StrategyPausesResponse(BaseModel):
     max_drawdown_r: float
     min_trades_for_expectancy: int
+    unevaluated: int  # active strategies whose trade history could not be judged
+    attention: str | None  # plain words for the owner when `unevaluated` is above zero
     rows: list[StrategyPauseRow]
     warnings: list[str] = Field(default_factory=list)
 
@@ -69,8 +72,8 @@ class ResumedStrategy(BaseModel):
     resume_reason: str | None
 
 
-def _f(value: object) -> float | None:
-    return None if value is None else float(value)  # type: ignore[arg-type]
+def _f(value: Decimal | None) -> float | None:
+    return None if value is None else float(value)
 
 
 def _row(status: PauseStatus) -> StrategyPauseRow:
@@ -89,6 +92,7 @@ def _row(status: PauseStatus) -> StrategyPauseRow:
         drawdown_r=_f(status.drawdown_r),
         max_drawdown_r=_f(status.max_drawdown_r),
         expectancy_r=_f(status.expectancy_r),
+        resumable=status.resumable,
     )
 
 
@@ -97,8 +101,6 @@ def crypto_pauses_router(
     pauses: StrategyPauseService,
     crypto_policy_loader: Callable[[], CryptoRiskPolicy],
     write: Callable[..., None],
-    audit_path: Path,
-    clock: Callable[[], datetime],
 ) -> APIRouter:
     router = APIRouter()
 
@@ -114,12 +116,14 @@ def crypto_pauses_router(
             policy = None
             warnings.append(f"The crypto risk policy could not be read ({exc}); using defaults.")
         rule = policy.auto_pause if policy is not None else CryptoAutoPause()
-        rows, more = pauses.report(policy)
+        report = pauses.report(policy)
         return StrategyPausesResponse(
             max_drawdown_r=float(rule.max_drawdown_r),
             min_trades_for_expectancy=rule.min_trades_for_expectancy,
-            rows=[_row(r) for r in rows],
-            warnings=list(dict.fromkeys([*warnings, *more])),
+            unevaluated=report.unevaluated,
+            attention=report.attention,
+            rows=[_row(r) for r in report.rows],
+            warnings=list(dict.fromkeys([*warnings, *report.warnings])),
         )
 
     @router.post("/api/crypto/strategies/{desk}/{strategy}/resume", dependencies=[Depends(write)])
@@ -128,27 +132,14 @@ def crypto_pauses_router(
     ) -> ResumedStrategy:
         """Resume a paused strategy (the owner's typed RESUME and a reason). OWNER ONLY: agents
         must never call this. The strategy's rule then counts only trades that close after
-        now. Not paused: 409."""
+        now. Not paused: 409. The audit row is written first: if that fails, or the pause
+        records cannot be read, nothing is resumed (503)."""
         try:
             entry = pauses.resume(desk, strategy, body.reason)
         except StrategyNotPaused as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except StrategyPauseStoreError as exc:
+        except (StrategyPauseStoreError, ResumeNotAudited) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        audit_path.parent.mkdir(parents=True, exist_ok=True)
-        with audit_path.open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "time": clock().isoformat(),
-                        "event": "strategy_resumed",
-                        "desk": desk,
-                        "strategy": strategy,
-                        "reason": body.reason,
-                    }
-                )
-                + "\n"
-            )
         return ResumedStrategy(
             desk=desk,
             strategy=strategy,

@@ -165,17 +165,7 @@ class CryptoLedgerService:
         return found.fee_rate if found is not None else _PERP_FEE_RATE
 
     def load(self, policy: CryptoRiskPolicy | None, warnings: list[str]) -> LedgerBuild:
-        def fee_rate(symbol: str) -> Decimal:
-            return self.fee_rate(symbol, policy, warnings)
-
-        closes, _ = self._exchange_closes(policy, warnings)
-        testnet = build_testnet_trades(
-            self._journal.read_all(),
-            closes,
-            fee_rate_for=fee_rate,
-            flatten_times=flatten_times(self._audit_path),
-        )
-        warnings.extend(testnet.warnings)
+        testnet, _ = self._testnet_build(policy, warnings)
         spot_trades, spot_opens, _ = self._spot_ledger(warnings)
         return LedgerBuild(
             trades=mark_research_gate((*testnet.trades, *spot_trades), self._journal.read_all()),
@@ -185,28 +175,42 @@ class CryptoLedgerService:
         )
 
     def closed_trades(
-        self, desk: AutopilotDesk, policy: CryptoRiskPolicy | None, warnings: list[str]
+        self,
+        desk: AutopilotDesk,
+        policy: CryptoRiskPolicy | None,
+        warnings: list[str],
+        *,
+        fresh: bool = False,
     ) -> tuple[LedgerTrade, ...] | None:
         """One desk's closed trades, or None when they cannot be built completely (an exchange
         history that could not be fetched, an unreadable spot state). Auto-pause judges only
-        complete data: a partial ledger must neither pause nor un-pause a strategy."""
+        complete data: a partial ledger must neither pause nor un-pause a strategy. `fresh`
+        skips the close-history cache (the run step's check must see this step's closes);
+        dashboard reads keep the cache."""
         if desk == "spot_paper":
             spot_trades, _, ok = self._spot_ledger(warnings)
             return tuple(spot_trades) if ok else None
-        closes, complete = self._exchange_closes(policy, warnings)
-        if not complete:
-            return None
+        built, complete = self._testnet_build(policy, warnings, fresh=fresh)
+        return built.trades if complete else None
+
+    def _testnet_build(
+        self, policy: CryptoRiskPolicy | None, warnings: list[str], *, fresh: bool = False
+    ) -> tuple[LedgerBuild, bool]:
+        """The testnet trades from the journal and the exchange closes, and whether the
+        exchange history was read in full. The build's warnings are added to `warnings`."""
 
         def fee_rate(symbol: str) -> Decimal:
             return self.fee_rate(symbol, policy, warnings)
 
+        closes, complete = self._exchange_closes(policy, warnings, fresh=fresh)
         built = build_testnet_trades(
             self._journal.read_all(),
             closes,
             fee_rate_for=fee_rate,
             flatten_times=flatten_times(self._audit_path),
         )
-        return built.trades
+        warnings.extend(built.warnings)
+        return built, complete
 
     def price(
         self,
@@ -227,14 +231,14 @@ class CryptoLedgerService:
         return priced
 
     def _exchange_closes(
-        self, policy: CryptoRiskPolicy | None, warnings: list[str]
+        self, policy: CryptoRiskPolicy | None, warnings: list[str], *, fresh: bool = False
     ) -> tuple[tuple[PositionClose, ...], bool]:
         """Closes from the exchange (merged into the store), or what the store already holds,
         and whether the exchange history was read in full (False: the stored closes may lack
         recent ones). Only read in testnet mode."""
         now = self._clock()
         cached = self._close_cache
-        if cached is not None and now - cached.fetched_at < _CLOSE_CACHE_TTL:
+        if not fresh and cached is not None and now - cached.fetched_at < _CLOSE_CACHE_TTL:
             warnings.extend(cached.warnings)
             return cached.closes, True
         stored = self._close_store.read_all()

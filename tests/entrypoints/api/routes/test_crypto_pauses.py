@@ -32,6 +32,7 @@ def pause(tmp_path: Path, desk: AutopilotDesk = "spot_paper", strategy: str = ST
 
 
 def client_for(tmp_path: Path, **kwargs: object) -> TestClient:
+    kwargs.setdefault("env_path", tmp_path / "missing.env")  # no credentials: hermetic
     return _make_client(tmp_path, crypto_policy_loader=lambda: _spot_policy(), **kwargs)  # type: ignore[arg-type]
 
 
@@ -165,3 +166,77 @@ def test_the_scorecard_rows_carry_the_pause_status(tmp_path: Path) -> None:
     (row,) = client.get("/api/crypto/scorecard").json()["rows"]
     assert row["paused"] is True and row["pause_reason"] == "drawdown 10.20R"
     assert row["paused_at"] is not None
+
+
+def corrupt(tmp_path: Path) -> None:
+    path = tmp_path / "runtime" / "crypto_strategy_pauses.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{broken", encoding="utf-8")
+
+
+def test_the_pauses_response_says_how_many_active_strategies_it_could_not_judge(
+    tmp_path: Path,
+) -> None:
+    # No testnet credentials in this client, so the testnet trade history is incomplete.
+    body = client_for(tmp_path).get("/api/crypto/strategies/pauses").json()
+    assert body["unevaluated"] >= 1
+    assert "Auto-pause can't judge" in body["attention"]
+    assert (
+        "keep trading unjudged" in body["attention"]
+        or "keeps trading unjudged" in body["attention"]
+    )
+    assert all(r["evaluated"] is False for r in body["rows"] if r["desk"] == "testnet")
+
+
+def test_resumable_is_true_only_for_a_paused_row(tmp_path: Path) -> None:
+    stop_out_one_trade(tmp_path)
+    client = client_for(tmp_path)
+    rows = client.get("/api/crypto/strategies/pauses").json()["rows"]
+    assert rows and all(r["resumable"] is False for r in rows)
+    pause(tmp_path)
+    rows = client.get("/api/crypto/strategies/pauses").json()["rows"]
+    mine = [r for r in rows if r["strategy"] == STRAT and r["desk"] == "spot_paper"]
+    assert mine[0]["paused"] is True and mine[0]["resumable"] is True
+
+
+def test_an_unreadable_pause_file_marks_every_row_held_and_not_resumable(tmp_path: Path) -> None:
+    stop_out_one_trade(tmp_path)
+    corrupt(tmp_path)
+    body = client_for(tmp_path).get("/api/crypto/strategies/pauses").json()
+    assert body["rows"] and all(r["paused"] and not r["resumable"] for r in body["rows"])
+    assert all("developer" in r["reason"] for r in body["rows"])
+    assert any("Pause records can't be read" in w or "unreadable" in w for w in body["warnings"])
+
+
+def test_the_scorecard_shows_every_row_paused_when_the_pause_file_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    stop_out_one_trade(tmp_path)
+    corrupt(tmp_path)
+    body = client_for(tmp_path).get("/api/crypto/scorecard").json()
+    assert body["rows"]
+    for row in body["rows"]:
+        assert row["paused"] is True
+        assert row["pause_reason"].startswith("Pause records can't be read")
+    assert any("Pause records can't be read" in w for w in body["warnings"])
+
+
+def test_resume_with_an_unreadable_pause_file_is_503_and_leaves_it_alone(tmp_path: Path) -> None:
+    corrupt(tmp_path)
+    resp = client_for(tmp_path).post(f"/api/crypto/strategies/spot_paper/{STRAT}/resume", json=GOOD)
+    assert resp.status_code == 503
+    assert (tmp_path / "runtime" / "crypto_strategy_pauses.json").read_text() == "{broken"
+    assert not (tmp_path / "runtime" / "audit.log").exists()
+
+
+def test_resume_is_503_and_changes_nothing_when_the_audit_log_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    pause(tmp_path)
+    audit = tmp_path / "runtime" / "audit.log"
+    audit.mkdir()  # a folder where the log file should be
+    resp = client_for(tmp_path).post(f"/api/crypto/strategies/spot_paper/{STRAT}/resume", json=GOOD)
+    assert resp.status_code == 503
+    assert "audit" in resp.json()["detail"]
+    saved = store(tmp_path).get("spot_paper", STRAT)
+    assert saved is not None and saved.paused is True

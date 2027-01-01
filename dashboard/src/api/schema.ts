@@ -631,7 +631,8 @@ export interface paths {
          * Resume Strategy
          * @description Resume a paused strategy (the owner's typed RESUME and a reason). OWNER ONLY: agents
          *     must never call this. The strategy's rule then counts only trades that close after
-         *     now. Not paused: 409.
+         *     now. Not paused: 409. The audit row is written first: if that fails, or the pause
+         *     records cannot be read, nothing is resumed (503).
          */
         post: operations["resume_strategy_api_crypto_strategies__desk___strategy__resume_post"];
         delete?: never;
@@ -4810,6 +4811,8 @@ export interface components {
             paused_at: string | null;
             /** Reason */
             reason: string | null;
+            /** Resumable */
+            resumable: boolean;
             /** Resume Reason */
             resume_reason: string | null;
             /** Resumed At */
@@ -4823,12 +4826,16 @@ export interface components {
         };
         /** StrategyPausesResponse */
         StrategyPausesResponse: {
+            /** Attention */
+            attention: string | null;
             /** Max Drawdown R */
             max_drawdown_r: number;
             /** Min Trades For Expectancy */
             min_trades_for_expectancy: number;
             /** Rows */
             rows: components["schemas"]["StrategyPauseRow"][];
+            /** Unevaluated */
+            unevaluated: number;
             /** Warnings */
             warnings?: string[];
         };

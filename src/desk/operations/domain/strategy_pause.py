@@ -64,12 +64,10 @@ def evaluate_auto_pause(rs: Sequence[Decimal], rule: CryptoAutoPause) -> PauseEv
     reason: str | None = None
     limit = f"{rule.max_drawdown_r.normalize():f}"
     if worst >= rule.max_drawdown_r:
-        reason = f"drawdown {worst:.2f}R from peak >= {limit}R"
+        reason = f"fell {worst:.1f}R below its peak (limit {limit}R)"
     elif expectancy is not None and count >= rule.min_trades_for_expectancy and expectancy < 0:
-        reason = (
-            f"expectancy {expectancy:+.2f}R < 0 after {count} trades"
-            f" (minimum {rule.min_trades_for_expectancy} trades)"
-        )
+        average = f"{expectancy:.2f}".replace("-", "\u2212")
+        reason = f"average {average}R after {count} trades (must be positive)"
     return PauseEvaluation(
         trades=count,
         cumulative_r=cumulative,

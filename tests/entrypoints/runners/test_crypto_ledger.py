@@ -140,3 +140,33 @@ def test_spot_closed_trades_are_none_when_the_state_is_unreadable(tmp_path: Path
     warnings: list[str] = []
     assert _service(tmp_path, Exchange()).closed_trades("spot_paper", None, warnings) is None
     assert any("Spot paper state" in w for w in warnings)
+
+
+def test_a_fresh_read_bypasses_the_close_cache_and_a_plain_one_keeps_it(tmp_path: Path) -> None:
+    seed(tmp_path / "runtime", 8)
+    exchange = Exchange([close_row(4)])
+    service = _service(tmp_path, exchange)
+    assert service.closed_trades("testnet", _crypto_policy(), []) is not None
+    after_first = len(exchange.calls)
+    assert after_first > 0
+    assert service.closed_trades("testnet", _crypto_policy(), []) is not None
+    assert len(exchange.calls) == after_first  # the 60 s cache served it
+    assert service.closed_trades("testnet", _crypto_policy(), [], fresh=True) is not None
+    assert len(exchange.calls) > after_first  # a fresh read goes back to the exchange
+
+
+def test_a_fresh_read_that_fails_is_incomplete_even_with_a_warm_cache(tmp_path: Path) -> None:
+    seed(tmp_path / "runtime", 8)
+    exchange = Exchange([close_row(4)])
+    service = _service(tmp_path, exchange)
+    assert service.closed_trades("testnet", _crypto_policy(), []) is not None
+    exchange.fail = True
+    assert service.closed_trades("testnet", _crypto_policy(), [], fresh=True) is None
+
+
+def test_closed_trades_keep_the_testnet_build_warnings(tmp_path: Path) -> None:
+    seed(tmp_path / "runtime", 8)
+    service = _service(tmp_path, Exchange([close_row(4) | {"accum_size": "200"}]))
+    warnings: list[str] = []
+    assert service.closed_trades("testnet", _crypto_policy(), warnings) is not None
+    assert any("quantity" in w for w in warnings)

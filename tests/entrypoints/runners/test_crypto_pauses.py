@@ -6,13 +6,17 @@ from pathlib import Path
 import pytest
 
 from desk.entrypoints.runners.crypto_pauses import (
+    ResumeNotAudited,
     StrategyNotPaused,
     StrategyPauseService,
 )
 from desk.operations.domain.crypto_autopilot import AutopilotDesk
 from desk.operations.domain.strategy_pause import paused_entry
 from desk.operations.domain.trade_ledger import LedgerTrade
-from desk.operations.infrastructure.strategy_pause_store import JsonStrategyPauseStore
+from desk.operations.infrastructure.strategy_pause_store import (
+    JsonStrategyPauseStore,
+    StrategyPauseStoreError,
+)
 from desk.risk.domain.crypto_policy import CryptoAutoPause, CryptoRiskPolicy
 from desk.shared.domain.primitives import Side
 from tests.entrypoints.api.routes.test_crypto import _crypto_policy
@@ -46,12 +50,19 @@ class FakeLedger:
     def __init__(self, trades: list[LedgerTrade] | None) -> None:
         self.trades = trades
         self.calls = 0
+        self.fresh_flags: list[bool] = []
 
     def closed_trades(
-        self, desk: AutopilotDesk, policy: CryptoRiskPolicy | None, warnings: list[str]
+        self,
+        desk: AutopilotDesk,
+        policy: CryptoRiskPolicy | None,
+        warnings: list[str],
+        *,
+        fresh: bool = False,
     ) -> tuple[LedgerTrade, ...] | None:
         del policy
         self.calls += 1
+        self.fresh_flags.append(fresh)
         if self.trades is None:
             warnings.append("Exchange close history could not be fetched")
             return None
@@ -106,7 +117,7 @@ def test_ten_r_of_drawdown_pauses_and_persists_it_with_the_time_and_reason(
     service, _, store, clock = make(tmp_path, losing(10))
     result = service.check("testnet", STRAT, policy())
     assert result.paused is True
-    assert result.reason is not None and "drawdown 10.00R" in result.reason
+    assert result.reason is not None and "fell 10.0R below its peak" in result.reason
     saved = store.get("testnet", STRAT)
     assert saved is not None and saved.paused is True
     assert saved.paused_at == clock.now and saved.reason == result.reason
@@ -116,9 +127,10 @@ def test_a_pause_survives_a_restart_without_asking_the_ledger(tmp_path: Path) ->
     service, _, store, clock = make(tmp_path, losing(10))
     service.check("testnet", STRAT, policy())
     restarted = StrategyPauseService(
-        trades=FakeLedger(None),
+        trades=FakeLedger(None),  # the ledger is down after the restart
         store=store,
-        clock=clock,  # the ledger is down after the restart
+        clock=clock,
+        audit_path=tmp_path / "audit.log",
     )
     result = restarted.check("testnet", STRAT, policy())
     assert result.paused is True and result.reason is not None
@@ -145,7 +157,7 @@ def test_a_pause_does_not_lift_itself_when_the_numbers_recover(tmp_path: Path) -
 def test_negative_expectancy_after_the_minimum_sample_pauses(tmp_path: Path) -> None:
     service, _, _, _ = make(tmp_path, [trade(i, "-0.1") for i in range(1, 41)])
     result = service.check("testnet", STRAT, policy())
-    assert result.paused is True and "expectancy" in (result.reason or "")
+    assert result.paused is True and "average" in (result.reason or "")
 
 
 def test_the_owner_thresholds_in_the_policy_apply(tmp_path: Path) -> None:
@@ -190,11 +202,13 @@ def test_an_incomplete_ledger_never_lifts_a_pause(tmp_path: Path) -> None:
 
 def test_a_ledger_that_raises_is_treated_as_incomplete(tmp_path: Path) -> None:
     class Boom:
-        def closed_trades(self, *args: object) -> tuple[LedgerTrade, ...]:
+        def closed_trades(self, *args: object, **kwargs: object) -> tuple[LedgerTrade, ...]:
             raise RuntimeError("gate exploded")
 
     store = JsonStrategyPauseStore(tmp_path / "p.json")
-    service = StrategyPauseService(trades=Boom(), store=store, clock=Clock())
+    service = StrategyPauseService(
+        trades=Boom(), store=store, clock=Clock(), audit_path=tmp_path / "audit.log"
+    )
     result = service.check("testnet", STRAT, policy())
     assert result.paused is False
     assert any("gate exploded" in w for w in result.warnings)
@@ -207,7 +221,7 @@ def test_an_unreadable_state_file_means_paused(tmp_path: Path) -> None:
     path.write_text("{broken", encoding="utf-8")
     result = service.check("testnet", STRAT, policy())
     assert result.paused is True
-    assert result.reason is not None and "unreadable" in result.reason
+    assert result.reason is not None and "can't be read" in result.reason
     assert path.read_text(encoding="utf-8") == "{broken"  # never overwritten
     del store
 
@@ -254,7 +268,7 @@ def test_after_a_resume_only_new_trades_can_pause_again(tmp_path: Path) -> None:
     later = [trade(24 * 21 + i, "-1") for i in range(10)]  # closed after the resume
     ledger.trades = [*old, *later]
     result = service.check("testnet", STRAT, policy())
-    assert result.paused is True and "drawdown 10.00R" in (result.reason or "")
+    assert result.paused is True and "fell 10.0R below its peak" in (result.reason or "")
 
 
 def test_resuming_a_strategy_that_is_not_paused_is_refused(tmp_path: Path) -> None:
@@ -275,7 +289,8 @@ def test_the_report_lists_known_and_traded_strategies_with_their_numbers(
 ) -> None:
     trades = [*losing(4, "-1"), trade(5, "2", strategy="other")]
     service, _, _, _ = make(tmp_path, trades)
-    rows, warnings = service.report(policy())
+    report = service.report(policy())
+    rows, warnings = report.rows, report.warnings
     by_key = {(r.desk, r.strategy): r for r in rows}
     assert set(by_key) == {("testnet", STRAT), ("testnet", "other")}
     mine = by_key[("testnet", STRAT)]
@@ -293,7 +308,7 @@ def test_the_report_counts_only_trades_since_the_resume(tmp_path: Path) -> None:
     clock.now = T0 + timedelta(days=20)
     service.resume("testnet", STRAT, "ok")
     ledger.trades = [*old, trade(24 * 21, "1")]
-    (row, *_), _ = service.report(policy())
+    (row, *_) = service.report(policy()).rows
     assert row.trades_since_resume == 1 and row.cumulative_r == Decimal(1)
     assert row.resumed_at == clock.now and row.since == clock.now
 
@@ -304,7 +319,8 @@ def test_the_report_of_a_paused_strategy_needs_no_ledger_but_says_numbers_are_mi
     service, ledger, _, _ = make(tmp_path, losing(10))
     service.check("testnet", STRAT, policy())
     ledger.trades = None
-    rows, warnings = service.report(policy())
+    report = service.report(policy())
+    rows, warnings = report.rows, report.warnings
     (row,) = [r for r in rows if r.strategy == STRAT]
     assert row.paused is True and row.reason
     assert row.evaluated is False and row.trades_since_resume is None
@@ -315,3 +331,118 @@ def test_the_report_never_writes_state(tmp_path: Path) -> None:
     service, _, store, _ = make(tmp_path, losing(10))
     service.report(policy())  # a read: even a breaching strategy is only paused by a run step
     assert store.read_all() == {}
+
+
+def test_check_passes_the_fresh_flag_to_the_ledger(tmp_path: Path) -> None:
+    service, ledger, _, _ = make(tmp_path, [])
+    service.check("testnet", STRAT, policy())
+    service.check("testnet", STRAT, policy(), fresh=True)
+    assert ledger.fresh_flags == [False, True]
+
+
+def test_the_report_reads_the_ledger_from_the_cache(tmp_path: Path) -> None:
+    service, ledger, _, _ = make(tmp_path, [])
+    service.report(policy())
+    assert ledger.fresh_flags and not any(ledger.fresh_flags)
+
+
+def test_resume_is_audited_before_the_state_is_saved(tmp_path: Path) -> None:
+    service, _, _, clock = make(tmp_path, losing(10))
+    service.check("testnet", STRAT, policy())
+    service.resume("testnet", STRAT, "reviewed")
+    lines = (tmp_path / "runtime" / "audit.log").read_text().splitlines()
+    entry = json.loads(lines[-1])
+    assert entry["event"] == "strategy_resumed" and entry["reason"] == "reviewed"
+    assert entry["desk"] == "testnet" and entry["strategy"] == STRAT
+    assert entry["time"] == clock.now.isoformat()
+
+
+def test_resume_is_refused_when_the_audit_row_cannot_be_written(tmp_path: Path) -> None:
+    service, _, store, _ = make(tmp_path, losing(10))
+    service.check("testnet", STRAT, policy())
+    audit = tmp_path / "runtime" / "audit.log"
+    audit.unlink()
+    audit.mkdir()  # a folder where the log file should be: appending fails
+    with pytest.raises(ResumeNotAudited):
+        service.resume("testnet", STRAT, "reviewed")
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.paused is True
+
+
+def test_resume_with_a_corrupt_store_raises_and_changes_nothing(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, [])
+    path = tmp_path / "runtime" / "crypto_strategy_pauses.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken", encoding="utf-8")
+    with pytest.raises(StrategyPauseStoreError):
+        service.resume("testnet", STRAT, "reviewed")
+    assert path.read_text(encoding="utf-8") == "{broken"
+    assert not (tmp_path / "runtime" / "audit.log").exists()
+
+
+def test_the_unreadable_reason_points_at_a_developer_fix_not_a_command(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, [])
+    path = tmp_path / "runtime" / "crypto_strategy_pauses.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken", encoding="utf-8")
+    result = service.check("testnet", STRAT, policy())
+    assert result.reason == (
+        "Pause records can't be read; every strategy is held for safety until a developer "
+        "repairs them"
+    )
+
+
+def test_resumable_is_true_only_for_a_normally_paused_row(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, [*losing(10), trade(1, "1", strategy="other")])
+    service.check("testnet", STRAT, policy())
+    rows = {r.strategy: r for r in service.report(policy()).rows if r.desk == "testnet"}
+    assert rows[STRAT].paused is True and rows[STRAT].resumable is True
+    assert rows["other"].paused is False and rows["other"].resumable is False
+
+
+def test_no_row_is_resumable_when_the_store_is_unreadable(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, [trade(1, "1")])
+    path = tmp_path / "runtime" / "crypto_strategy_pauses.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken", encoding="utf-8")
+    report = service.report(policy())
+    assert report.rows and all(r.paused and not r.resumable for r in report.rows)
+    assert any("Pause records can't be read" in (r.reason or "") for r in report.rows)
+
+
+def test_the_report_counts_active_strategies_it_could_not_judge(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, None)  # the ledger is incomplete
+    report = service.report(policy())
+    assert report.unevaluated == 1  # the one known testnet strategy
+    assert report.attention == (
+        "Auto-pause can't judge 1 strategy because the trade history is incomplete; "
+        "it keeps trading unjudged."
+    )
+
+
+def test_the_attention_message_is_plural_for_several_and_absent_when_all_is_judged(
+    tmp_path: Path,
+) -> None:
+    ledger = FakeLedger(None)
+    store = JsonStrategyPauseStore(tmp_path / "p.json")
+    service = StrategyPauseService(
+        trades=ledger,
+        store=store,
+        clock=Clock(),
+        audit_path=tmp_path / "audit.log",
+        known_strategies=lambda desk: ("a", "b") if desk == "testnet" else ("c",),
+    )
+    report = service.report(policy())
+    assert report.unevaluated == 3  # a, b and c: no desk's ledger could be read
+    assert report.attention is not None and "3 strategies" in report.attention
+    ledger.trades = []
+    healthy = service.report(policy())
+    assert healthy.unevaluated == 0 and healthy.attention is None
+
+
+def test_a_paused_strategy_is_not_counted_as_unjudged(tmp_path: Path) -> None:
+    service, ledger, _, _ = make(tmp_path, losing(10))
+    service.check("testnet", STRAT, policy())
+    ledger.trades = None
+    report = service.report(policy())
+    assert report.unevaluated == 0 and report.attention is None
