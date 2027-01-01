@@ -1,0 +1,411 @@
+"""The crypto autopilot: one daemon thread that runs the crypto lanes at each closed bar.
+
+It only submits `crypto_fetch` and `crypto_run_step` jobs through the job queue, so it never
+collides with a manual run and every step shows in Activity. It never writes or clears a kill
+flag: it refuses to start while one is engaged and halts (fail-closed) when one appears. State
+lives in memory only, so a fresh app always starts stopped.
+"""
+
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Final, Protocol
+
+from pydantic import BaseModel
+
+from desk.entrypoints.api.jobs.models import (
+    CryptoFetchJob,
+    CryptoFetchParams,
+    CryptoRunStepJob,
+    CryptoRunStepParams,
+    Job,
+    JobRequest,
+)
+from desk.operations.domain.crypto_autopilot import (
+    AutopilotConfig,
+    AutopilotLane,
+    AutopilotLaneStatus,
+    AutopilotState,
+    AutopilotStatus,
+    default_autopilot_lanes,
+    due_lanes,
+    lane_key,
+    latest_closed_bar_utc,
+    next_bar_close_utc,
+)
+from desk.risk.infrastructure.kill_switch import flag_engaged
+
+CLEAR_HINT: Final = "Safety → Clear kill switch"
+WARM_UP_TIMEFRAMES: Final = ("H1", "H4", "D1")
+MAX_IDLE_WAIT_SECONDS: Final = 2.0  # re-check the kill flags at least this often
+JOB_TIMEOUT_SECONDS: Final = 900.0
+JOIN_TIMEOUT_SECONDS: Final = 10.0
+_ACTIVE: Final = ("starting", "running")
+
+
+class PreflightCheckView(BaseModel):
+    name: str
+    ok: bool
+    detail: str
+
+
+class PreflightOutcome(BaseModel):
+    ok: bool
+    error: str | None
+    checks: list[PreflightCheckView]
+
+
+class AutopilotRefused(Exception):
+    """Start was refused; `status_code` is 409 (conflict, killed) or 422 (invalid, preflight)."""
+
+    def __init__(
+        self, status_code: int, message: str, checks: list[PreflightCheckView] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+        self.checks = checks or []
+
+
+class AutopilotJobs(Protocol):
+    def submit(self, request: JobRequest) -> Job: ...
+    def get(self, job_id: str) -> Job | None: ...
+    def cancel(self, job_id: str) -> Job | None: ...
+
+
+class CryptoAutopilot:
+    def __init__(
+        self,
+        *,
+        jobs: AutopilotJobs,
+        clock: Callable[[], datetime],
+        crypto_flag: Path,
+        global_flag: Callable[[], Path],
+        account_mode: Callable[[], str],
+        preflight: Callable[[], PreflightOutcome],
+        poll_seconds: float = 0.25,
+        use_thread: bool = True,
+    ) -> None:
+        self._jobs = jobs
+        self._clock = clock
+        self._crypto_flag = crypto_flag
+        self._global_flag = global_flag
+        self._account_mode = account_mode
+        self._preflight = preflight
+        self._poll = poll_seconds
+        self._use_thread = use_thread
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self.worker: threading.Thread | None = None
+        self._reset(AutopilotConfig())
+
+    def _reset(self, config: AutopilotConfig) -> None:
+        self._state: AutopilotState = "stopped"
+        self._config = config
+        self._lanes: tuple[AutopilotLane, ...] = ()
+        self._lane_status: dict[str, AutopilotLaneStatus] = {}
+        self._last_bar: dict[str, datetime] = {}
+        self._started_at: datetime | None = None
+        self._next_run_at: datetime | None = None
+        self._last_cycle_at: datetime | None = None
+        self._cycles = 0
+        self._filled = 0
+        self._rejected = 0
+        self._consecutive_errors = 0
+        self._halt_reason: str | None = None
+        self._last_error: str | None = None
+
+    # --- the API used by the routes -----------------------------------------------------------
+
+    def status(self) -> AutopilotStatus:
+        with self._lock:
+            return AutopilotStatus(
+                state=self._state,
+                config=self._config,
+                started_at=self._started_at,
+                next_run_at=self._next_run_at,
+                last_cycle_at=self._last_cycle_at,
+                cycles_completed=self._cycles,
+                trades_filled=self._filled,
+                trades_rejected=self._rejected,
+                consecutive_errors=self._consecutive_errors,
+                halt_reason=self._halt_reason,
+                last_error=self._last_error,
+                lanes=tuple(
+                    self._lane_status[lane_key(lane)]
+                    for lane in self._lanes
+                    if lane_key(lane) in self._lane_status
+                ),
+            )
+
+    def start(self, config: AutopilotConfig) -> AutopilotStatus:
+        self._refuse_if_busy()
+        lanes = default_autopilot_lanes(config)
+        if not lanes:
+            raise AutopilotRefused(
+                422, "Turn on Gate.io Testnet (Futures), Spot Paper, or both before starting."
+            )
+        self._refuse_if_killed()
+        self._refuse_if_live()
+        if config.enable_testnet:
+            outcome = self._preflight()
+            if not outcome.ok:
+                raise AutopilotRefused(
+                    422,
+                    outcome.error or "Gate.io testnet preflight failed.",
+                    list(outcome.checks),
+                )
+        with self._lock:
+            self._refuse_if_busy()
+            now = self._clock()
+            self._reset(config)
+            self._state = "starting"
+            self._lanes = lanes
+            self._started_at = now
+            self._lane_status = {lane_key(lane): AutopilotLaneStatus(lane=lane) for lane in lanes}
+            self._wake = threading.Event()
+            if self._use_thread:
+                self.worker = threading.Thread(
+                    target=self._run, name="desk-crypto-autopilot", daemon=True
+                )
+                self.worker.start()
+        return self.status()
+
+    def stop(self) -> AutopilotStatus:
+        """Pause: end the loop without touching any kill flag."""
+        with self._lock:
+            if self._state != "stopped":
+                self._state = "stopped"
+                self._next_run_at = None
+            self._wake.set()
+            worker = self.worker
+        self._join(worker)
+        return self.status()
+
+    def close(self) -> None:
+        self.stop()
+
+    @property
+    def thread_alive(self) -> bool:
+        worker = self.worker
+        return worker is not None and worker.is_alive()
+
+    # --- guards -------------------------------------------------------------------------------
+
+    def _refuse_if_busy(self) -> None:
+        with self._lock:
+            if self._state in _ACTIVE:
+                raise AutopilotRefused(409, "The crypto autopilot is already running.")
+            worker = self.worker
+        if worker is not None and worker is not threading.current_thread():
+            self._join(worker)
+            if worker.is_alive():
+                raise AutopilotRefused(409, "The crypto autopilot is still stopping; try again.")
+
+    def _kill_reason(self) -> str | None:
+        if flag_engaged(self._global_flag()):
+            return f"The global kill switch is engaged. Use {CLEAR_HINT}, then start again."
+        if flag_engaged(self._crypto_flag):
+            return f"The crypto kill switch is engaged. Use {CLEAR_HINT}, then start again."
+        return None
+
+    def _refuse_if_killed(self) -> None:
+        reason = self._kill_reason()
+        if reason is not None:
+            raise AutopilotRefused(409, reason)
+
+    def _refuse_if_live(self) -> None:
+        try:
+            mode = self._account_mode()
+        except Exception as exc:
+            raise AutopilotRefused(422, f"The crypto risk policy could not be read: {exc}") from exc
+        if mode == "live":
+            raise AutopilotRefused(
+                422, "The crypto policy is in live mode; the autopilot only runs testnet and paper."
+            )
+
+    def _join(self, worker: threading.Thread | None) -> None:
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=JOIN_TIMEOUT_SECONDS)
+
+    # --- the worker ---------------------------------------------------------------------------
+
+    def _run(self) -> None:
+        try:
+            self.warm_up()
+            while True:
+                wait = self.tick()
+                if wait is None:
+                    return
+                self._wake.wait(min(wait, MAX_IDLE_WAIT_SECONDS))
+        except Exception as exc:
+            self._halt(f"The autopilot stopped on an unexpected error: {type(exc).__name__}: {exc}")
+
+    def _active(self) -> bool:
+        with self._lock:
+            return self._state in _ACTIVE
+
+    def warm_up(self) -> None:
+        """Fetch H1/H4/D1 for each symbol. A failure is recorded but never blocks the run."""
+        with self._lock:
+            lanes = self._lanes
+            include_spot = self._config.enable_spot_paper
+        symbols = sorted({lane.symbol.removesuffix("_SPOT") for lane in lanes})
+        for symbol in symbols:
+            for timeframe in WARM_UP_TIMEFRAMES:
+                if not self._active():
+                    return
+                request = CryptoFetchJob(
+                    kind="crypto_fetch",
+                    params=CryptoFetchParams(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        include_spot=include_spot,
+                    ),
+                )
+                _, error = self._submit_and_wait(request)
+                if error is not None:
+                    self._note_error(f"warm-up {symbol} {timeframe}: {error}")
+
+    def tick(self) -> float | None:
+        """Run every lane with a new closed bar. Returns seconds to wait, or None when the
+        autopilot is not active (stopped or halted)."""
+        if not self._active():
+            return None
+        reason = self._kill_reason()
+        if reason is not None:
+            self._halt(reason)
+            return None
+        with self._lock:
+            self._state = "running"
+            config, lanes = self._config, self._lanes
+            last_bar = dict(self._last_bar)
+        now = self._clock()
+        buffer = config.bar_close_buffer_seconds
+        due = due_lanes(now, lanes, last_bar, buffer_seconds=buffer)
+        if due:
+            failed = False
+            for lane in due:
+                if not self._active():
+                    return None
+                reason = self._kill_reason()
+                if reason is not None:
+                    self._halt(reason)
+                    return None
+                if not self._run_lane(lane, now, buffer):
+                    failed = True
+                if not self._active():
+                    return None
+            if not self._finish_cycle(failed, config):
+                return None
+        return self._schedule_next(now, lanes, buffer)
+
+    def _schedule_next(self, now: datetime, lanes: tuple[AutopilotLane, ...], buffer: int) -> float:
+        upcoming = next_bar_close_utc(now, {lane.timeframe for lane in lanes}, buffer)
+        with self._lock:
+            if self._state in _ACTIVE:
+                self._next_run_at = upcoming
+        return max((upcoming - now).total_seconds(), 0.05)
+
+    def _finish_cycle(self, failed: bool, config: AutopilotConfig) -> bool:
+        with self._lock:
+            if self._state not in _ACTIVE:
+                return False
+            self._cycles += 1
+            self._last_cycle_at = self._clock()
+            self._consecutive_errors = self._consecutive_errors + 1 if failed else 0
+            exhausted = self._consecutive_errors >= config.max_consecutive_errors
+        if exhausted:
+            self._halt(
+                f"{config.max_consecutive_errors} cycles in a row had a failed lane. "
+                "Check Activity, then start again."
+            )
+            return False
+        return True
+
+    def _run_lane(self, lane: AutopilotLane, now: datetime, buffer: int) -> bool:
+        """Run one lane's step. Returns False when its job failed. May halt the autopilot."""
+        bar = latest_closed_bar_utc(now - timedelta(seconds=buffer), lane.timeframe)
+        request = CryptoRunStepJob(
+            kind="crypto_run_step",
+            params=CryptoRunStepParams(
+                spec=lane.spec,
+                symbol=lane.symbol,
+                execution_mode=lane.execution_mode,
+                bars_source="live",
+            ),
+        )
+        job, error = self._submit_and_wait(request)
+        outcome: str | None = None
+        halt: str | None = None
+        result = None if job is None else job.result
+        if error is None and result is not None and result.kind == "crypto_run_step":
+            outcome = result.outcome
+            if result.kill_switch_triggered or result.halted:
+                detail = result.halt_reason or "the run step reported a halt"
+                halt = f"{lane.spec} {lane.symbol} halted the desk: {detail}. Use {CLEAR_HINT}."
+        with self._lock:
+            key = lane_key(lane)
+            self._last_bar[key] = bar  # a failed bar is not retried; the error counter tracks it
+            previous = self._lane_status[key]
+            self._lane_status[key] = previous.model_copy(
+                update={
+                    "last_bar_time": bar,
+                    "last_run_at": self._clock(),
+                    "last_outcome": outcome if error is None else "error",
+                    "last_error": error,
+                }
+            )
+            if outcome == "filled":
+                self._filled += 1
+            elif outcome == "rejected":
+                self._rejected += 1
+            if error is not None:
+                self._last_error = f"{lane.spec} {lane.symbol}: {error}"
+        if halt is not None:
+            self._halt(halt)
+        return error is None
+
+    # --- jobs ---------------------------------------------------------------------------------
+
+    def _submit_and_wait(self, request: JobRequest) -> tuple[Job | None, str | None]:
+        """Submit and wait for the end. Returns (job, error); error is None when it was done."""
+        try:
+            job = self._jobs.submit(request)
+        except Exception as exc:
+            return None, f"{type(exc).__name__}: {exc}"
+        waited = 0.0
+        delay = min(0.005, self._poll)  # poll quickly at first, then back off
+        while True:
+            current = self._jobs.get(job.id)
+            if current is None:
+                return None, "the job disappeared from the queue"
+            if current.status == "done":
+                return current, None
+            if current.status in ("failed", "cancelled"):
+                return current, current.error or f"the job {current.status}"
+            if not self._active():
+                self._jobs.cancel(job.id)
+                return current, "cancelled: the autopilot was stopped"
+            if waited >= JOB_TIMEOUT_SECONDS:
+                self._jobs.cancel(job.id)
+                return current, f"timed out after {int(JOB_TIMEOUT_SECONDS)}s"
+            self._wake.wait(delay)
+            waited += delay
+            delay = min(delay * 2, self._poll)
+
+    # --- state changes ------------------------------------------------------------------------
+
+    def _halt(self, reason: str) -> None:
+        with self._lock:
+            if self._state not in _ACTIVE:
+                return
+            self._state = "halted"
+            self._halt_reason = reason
+            self._next_run_at = None
+        self._wake.set()
+
+    def _note_error(self, message: str) -> None:
+        with self._lock:
+            self._last_error = message

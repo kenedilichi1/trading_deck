@@ -897,6 +897,116 @@ def _mtf_view(mtf: TimeframeAlignment) -> CryptoMtfView:
     )
 
 
+def run_gateio_testnet_preflight(
+    *,
+    crypto_policy_loader: Callable[[], CryptoRiskPolicy],
+    env_path: Path,
+    gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None,
+) -> CryptoPreflightResponse:
+    """Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions).
+
+    Shared by the dashboard preflight button and the crypto autopilot start."""
+    checks: list[CryptoPreflightCheck] = []
+    try:
+        loaded = crypto_policy_loader()
+    except CryptoRiskPolicyError as exc:
+        msg = str(exc)
+        checks.append(CryptoPreflightCheck(name="policy", ok=False, detail=msg))
+        return CryptoPreflightResponse(
+            ok=False,
+            configured=False,
+            account_mode="paper",
+            checks=checks,
+            error=msg,
+        )
+
+    if loaded.account_mode == "live":
+        msg = "Testnet preflight refuses live mode"
+        checks.append(CryptoPreflightCheck(name="policy", ok=False, detail=msg))
+        return CryptoPreflightResponse(
+            ok=False,
+            configured=False,
+            account_mode="live",
+            checks=checks,
+            error=msg,
+        )
+
+    checks.append(
+        CryptoPreflightCheck(name="policy", ok=True, detail=f"account_mode={loaded.account_mode}")
+    )
+
+    env = read_dotenv(env_path)
+    api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
+    api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
+    if not api_key or not api_secret:
+        msg = "Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env"
+        checks.append(CryptoPreflightCheck(name="credentials", ok=False, detail=msg))
+        return CryptoPreflightResponse(
+            ok=False,
+            configured=False,
+            account_mode=loaded.account_mode,
+            checks=checks,
+            error=msg,
+        )
+
+    checks.append(
+        CryptoPreflightCheck(
+            name="credentials", ok=True, detail="Gate.io testnet API key configured"
+        )
+    )
+    creds = GateCredentials(api_key=api_key, api_secret=api_secret)
+    broker = (
+        gateio_preflight_factory(creds)
+        if gateio_preflight_factory is not None
+        else GateBroker(account_mode="testnet", credentials=creds)
+    )
+    try:
+        perms = broker.verify_api_key()
+    except GatePermissionError as exc:
+        msg = scrub_credentials(str(exc), api_secret, api_key)
+        has_withdrawal = "withdrawal" in msg.lower() or "transfer" in msg.lower()
+        checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
+        return CryptoPreflightResponse(
+            ok=False,
+            configured=True,
+            account_mode=loaded.account_mode,
+            has_withdrawal_permission=has_withdrawal,
+            checks=checks,
+            error=msg,
+        )
+    except GateBrokerError as exc:
+        msg = scrub_credentials(str(exc), api_secret, api_key)
+        checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
+        return CryptoPreflightResponse(
+            ok=False,
+            configured=True,
+            account_mode=loaded.account_mode,
+            checks=checks,
+            error=msg,
+        )
+
+    checks.append(
+        CryptoPreflightCheck(
+            name="api_key_permissions",
+            ok=True,
+            detail=(
+                f"trade-only verified (contract={perms.has_contract_trade}, "
+                f"spot={perms.has_spot_trade}, withdrawal=False)"
+            ),
+        )
+    )
+    return CryptoPreflightResponse(
+        ok=True,
+        configured=True,
+        account_mode=loaded.account_mode,
+        has_contract_trade=perms.has_contract_trade,
+        has_spot_trade=perms.has_spot_trade,
+        has_withdrawal_permission=False,
+        checks=checks,
+        error=None,
+    )
+
+
 def crypto_router(
     *,
     data_root: Path,
@@ -1618,106 +1728,10 @@ def crypto_router(
     @router.post("/api/crypto/preflight", dependencies=[Depends(write)])
     def run_crypto_preflight() -> CryptoPreflightResponse:
         """Verify Gate.io testnet API key hygiene (trade-only, zero withdrawal permissions)."""
-        checks: list[CryptoPreflightCheck] = []
-        try:
-            loaded = crypto_policy_loader()
-        except CryptoRiskPolicyError as exc:
-            msg = str(exc)
-            checks.append(CryptoPreflightCheck(name="policy", ok=False, detail=msg))
-            return CryptoPreflightResponse(
-                ok=False,
-                configured=False,
-                account_mode="paper",
-                checks=checks,
-                error=msg,
-            )
-
-        if loaded.account_mode == "live":
-            msg = "Testnet preflight refuses live mode"
-            checks.append(CryptoPreflightCheck(name="policy", ok=False, detail=msg))
-            return CryptoPreflightResponse(
-                ok=False,
-                configured=False,
-                account_mode="live",
-                checks=checks,
-                error=msg,
-            )
-
-        checks.append(
-            CryptoPreflightCheck(
-                name="policy", ok=True, detail=f"account_mode={loaded.account_mode}"
-            )
-        )
-
-        env = read_dotenv(env_path)
-        api_key = env.get("GATE_TESTNET_API_KEY", "").strip()
-        api_secret = env.get("GATE_TESTNET_API_SECRET", "").strip()
-        if not api_key or not api_secret:
-            msg = "Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env"
-            checks.append(CryptoPreflightCheck(name="credentials", ok=False, detail=msg))
-            return CryptoPreflightResponse(
-                ok=False,
-                configured=False,
-                account_mode=loaded.account_mode,
-                checks=checks,
-                error=msg,
-            )
-
-        checks.append(
-            CryptoPreflightCheck(
-                name="credentials", ok=True, detail="Gate.io testnet API key configured"
-            )
-        )
-        creds = GateCredentials(api_key=api_key, api_secret=api_secret)
-        broker = (
-            gateio_preflight_factory(creds)
-            if gateio_preflight_factory is not None
-            else GateBroker(account_mode="testnet", credentials=creds)
-        )
-        try:
-            perms = broker.verify_api_key()
-        except GatePermissionError as exc:
-            msg = scrub_credentials(str(exc), api_secret, api_key)
-            has_withdrawal = "withdrawal" in msg.lower() or "transfer" in msg.lower()
-            checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
-            return CryptoPreflightResponse(
-                ok=False,
-                configured=True,
-                account_mode=loaded.account_mode,
-                has_withdrawal_permission=has_withdrawal,
-                checks=checks,
-                error=msg,
-            )
-        except GateBrokerError as exc:
-            msg = scrub_credentials(str(exc), api_secret, api_key)
-            checks.append(CryptoPreflightCheck(name="api_key_permissions", ok=False, detail=msg))
-            return CryptoPreflightResponse(
-                ok=False,
-                configured=True,
-                account_mode=loaded.account_mode,
-                checks=checks,
-                error=msg,
-            )
-
-        checks.append(
-            CryptoPreflightCheck(
-                name="api_key_permissions",
-                ok=True,
-                detail=(
-                    f"trade-only verified (contract={perms.has_contract_trade}, "
-                    f"spot={perms.has_spot_trade}, withdrawal=False)"
-                ),
-            )
-        )
-        return CryptoPreflightResponse(
-            ok=True,
-            configured=True,
-            account_mode=loaded.account_mode,
-            has_contract_trade=perms.has_contract_trade,
-            has_spot_trade=perms.has_spot_trade,
-            has_withdrawal_permission=False,
-            checks=checks,
-            error=None,
+        return run_gateio_testnet_preflight(
+            crypto_policy_loader=crypto_policy_loader,
+            env_path=env_path,
+            gateio_preflight_factory=gateio_preflight_factory,
         )
 
     @router.get("/api/crypto/spot-rules")

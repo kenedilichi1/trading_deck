@@ -11,7 +11,8 @@ import json
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -21,10 +22,20 @@ from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from desk.entrypoints.api.jobs.crypto_autopilot import (
+    CryptoAutopilot,
+    PreflightCheckView,
+    PreflightOutcome,
+)
 from desk.entrypoints.api.jobs.manager import JobManager, JobRunner
 from desk.entrypoints.api.jobs.runner import DeskJobRunner, IntelligenceFeedsFactory
 from desk.entrypoints.api.routes.charts import charts_router
-from desk.entrypoints.api.routes.crypto import CryptoTickStreamFactory, crypto_router
+from desk.entrypoints.api.routes.crypto import (
+    CryptoTickStreamFactory,
+    crypto_router,
+    run_gateio_testnet_preflight,
+)
+from desk.entrypoints.api.routes.crypto_autopilot import crypto_autopilot_router
 from desk.entrypoints.api.routes.day_review import day_review_router
 from desk.entrypoints.api.routes.intelligence import intelligence_router
 from desk.entrypoints.api.routes.jobs import jobs_router
@@ -532,10 +543,47 @@ def _install_job_routers(
         )
     )
 
+    def preflight() -> PreflightOutcome:
+        report = run_gateio_testnet_preflight(
+            crypto_policy_loader=cfg.crypto_policy_loader,
+            env_path=cfg.env_path,
+            gateio_preflight_factory=cfg.gateio_preflight_factory,
+        )
+        return PreflightOutcome(
+            ok=report.ok,
+            error=report.error,
+            checks=[
+                PreflightCheckView(name=c.name, ok=c.ok, detail=c.detail) for c in report.checks
+            ],
+        )
+
+    autopilot = CryptoAutopilot(
+        jobs=jobs,
+        clock=cfg.clock,
+        crypto_flag=crypto_flag,
+        global_flag=global_flag,
+        account_mode=lambda: cfg.crypto_policy_loader().account_mode,
+        preflight=preflight,
+    )
+    app.state.autopilot = autopilot
+    app.include_router(crypto_autopilot_router(autopilot, write))
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """On shutdown, stop the crypto autopilot thread and the job worker (never touches flags)."""
+    yield
+    autopilot: CryptoAutopilot | None = getattr(app.state, "autopilot", None)
+    if autopilot is not None:
+        autopilot.close()
+    jobs: JobManager | None = getattr(app.state, "jobs", None)
+    if jobs is not None:
+        jobs.close()
+
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
     cfg = config or AppConfig()
-    app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Desk dashboard API", docs_url=None, redoc_url=None, lifespan=_lifespan)
     install_origin_check(app, own_origins(cfg.port, cfg.extra_origins))
     sessions = Sessions(cfg.session_token or secrets.token_urlsafe(32))
     audit_path = cfg.audit_log or cfg.runtime_dir / "audit.log"
