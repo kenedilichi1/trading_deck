@@ -12,6 +12,7 @@ from desk.operations.domain.crypto_autopilot import (
     desk_strategies,
     due_lanes,
     lane_key,
+    lane_reason,
     latest_closed_bar_utc,
     next_bar_close_utc,
     strategy_selection_error,
@@ -242,3 +243,55 @@ def test_lane_is_frozen_and_hashable() -> None:
         execution_mode="testnet",
     )
     assert hash(lane) == hash(lane.model_copy())
+
+
+def _reason(**over: object) -> str:
+    args: dict[str, object] = {
+        "error": None,
+        "halted": False,
+        "halt_reason": None,
+        "warming_up": False,
+        "signal_found": False,
+        "outcome": None,
+        "position_action": "none",
+        "reasons": [],
+    }
+    args.update(over)
+    return lane_reason(**args)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("over", "expected"),
+    [
+        ({}, "no signal"),
+        ({"reasons": ["adx_below_threshold"]}, "no signal: adx_below_threshold"),
+        ({"warming_up": True, "reasons": ["warming_up"]}, "warming up"),
+        ({"warming_up": True, "position_action": "hold"}, "warming up"),
+        (
+            {"position_action": "none", "reasons": ["position_held_by:crypto_range_1h"]},
+            "held by crypto_range_1h",
+        ),
+        ({"reasons": ["position_owner_unknown"]}, "owner unknown"),
+        (
+            {"signal_found": True, "outcome": "rejected", "reasons": ["fee_gate_failed: 0.3%"]},
+            "rejected: fee_gate_failed: 0.3%",
+        ),
+        ({"signal_found": True, "outcome": "rejected", "reasons": []}, "rejected"),
+        (
+            {"position_action": "hold", "reasons": ["open_position_already_exists"]},
+            "managing: hold",
+        ),
+        ({"position_action": "closed", "outcome": "filled"}, "managing: closed"),
+        ({"position_action": "stop_tightened", "outcome": "filled"}, "managing: stop_tightened"),
+        ({"halted": True, "halt_reason": "crypto_kill_switch"}, "halted: crypto_kill_switch"),
+        ({"halted": True, "warming_up": True, "halt_reason": "x"}, "halted: x"),
+        ({"halted": True}, "halted"),
+        ({"error": "boom"}, "error"),
+        ({"signal_found": True, "outcome": "filled"}, "entered"),
+        ({"signal_found": True, "outcome": "dry_run"}, "entered (dry run)"),
+        ({"signal_found": True, "outcome": "emergency_closed"}, "emergency closed"),
+        ({"reasons": ["bar_already_processed"]}, "bar already processed"),
+    ],
+)
+def test_lane_reason_reads_the_run_step_result(over: dict[str, object], expected: str) -> None:
+    assert _reason(**over) == expected

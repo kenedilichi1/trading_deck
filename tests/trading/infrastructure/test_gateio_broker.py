@@ -1218,3 +1218,120 @@ def test_update_stop_loss_compares_against_tightest_of_multiple_open_stops() -> 
     with pytest.raises(GateOrderRejected, match="widen"):
         b_short.update_stop_loss("ETHUSDT", side=Side.SELL, new_stop=Decimal("3050"))
     assert writes == []
+
+
+def _close_row(**over: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "time": 1_780_000_600.5,
+        "contract": "BTC_USDT",
+        "side": "long",
+        "pnl": "9.40",
+        "pnl_pnl": "10.00",
+        "pnl_fund": "0.10",
+        "pnl_fee": "-0.70",
+        "text": "api",
+        "max_size": "100",
+        "accum_size": "100",
+        "first_open_time": 1_780_000_000,
+        "long_price": "60000.0",
+        "short_price": "61000.0",
+    }
+    row.update(over)
+    return row
+
+
+def test_position_close_history_is_a_signed_read_only_get_and_parses_rows() -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None, dict[str, str]]] = []
+    pages = [
+        [
+            _close_row(),
+            _close_row(
+                contract="ETH_USDT",
+                side="short",
+                pnl="-3",
+                pnl_fee="-0.2",
+                pnl_fund="0",
+                max_size="10",
+                accum_size="10",
+                long_price="3100",  # a short closes with a buy: the exit
+                short_price="3000",  # the entry
+            ),
+        ]
+    ]
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        calls.append((method, url, data, headers))
+        return pages.pop(0) if pages else []
+
+    broker = GateBroker(credentials=_creds(), http_request=fake_http, clock=lambda: FIXED_NOW)
+    closes = broker.position_close_history(since=datetime(2026, 5, 1, tzinfo=UTC), page_size=3)
+
+    assert [c[0] for c in calls] == ["GET"]
+    assert calls[0][1] == f"{TESTNET_BASE_URL}/futures/usdt/position_close"
+    assert calls[0][2] is not None and calls[0][2]["from"] == int(
+        datetime(2026, 5, 1, tzinfo=UTC).timestamp()
+    )
+    assert calls[0][3]["SIGN"]
+    assert len(closes) == 2
+    long_close, short_close = closes
+    assert long_close.symbol == "BTCUSDT"
+    assert long_close.side is Side.BUY
+    assert long_close.qty == Decimal("0.0100")  # 100 contracts * 0.0001
+    assert long_close.entry_price == Decimal("60000.0")
+    assert long_close.exit_price == Decimal("61000.0")
+    assert long_close.pnl_usdt == Decimal("9.40")
+    assert long_close.fees_usdt == Decimal("0.70")
+    assert long_close.funding_usdt == Decimal("0.10")
+    assert long_close.closed_at == datetime.fromtimestamp(1_780_000_600.5, tz=UTC)
+    assert long_close.opened_at == datetime.fromtimestamp(1_780_000_000, tz=UTC)
+    assert short_close.symbol == "ETHUSDT"
+    assert short_close.side is Side.SELL
+    assert short_close.qty == Decimal("0.10")
+    assert short_close.entry_price == Decimal("3000")
+    assert short_close.exit_price == Decimal("3100")
+
+
+def test_position_close_history_pages_until_a_short_page() -> None:
+    offsets: list[Any] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        assert data is not None
+        offsets.append(data.get("offset"))
+        return [_close_row(time=1_780_000_600 + i) for i in range(2)] if data["offset"] == 0 else []
+
+    broker = GateBroker(credentials=_creds(), http_request=fake_http, clock=lambda: FIXED_NOW)
+    closes = broker.position_close_history(page_size=2)
+    assert len(closes) == 2
+    assert offsets == [0, 2]
+
+
+def test_position_close_history_fails_closed_on_malformed_payload() -> None:
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: {"label": "INVALID_KEY", "message": "bad"},
+        clock=lambda: FIXED_NOW,
+    )
+    with pytest.raises(GateBrokerError):
+        broker.position_close_history()
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: [_close_row(long_price="not-a-number")],
+        clock=lambda: FIXED_NOW,
+    )
+    with pytest.raises(GateBrokerError):
+        broker.position_close_history()
+
+
+def test_position_close_history_skips_contracts_it_cannot_size() -> None:
+    rows = [_close_row(contract="DOGE_USDT"), _close_row()]
+    broker = GateBroker(
+        credentials=_creds(),
+        http_request=lambda m, u, h, d: rows if d and d["offset"] == 0 else [],
+        clock=lambda: FIXED_NOW,
+    )
+    closes = broker.position_close_history()
+    assert [c.symbol for c in closes] == ["BTCUSDT"]

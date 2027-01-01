@@ -21,6 +21,7 @@ from desk.market_data.infrastructure.gateio_public import (
     parse_gate_contract_stats,
     parse_gate_funding_history,
     parse_gate_futures_candlesticks,
+    parse_gate_futures_contract,
     parse_gate_futures_ticker,
     parse_gate_spot_candlesticks,
     parse_gate_spot_pair_rules,
@@ -932,3 +933,52 @@ def test_client_fetch_open_interest_hits_contract_stats_endpoint() -> None:
     assert pts[0].symbol == "SOLUSDT"
     assert pts[0].open_interest == Decimal("50000")
     assert pts[0].lsr_taker == Decimal("0.95")
+
+
+_CONTRACT = {
+    "name": "ETH_USDT",
+    "quanto_multiplier": "0.01",
+    "order_size_min": 1,
+    "taker_fee_rate": "0.0005",
+    "trade_status": "trading",
+}
+
+
+def test_parse_gate_futures_contract_reads_quanto_and_minimum_order() -> None:
+    spec = parse_gate_futures_contract(_CONTRACT, symbol="ETHUSDT")
+    assert spec.gate_contract == "ETH_USDT"
+    assert spec.quanto_multiplier == Decimal("0.01")
+    assert spec.order_size_min == 1
+    assert spec.min_qty == Decimal("0.01")
+    assert spec.taker_fee_rate == Decimal("0.0005")
+    assert parse_gate_futures_contract(
+        {**_CONTRACT, "order_size_min": "3", "taker_fee_rate": ""}, symbol="ETHUSDT"
+    ).min_qty == Decimal("0.03")
+
+
+def test_parse_gate_futures_contract_fails_closed_on_bad_payloads() -> None:
+    bad: tuple[Any, ...] = (
+        [],
+        {"label": "CONTRACT_NOT_FOUND", "message": "no"},
+        {**_CONTRACT, "quanto_multiplier": "0"},
+        {**_CONTRACT, "quanto_multiplier": None},
+        {**_CONTRACT, "order_size_min": 0},
+        {**_CONTRACT, "order_size_min": "x"},
+        {**_CONTRACT, "name": ""},
+    )
+    for payload in bad:
+        with pytest.raises(GateMarketDataError):
+            parse_gate_futures_contract(payload, symbol="ETHUSDT")
+
+
+def test_client_fetches_the_futures_contract_spec_from_the_public_endpoint() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, params: dict[str, Any]) -> Any:
+        seen.append((url, params))
+        return _CONTRACT
+
+    client = GatePublicMarketData(testnet=True, http_get=fake_get)
+    spec = client.fetch_futures_contract_spec("ETHUSDT")
+    assert seen == [(f"{TESTNET_BASE_URL}/futures/usdt/contracts/ETH_USDT", {})]
+    assert spec.min_qty == Decimal("0.01")

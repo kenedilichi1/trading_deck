@@ -43,6 +43,7 @@ from desk.trading.application.crypto_ports import (
     CryptoUnprotectedPositionError,
     EmergencyCloseReport,
 )
+from desk.trading.domain.position_close import PositionClose
 
 __all__ = [
     "DEFAULT_GATE_QUANTO_MULTIPLIERS",
@@ -589,6 +590,83 @@ class GateBroker:
                 )
             )
         return tuple(positions)
+
+    def position_close_history(
+        self, *, since: datetime | None = None, page_size: int = 100, max_pages: int = 10
+    ) -> tuple[PositionClose, ...]:
+        """Read-only: closed futures positions, newest first (`GET /futures/usdt/position_close`).
+
+        Rows for contracts this adapter has no quanto multiplier for are skipped (the desk
+        never trades them). A malformed row or an error payload raises `GateBrokerError`."""
+        if page_size <= 0 or max_pages <= 0:
+            raise ValueError("page_size and max_pages must be positive")
+        closes: list[PositionClose] = []
+        for page in range(max_pages):
+            params: dict[str, Any] = {"limit": page_size, "offset": page * page_size}
+            if since is not None:
+                params["from"] = int(_to_epoch_sec_str(since))
+            payload = self._signed_request("GET", "/futures/usdt/position_close", params)
+            if not isinstance(payload, list):
+                raise GateBrokerError("/futures/usdt/position_close: payload must be a JSON list")
+            for item in payload:
+                parsed = self._parse_position_close(item)
+                if parsed is not None:
+                    closes.append(parsed)
+            if len(payload) < page_size:
+                break
+        return tuple(closes)
+
+    def _parse_position_close(self, item: Any) -> PositionClose | None:
+        if not isinstance(item, dict):
+            raise GateBrokerError(f"/futures/usdt/position_close: malformed row {item!r}")
+        contract = item.get("contract")
+        if not isinstance(contract, str) or not contract:
+            raise GateBrokerError("/futures/usdt/position_close: missing 'contract'")
+        quanto = self._quanto_multipliers.get(contract)
+        if quanto is None:
+            return None
+        side_raw = item.get("side")
+        if side_raw not in ("long", "short"):
+            raise GateBrokerError(f"/futures/usdt/position_close: bad side {side_raw!r}")
+        side = Side.BUY if side_raw == "long" else Side.SELL
+        contracts = abs(_parse_decimal(item.get("accum_size") or item.get("max_size"), "size"))
+        if contracts == 0:
+            raise GateBrokerError("/futures/usdt/position_close: zero size")
+        long_price = _parse_decimal(item.get("long_price"), "long_price")
+        short_price = _parse_decimal(item.get("short_price"), "short_price")
+        # A long is opened with a buy (long_price) and closed with a sell (short_price).
+        entry, exit_ = (long_price, short_price) if side is Side.BUY else (short_price, long_price)
+
+        def money(name: str) -> Decimal:
+            raw = item.get(name)
+            return Decimal(0) if raw in ("", None) else _parse_decimal(raw, name)
+
+        opened_raw = item.get("first_open_time")
+        try:
+            closed_at = datetime.fromtimestamp(float(item["time"]), tz=UTC)
+            opened_at = (
+                datetime.fromtimestamp(float(opened_raw), tz=UTC)
+                if opened_raw not in ("", None, 0)
+                else None
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise GateBrokerError(f"/futures/usdt/position_close: bad time ({exc})") from exc
+        try:
+            return PositionClose(
+                symbol=_from_gate_contract(contract),
+                side=side,
+                opened_at=opened_at,
+                closed_at=closed_at,
+                qty=contracts * quanto,
+                entry_price=entry,
+                exit_price=exit_,
+                pnl_usdt=money("pnl"),
+                fees_usdt=abs(money("pnl_fee")),
+                funding_usdt=money("pnl_fund"),
+                text=str(item.get("text") or ""),
+            )
+        except ValueError as exc:
+            raise GateBrokerError(f"/futures/usdt/position_close: invalid row ({exc})") from exc
 
     def place_market_order(
         self,

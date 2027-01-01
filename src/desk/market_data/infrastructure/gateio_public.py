@@ -75,6 +75,22 @@ class SpotPairRules:
 
 
 @dataclass(frozen=True)
+class FuturesContractSpec:
+    """Live Gate.io USDT-futures contract sizing rules (read-only, public)."""
+
+    symbol: str
+    gate_contract: str
+    quanto_multiplier: Decimal
+    order_size_min: int
+    taker_fee_rate: Decimal | None
+
+    @property
+    def min_qty(self) -> Decimal:
+        """The smallest order, in base units."""
+        return self.quanto_multiplier * self.order_size_min
+
+
+@dataclass(frozen=True)
 class OpenInterestPoint:
     """Single Gate.io futures contract_stats open-interest / LSR observation (UTC)."""
 
@@ -440,6 +456,35 @@ def parse_gate_spot_pair_rules(payload: Any, *, symbol: str) -> SpotPairRules:
     )
 
 
+def parse_gate_futures_contract(payload: Any, *, symbol: str) -> FuturesContractSpec:
+    """Parse Gate.io `GET /futures/usdt/contracts/{contract}` into `FuturesContractSpec`."""
+    endpoint = "/futures/usdt/contracts"
+    if not isinstance(payload, dict):
+        raise GateMarketDataError(f"{endpoint}: payload must be a JSON object")
+    if "label" in payload:
+        label = payload.get("label")
+        message = payload.get("message", "unknown error")
+        raise GateMarketDataError(f"{endpoint}: Gate.io error {label} ({message})")
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise GateMarketDataError(f"{endpoint}: missing or blank 'name' in {payload!r}")
+    quanto = _parse_positive_decimal(
+        payload.get("quanto_multiplier"), "quanto_multiplier", endpoint
+    )
+    size_min = _parse_positive_decimal(payload.get("order_size_min"), "order_size_min", endpoint)
+    if size_min != size_min.to_integral_value():
+        raise GateMarketDataError(f"{endpoint}: order_size_min must be whole, got {size_min}")
+    return FuturesContractSpec(
+        symbol=symbol,
+        gate_contract=name.strip(),
+        quanto_multiplier=quanto,
+        order_size_min=int(size_min),
+        taker_fee_rate=_parse_optional_non_negative_decimal(
+            payload.get("taker_fee_rate"), "taker_fee_rate", endpoint
+        ),
+    )
+
+
 def parse_gate_contract_stats(payload: Any, *, symbol: str) -> tuple[OpenInterestPoint, ...]:
     """Parse Gate.io `GET /futures/usdt/contract_stats` payload sorted ascending by UTC time."""
     endpoint = "/futures/usdt/contract_stats"
@@ -733,6 +778,12 @@ class GatePublicMarketData:
         url = f"{self.base_url}/spot/currency_pairs/{gate_pair}"
         payload = self._http_get(url, {})
         return parse_gate_spot_pair_rules(payload, symbol=symbol)
+
+    def fetch_futures_contract_spec(self, symbol: str) -> FuturesContractSpec:
+        """Fetch the contract's quanto multiplier and minimum order size (public, read-only)."""
+        contract = to_gate_symbol(symbol)
+        payload = self._http_get(f"{self.base_url}/futures/usdt/contracts/{contract}", {})
+        return parse_gate_futures_contract(payload, symbol=symbol)
 
     def fetch_open_interest(
         self,

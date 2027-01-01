@@ -173,3 +173,11 @@ def test_unreadable_global_flag_location_counts_as_engaged(tmp_path: Path) -> No
         assert crypto_kill_switch_engaged(policy) is True
     finally:
         locked.chmod(0o700)
+
+
+def test_reality_view_is_optional_in_the_file(tmp_path: Path) -> None:
+    assert "reality_view" not in committed_text()
+    assert load_crypto_risk_policy().reality_view.capital_usdt == Decimal("20")
+    text = committed_text() + "\nreality_view:\n  capital_usdt: 30\n"
+    policy = load_crypto_risk_policy(write_policy(tmp_path, text))
+    assert policy.reality_view.capital_usdt == Decimal("30")

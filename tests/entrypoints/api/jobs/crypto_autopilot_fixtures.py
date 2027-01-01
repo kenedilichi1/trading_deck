@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from desk.entrypoints.api.jobs.crypto_autopilot import (
     CryptoAutopilot,
@@ -44,6 +45,9 @@ def run_step_result(
     halted: bool = False,
     kill: bool = False,
     halt_reason: str | None = None,
+    reasons: list[str] | None = None,
+    warming_up: bool = False,
+    position_action: Literal["none", "hold", "closed"] = "none",
 ) -> CryptoRunStepResult:
     p = request.params
     return CryptoRunStepResult(
@@ -57,6 +61,9 @@ def run_step_result(
         equity_usdt="20",
         halted=halted,
         halt_reason=halt_reason,
+        warming_up=warming_up,
+        position_action=position_action,
+        reasons=reasons or [],
         signal_found=outcome is not None,
         outcome=outcome,
         kill_switch_triggered=kill,
