@@ -140,4 +140,46 @@ describe("ScorecardCard", () => {
     expect(within(detail).getByText(/stopped at the drawdown limit/i)).toBeInTheDocument();
     expect(await within(detail).findByText("No closed trades yet. Trades appear here as the autopilot takes them.")).toBeInTheDocument();
   });
+
+  it("says plainly when trades are missing or only estimated", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/scorecard": {
+          body: {
+            ...fx.cryptoScorecard,
+            unresolved: 2,
+            unpriced_trades: 1,
+            rows: [fx.scorecardRow({ estimated_trades: 3 })],
+          },
+        },
+      }),
+    );
+    renderAt(<ScorecardCard />, "/crypto");
+    const card = await screen.findByTestId("scorecard-card");
+    const note = await within(card).findByTestId("scorecard-gaps");
+    expect(note).toHaveTextContent("1 trade has no price and is left out of the numbers.");
+    expect(note).toHaveTextContent("2 trades could not be rebuilt.");
+    expect(note).toHaveTextContent("3 trades are estimated from the journal (no exchange record).");
+  });
+
+  it("shows no gaps note when every trade is priced from the exchange", async () => {
+    mockApi(routes());
+    renderAt(<ScorecardCard />, "/crypto");
+    await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    expect(screen.queryByTestId("scorecard-gaps")).not.toBeInTheDocument();
+  });
+
+  it("breaks the $20 curve skips down by reason and says what the curve models", async () => {
+    const user = userEvent.setup();
+    mockApi(routes());
+    renderAt(<ScorecardCard />, "/crypto");
+    await user.click(await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Took 9 trades. Skipped 3: 2 not placeable at $20, 1 refused by the fee gate.",
+    );
+    expect(dialog).toHaveTextContent(
+      "Curve model: fixed $20 size; micro drawdown, daily and weekly loss stops; no concurrency or group-risk limits",
+    );
+  });
 });

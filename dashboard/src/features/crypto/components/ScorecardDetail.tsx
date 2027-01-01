@@ -3,6 +3,7 @@ import { Alert, Modal, Stack, Table, Text, Title } from "@mantine/core";
 import { ErrorNote } from "@/components/States";
 import { useStrategyLedger } from "@/features/crypto/hooks/useCryptoScorecard";
 import {
+  curveSkipSummary,
   EMPTY_TRADES_TEXT,
   exitReasonLabel,
   fmtCapital,
@@ -58,10 +59,12 @@ function TradeRow({ t, capital }: { t: CryptoLedgerTrade; capital: number }) {
 export function ScorecardDetail({
   row,
   capital,
+  curveModel,
   onClose,
 }: {
   row: CryptoScorecardRow;
   capital: number;
+  curveModel: string | null;
   onClose: () => void;
 }) {
   const ledger = useStrategyLedger(row.desk, row.strategy);
@@ -94,9 +97,18 @@ export function ScorecardDetail({
           </Text>
         )}
         <Text size="xs" c="dimmed">
-          Took {row.curve_trades_taken} trades, skipped {row.curve_trades_skipped} that could not be
-          placed at {cap}.
+          {curveSkipSummary(
+            row.curve_trades_taken,
+            row.curve_trades_skipped,
+            row.curve_skipped,
+            cap,
+          )}
         </Text>
+        {curveModel && (
+          <Text size="xs" c="dimmed">
+            Curve model: {curveModel}
+          </Text>
+        )}
         {row.curve_stopped_at && (
           <Alert color="orange" variant="light" role="status">
             The {cap} curve stopped at the drawdown limit on {utcLabel(row.curve_stopped_at)}. Later

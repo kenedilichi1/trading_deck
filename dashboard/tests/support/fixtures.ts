@@ -1246,12 +1246,24 @@ export function scorecardRow(overrides: Partial<CryptoScorecardRow> = {}): Crypt
     best_mfe_r: 2.4,
     worst_mae_r: -1.1,
     unpriced_trades: 0,
+    estimated_trades: 0,
+    curve_skipped: {
+      unplaceable: 2,
+      fee_gate: 1,
+      unpriced: 0,
+      after_daily_stop: 0,
+      after_weekly_stop: 0,
+      after_drawdown_stop: 0,
+    },
     ...overrides,
   };
 }
 
 export const cryptoScorecard: CryptoScorecardResponse = {
   capital_usdt: 20,
+  curve_model: "fixed $20 size; micro drawdown, daily and weekly loss stops; no concurrency or group-risk limits",
+  unresolved: 0,
+  unpriced_trades: 0,
   rows: [
     scorecardRow(),
     scorecardRow({
@@ -1282,6 +1294,7 @@ export const cryptoLedger: CryptoLedgerResponse = {
   trades: [
     {
       trade_id: "t1",
+      warnings: [],
       desk: "testnet",
       source: "journal",
       strategy: "crypto_trend_4h",
@@ -1315,6 +1328,7 @@ export const cryptoLedger: CryptoLedgerResponse = {
     },
     {
       trade_id: "t2",
+      warnings: [],
       desk: "testnet",
       source: "journal",
       strategy: "crypto_trend_4h",

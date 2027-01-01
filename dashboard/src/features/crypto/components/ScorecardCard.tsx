@@ -12,12 +12,32 @@ import {
   confidenceLabel,
   fmtR,
   fmtCapital,
+  gapSentences,
   pctLabel,
   rColor,
 } from "@/features/crypto/utils/scorecard";
 import type { CryptoScorecardResponse, CryptoScorecardRow, ScorecardDesk } from "@/types/crypto";
 
 const DASH = "—";
+
+/** Trades the numbers leave out or only estimate, so a trade count can't hide them. */
+function GapsNote({ data }: { data: CryptoScorecardResponse }) {
+  const lines = gapSentences({
+    unpriced: data.unpriced_trades,
+    unresolved: data.unresolved,
+    estimated: data.rows.reduce((sum, r) => sum + r.estimated_trades, 0),
+  });
+  if (lines.length === 0) return null;
+  return (
+    <Alert color="gray" variant="light" role="status" data-testid="scorecard-gaps">
+      {lines.map((line) => (
+        <Text key={line} size="xs">
+          {line}
+        </Text>
+      ))}
+    </Alert>
+  );
+}
 
 function RText({ value, signed = true }: { value: number | null; signed?: boolean }) {
   const color = signed ? rColor(value) : undefined;
@@ -156,6 +176,7 @@ export function ScorecardCard({
                   ))}
                 </Alert>
               )}
+              <GapsNote data={data} />
               {data.rows.length === 0 ? (
                 <Text size="sm" c="dimmed">
                   {EMPTY_TRADES_TEXT}
@@ -171,6 +192,7 @@ export function ScorecardCard({
         <ScorecardDetail
           row={open}
           capital={capital}
+          curveModel={state.status === "ready" ? state.data.curve_model : null}
           onClose={() => {
             setOpen(null);
           }}

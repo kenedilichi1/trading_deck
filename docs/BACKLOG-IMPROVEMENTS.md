@@ -90,6 +90,11 @@ Tags:
   - An owned position whose exchange stop is later cancelled by hand is managed with no stop. `crypto_range_1h` has no trailing rule, so it can hold such a position with no stop for up to ~24 bars.
   - **Fix:** testnet Start, and each autopilot tick, checks every open `linear` position with `has_loss_side_stop` and refuses or halts when one fails.
   - Until then, the dashboard's `stop_loss_verified=false` is the only signal (risk-officer notes, M10 follow-up).
+- [ ] **[No broker needed]** **Spot paper state written from polled dashboard views.**
+  - `/api/crypto/paper` and `/api/crypto/deposits` call `SpotPaperBroker.snapshot()`, which saves `runtime/spot_paper_state.json` when it records a new peak equity, with no file lock.
+  - A poll that lands while the spot runner saves a fill can overwrite the runner's new position or close.
+  - The risk limits read that peak, so this needs care.
+  - **Fix:** move the peak write into the runner, or lock saves. The ledger already uses the read-only `read_snapshot()` (risk-officer note, Phase 3 Slice 1).
 - [ ] **[No broker needed]** **Drawdown throttling:** Gradually lower `size_multiplier` inside drawdown bands before hitting the hard 10% kill switch (Rule 4 compliant).
 
 ---

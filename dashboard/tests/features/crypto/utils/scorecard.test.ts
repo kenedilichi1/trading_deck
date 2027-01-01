@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   confidenceLabel,
+  curveSkipSummary,
   exitReasonLabel,
   fmtR,
   fmtUsd,
+  gapSentences,
   laneReasonLabel,
   pctLabel,
   rColor,
@@ -58,5 +60,40 @@ describe("confidenceLabel", () => {
 describe("exitReasonLabel", () => {
   it("makes exit reasons readable", () => {
     expect(exitReasonLabel("strategy_exit")).toBe("strategy exit");
+  });
+});
+
+describe("gapSentences", () => {
+  it("is empty when nothing is missing or estimated", () => {
+    expect(gapSentences({ unpriced: 0, unresolved: 0, estimated: 0 })).toEqual([]);
+  });
+
+  it("uses singular and plural wording", () => {
+    expect(gapSentences({ unpriced: 2, unresolved: 1, estimated: 1 })).toEqual([
+      "2 trades have no price and are left out of the numbers.",
+      "1 trade could not be rebuilt.",
+      "1 trade is estimated from the journal (no exchange record).",
+    ]);
+  });
+});
+
+describe("curveSkipSummary", () => {
+  const none = {
+    unplaceable: 0,
+    fee_gate: 0,
+    unpriced: 0,
+    after_daily_stop: 0,
+    after_weekly_stop: 0,
+    after_drawdown_stop: 0,
+  };
+
+  it("says when nothing was skipped", () => {
+    expect(curveSkipSummary(1, 0, none, "$20")).toBe("Took 1 trade. Skipped none.");
+  });
+
+  it("lists only the reasons that skipped trades, in order", () => {
+    expect(
+      curveSkipSummary(5, 3, { ...none, after_weekly_stop: 1, unplaceable: 2 }, "$20"),
+    ).toBe("Took 5 trades. Skipped 3: 2 not placeable at $20, 1 after the weekly loss stop.");
   });
 });
