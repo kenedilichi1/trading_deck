@@ -13,6 +13,7 @@ from tests.entrypoints.api.jobs.crypto_autopilot_fixtures import (
     FakeClock,
     FakeJobs,
     Rig,
+    all_pairs,
     failing_preflight,
     ok_handler,
     passing_preflight,
@@ -350,6 +351,7 @@ def threaded(tmp_path: Path) -> tuple[CryptoAutopilot, FakeJobs]:
         global_flag=lambda: tmp_path / "KILL",
         account_mode=lambda: "testnet",
         preflight=passing_preflight,
+        spec_pairs=all_pairs,
         poll_seconds=0.001,
     )
     return autopilot, jobs
@@ -387,3 +389,81 @@ def test_close_is_safe_when_never_started_and_twice(tmp_path: Path) -> None:
     autopilot.close()
     autopilot.close()
     assert threading.active_count() >= 1
+
+
+def test_lanes_only_cover_the_pairs_each_spec_trades(tmp_path: Path) -> None:
+    def pairs(spec: str) -> frozenset[str]:
+        if spec.startswith("crypto_"):
+            return frozenset({"BTCUSDT", "ETHUSDT"})  # no SOLUSDT, as in the real specs
+        return frozenset({"BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT"})
+
+    rig = started(Rig(tmp_path, spec_pairs=pairs))
+    rig.autopilot.tick()
+    testnet = [r.params.symbol for r in rig.jobs.run_steps if r.params.execution_mode == "testnet"]
+    assert "SOLUSDT" not in testnet
+    assert len(testnet) == 4
+    assert len(rig.autopilot.status().lanes) == 16
+    assert rig.autopilot.status().consecutive_errors == 0
+
+
+def test_start_refuses_when_a_spec_cannot_be_read(tmp_path: Path) -> None:
+    def broken(spec: str) -> frozenset[str]:
+        raise ValueError(f"cannot read {spec}")
+
+    rig = Rig(tmp_path, spec_pairs=broken)
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(AutopilotConfig())
+    assert e.value.status_code == 422
+    assert "cannot read" in e.value.message
+    assert rig.autopilot.status().state == "stopped"
+
+
+def test_start_with_testnet_refuses_unless_account_mode_is_testnet(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, account_mode="paper")
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(TESTNET_ONLY)
+    assert e.value.status_code == 422
+    assert "Run Gate.io Testnet" in e.value.message
+    assert rig.preflight_calls == 0
+    rig.autopilot.start(SPOT_ONLY)  # spot paper runs in paper mode
+    assert rig.autopilot.status().state == "starting"
+
+
+@pytest.mark.parametrize(("config", "mode"), [(SPOT_ONLY, "live"), (TESTNET_ONLY, "paper")])
+def test_a_mode_change_mid_run_halts_before_the_next_lane(
+    tmp_path: Path, config: AutopilotConfig, mode: str
+) -> None:
+    rig = started(Rig(tmp_path, account_mode="testnet"), config)
+    rig.account_mode = mode
+    rig.autopilot.tick()
+    assert rig.jobs.run_steps == []
+    status = rig.autopilot.status()
+    assert status.state == "halted"
+    assert status.halt_reason and mode in status.halt_reason
+
+
+def test_a_run_step_halt_without_the_kill_switch_does_not_point_to_clearing_it(
+    tmp_path: Path,
+) -> None:
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        assert isinstance(r, CryptoRunStepJob)
+        return "done", run_step_result(r, halted=True, halt_reason="daily loss limit"), None
+
+    rig = started(Rig(tmp_path, handler=handler))
+    rig.autopilot.tick()
+    reason = rig.autopilot.status().halt_reason or ""
+    assert "daily loss limit" in reason
+    assert "Clear kill switch" not in reason
+    assert "Crypto decision journal" in reason
+
+
+def test_a_run_step_that_engaged_the_kill_switch_points_to_clearing_it(tmp_path: Path) -> None:
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        assert isinstance(r, CryptoRunStepJob)
+        return "done", run_step_result(r, kill=True, halt_reason="drawdown breach"), None
+
+    rig = started(Rig(tmp_path, handler=handler))
+    rig.autopilot.tick()
+    reason = rig.autopilot.status().halt_reason or ""
+    assert "drawdown breach" in reason
+    assert "Safety → Clear kill switch" in reason

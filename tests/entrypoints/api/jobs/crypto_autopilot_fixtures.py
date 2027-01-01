@@ -107,6 +107,15 @@ class FakeJobs:
         return [r for r in self.requests if isinstance(r, CryptoFetchJob)]
 
 
+ALL_SYMBOLS = frozenset(
+    {"BTCUSDT", "ETHUSDT", "SOLUSDT", "BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT"}
+)
+
+
+def all_pairs(spec: str) -> frozenset[str]:
+    return ALL_SYMBOLS
+
+
 def passing_preflight() -> PreflightOutcome:
     return PreflightOutcome(
         ok=True, error=None, checks=[PreflightCheckView(name="policy", ok=True, detail="ok")]
@@ -129,6 +138,7 @@ class Rig:
         handler: Handler = ok_handler,
         preflight: Callable[[], PreflightOutcome] = passing_preflight,
         account_mode: str = "testnet",
+        spec_pairs: Callable[[str], frozenset[str]] = all_pairs,
     ) -> None:
         self.clock = FakeClock()
         self.jobs = FakeJobs(handler)
@@ -144,6 +154,7 @@ class Rig:
             global_flag=lambda: self.global_flag,
             account_mode=lambda: self.account_mode,
             preflight=self._counted_preflight,
+            spec_pairs=spec_pairs,
             poll_seconds=0.001,
             use_thread=False,
         )

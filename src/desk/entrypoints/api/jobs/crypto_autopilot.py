@@ -33,6 +33,7 @@ from desk.operations.domain.crypto_autopilot import (
     lane_key,
     latest_closed_bar_utc,
     next_bar_close_utc,
+    tradable_lanes,
 )
 from desk.risk.infrastructure.kill_switch import flag_engaged
 
@@ -84,6 +85,7 @@ class CryptoAutopilot:
         global_flag: Callable[[], Path],
         account_mode: Callable[[], str],
         preflight: Callable[[], PreflightOutcome],
+        spec_pairs: Callable[[str], frozenset[str]],
         poll_seconds: float = 0.25,
         use_thread: bool = True,
     ) -> None:
@@ -93,6 +95,7 @@ class CryptoAutopilot:
         self._global_flag = global_flag
         self._account_mode = account_mode
         self._preflight = preflight
+        self._spec_pairs = spec_pairs
         self._poll = poll_seconds
         self._use_thread = use_thread
         self._lock = threading.RLock()
@@ -141,13 +144,14 @@ class CryptoAutopilot:
 
     def start(self, config: AutopilotConfig) -> AutopilotStatus:
         self._refuse_if_busy()
-        lanes = default_autopilot_lanes(config)
-        if not lanes:
+        candidates = default_autopilot_lanes(config)
+        if not candidates:
             raise AutopilotRefused(
                 422, "Turn on Gate.io Testnet (Futures), Spot Paper, or both before starting."
             )
         self._refuse_if_killed()
-        self._refuse_if_live()
+        self._refuse_bad_mode(config)
+        lanes = self._tradable(candidates)
         if config.enable_testnet:
             outcome = self._preflight()
             if not outcome.ok:
@@ -215,15 +219,36 @@ class CryptoAutopilot:
         if reason is not None:
             raise AutopilotRefused(409, reason)
 
-    def _refuse_if_live(self) -> None:
+    def _mode_reason(self, config: AutopilotConfig) -> str | None:
+        """Why the crypto policy's account_mode rules the run out, or None when it fits."""
         try:
             mode = self._account_mode()
         except Exception as exc:
-            raise AutopilotRefused(422, f"The crypto risk policy could not be read: {exc}") from exc
+            return f"The crypto risk policy could not be read: {exc}"
         if mode == "live":
-            raise AutopilotRefused(
-                422, "The crypto policy is in live mode; the autopilot only runs testnet and paper."
+            return "The crypto policy is in live mode; the autopilot only runs testnet and paper."
+        if config.enable_testnet and mode != "testnet":
+            return (
+                f"The crypto policy is in {mode} mode, so Gate.io Testnet lanes can't run. "
+                "Turn off Run Gate.io Testnet (Futures) to run Spot Paper only."
             )
+        return None
+
+    def _refuse_bad_mode(self, config: AutopilotConfig) -> None:
+        reason = self._mode_reason(config)
+        if reason is not None:
+            raise AutopilotRefused(422, reason)
+
+    def _tradable(self, candidates: tuple[AutopilotLane, ...]) -> tuple[AutopilotLane, ...]:
+        """Keep the lanes whose strategy file lists the symbol in its pairs."""
+        try:
+            pairs = {spec: self._spec_pairs(spec) for spec in {lane.spec for lane in candidates}}
+        except Exception as exc:
+            raise AutopilotRefused(422, f"A crypto strategy could not be read: {exc}") from exc
+        lanes = tradable_lanes(candidates, pairs)
+        if not lanes:
+            raise AutopilotRefused(422, "No crypto strategy trades the symbols these lanes use.")
+        return lanes
 
     def _join(self, worker: threading.Thread | None) -> None:
         if worker is not None and worker is not threading.current_thread():
@@ -278,8 +303,14 @@ class CryptoAutopilot:
             self._halt(reason)
             return None
         with self._lock:
+            config = self._config
+        reason = self._mode_reason(config)
+        if reason is not None:
+            self._halt(reason)
+            return None
+        with self._lock:
             self._state = "running"
-            config, lanes = self._config, self._lanes
+            lanes = self._lanes
             last_bar = dict(self._last_bar)
         now = self._clock()
         buffer = config.bar_close_buffer_seconds
@@ -342,9 +373,17 @@ class CryptoAutopilot:
         result = None if job is None else job.result
         if error is None and result is not None and result.kind == "crypto_run_step":
             outcome = result.outcome
-            if result.kill_switch_triggered or result.halted:
-                detail = result.halt_reason or "the run step reported a halt"
-                halt = f"{lane.spec} {lane.symbol} halted the desk: {detail}. Use {CLEAR_HINT}."
+            detail = result.halt_reason or "the run step reported a halt"
+            if result.kill_switch_triggered:
+                halt = (
+                    f"{lane.spec} {lane.symbol} engaged the kill switch: {detail}. "
+                    f"Use {CLEAR_HINT}."
+                )
+            elif result.halted:
+                halt = (
+                    f"{lane.spec} {lane.symbol} reported a halt: {detail}. "
+                    "Check the Crypto decision journal, then start again."
+                )
         with self._lock:
             key = lane_key(lane)
             self._last_bar[key] = bar  # a failed bar is not retried; the error counter tracks it

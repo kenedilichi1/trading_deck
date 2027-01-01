@@ -1,6 +1,6 @@
 """Crypto autopilot: lanes, status and the bar-close scheduling rules (pure, no I/O)."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
 
@@ -69,7 +69,8 @@ def lane_key(lane: AutopilotLane) -> str:
 
 
 def default_autopilot_lanes(config: AutopilotConfig) -> tuple[AutopilotLane, ...]:
-    """The lanes the toggles switch on: 6 testnet futures lanes, 12 spot paper lanes."""
+    """The candidate lanes the toggles switch on: 6 testnet futures lanes, 12 spot paper lanes.
+    `tradable_lanes` then keeps the ones each spec's `pairs` allow."""
     lanes: list[AutopilotLane] = []
     if config.enable_testnet:
         lanes += [
@@ -86,6 +87,13 @@ def default_autopilot_lanes(config: AutopilotConfig) -> tuple[AutopilotLane, ...
             for sym in _SYMBOLS
         ]
     return tuple(lanes)
+
+
+def tradable_lanes(
+    lanes: Iterable[AutopilotLane], pairs_by_spec: Mapping[str, Collection[str]]
+) -> tuple[AutopilotLane, ...]:
+    """The lanes whose spec lists their symbol in its `pairs` (a spec not in the map has none)."""
+    return tuple(lane for lane in lanes if lane.symbol in pairs_by_spec.get(lane.spec, ()))
 
 
 def _as_utc(moment: datetime) -> datetime:

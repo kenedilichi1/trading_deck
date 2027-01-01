@@ -201,8 +201,8 @@ def test_start_runs_cycles_and_a_second_start_is_409_then_stop_and_start_again(
         assert started.status_code == 200
         assert started.json()["state"] in ("starting", "running")
         body = wait_cycles(client)
-        assert body["state"] == "running" and len(body["lanes"]) == 18
-        assert runner.run_steps == 18
+        assert body["state"] == "running" and len(body["lanes"]) == 16  # no SOLUSDT testnet lanes
+        assert runner.run_steps == 16
         assert client.post("/api/crypto/autopilot/start", json={}).status_code == 409
 
         stopped = client.post("/api/crypto/autopilot/stop")
@@ -240,3 +240,31 @@ def test_the_autopilot_routes_are_in_the_schema(tmp_path: Path) -> None:
         "/api/crypto/autopilot/start",
         "/api/crypto/autopilot/stop",
     } <= set(paths)
+
+
+def test_lanes_follow_the_pairs_in_the_real_strategy_files(tmp_path: Path) -> None:
+    client, runner = make(tmp_path)
+    try:
+        assert client.post("/api/crypto/autopilot/start", json={}).status_code == 200
+        body = wait_cycles(client)
+        lanes = [(s["lane"]["spec"], s["lane"]["symbol"]) for s in body["lanes"]]
+        assert ("crypto_trend_4h.yaml", "SOLUSDT") not in lanes  # the spec lists BTC and ETH
+        assert ("crypto_range_1h.yaml", "BTCUSDT") in lanes
+        assert ("spot_pullback_zone_1h.yaml", "SOLUSDT_SPOT") in lanes
+        assert len(lanes) == 16
+        assert runner.run_steps == 16
+        assert body["consecutive_errors"] == 0
+    finally:
+        client.post("/api/crypto/autopilot/stop")
+
+
+def test_testnet_in_paper_mode_is_refused_but_spot_paper_alone_starts(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, mode="paper")
+    refused = client.post("/api/crypto/autopilot/start", json={})
+    assert refused.status_code == 422
+    assert "Run Gate.io Testnet" in refused.json()["detail"]
+    try:
+        spot = client.post("/api/crypto/autopilot/start", json={"enable_testnet": False})
+        assert spot.status_code == 200
+    finally:
+        client.post("/api/crypto/autopilot/stop")

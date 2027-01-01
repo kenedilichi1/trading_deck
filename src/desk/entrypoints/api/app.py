@@ -52,6 +52,7 @@ from desk.entrypoints.api.security import (
     install_origin_check,
     own_origins,
 )
+from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.runners.data import dukascopy_source
 from desk.journal.domain.decision import Outcome
 from desk.journal.infrastructure.read_models import (
@@ -107,6 +108,7 @@ from desk.shared.infrastructure.database import connect
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.blocks.registry import BLOCKS
+from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.gateio_broker import GateBroker, GateCredentials
 
 DEFAULT_PORT: Final = 8765
@@ -557,6 +559,14 @@ def _install_job_routers(
             ],
         )
 
+    def spec_pairs(spec: str) -> frozenset[str]:
+        """The `pairs` a crypto strategy file lists (the runner refuses any other symbol)."""
+        raw = load_spec_file(resolve_inside(cfg.strategies_root / "crypto", f"crypto/{spec}"))
+        pairs = raw.get("pairs") if isinstance(raw, dict) else None
+        if not isinstance(pairs, list) or not all(isinstance(p, str) for p in pairs):
+            raise ValueError(f"{spec} has no pairs list")
+        return frozenset(pairs)
+
     autopilot = CryptoAutopilot(
         jobs=jobs,
         clock=cfg.clock,
@@ -564,6 +574,7 @@ def _install_job_routers(
         global_flag=global_flag,
         account_mode=lambda: cfg.crypto_policy_loader().account_mode,
         preflight=preflight,
+        spec_pairs=spec_pairs,
     )
     app.state.autopilot = autopilot
     app.include_router(crypto_autopilot_router(autopilot, write))

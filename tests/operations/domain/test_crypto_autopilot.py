@@ -13,6 +13,7 @@ from desk.operations.domain.crypto_autopilot import (
     lane_key,
     latest_closed_bar_utc,
     next_bar_close_utc,
+    tradable_lanes,
 )
 
 
@@ -114,6 +115,25 @@ def test_default_lanes_both_on_is_eighteen_and_unique_and_both_off_is_empty() ->
         default_autopilot_lanes(AutopilotConfig(enable_testnet=False, enable_spot_paper=False))
         == ()
     )
+
+
+def test_tradable_lanes_keeps_only_symbols_each_spec_trades_in_order() -> None:
+    lanes = default_autopilot_lanes(AutopilotConfig(enable_spot_paper=False))
+    pairs = {
+        "crypto_trend_4h.yaml": frozenset({"BTCUSDT", "ETHUSDT"}),
+        "crypto_range_1h.yaml": frozenset({"BTCUSDT"}),
+    }
+    kept = tradable_lanes(lanes, pairs)
+    assert [(lane.spec, lane.symbol) for lane in kept] == [
+        ("crypto_trend_4h.yaml", "BTCUSDT"),
+        ("crypto_trend_4h.yaml", "ETHUSDT"),
+        ("crypto_range_1h.yaml", "BTCUSDT"),
+    ]
+
+
+def test_tradable_lanes_drops_a_spec_with_no_known_pairs() -> None:
+    lanes = default_autopilot_lanes(AutopilotConfig(enable_spot_paper=False))
+    assert tradable_lanes(lanes, {}) == ()
 
 
 def test_config_defaults_and_validation() -> None:
