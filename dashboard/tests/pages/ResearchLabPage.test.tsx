@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/api/client";
 import type { ResearchStressResponse } from "@/types/research";
+import * as fx from "@tests/support/fixtures";
 import { ResearchLabPage } from "@/pages/ResearchLabPage";
 
 const SAMPLE: ResearchStressResponse = {
@@ -89,6 +90,15 @@ function renderPage() {
 describe("ResearchLabPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, "researchHonesty").mockResolvedValue(fx.researchHonesty);
+  });
+
+  it("shows the research honesty card for the chosen strategy", async () => {
+    vi.spyOn(api, "researchStress").mockResolvedValue(SAMPLE);
+    renderPage();
+    expect(await screen.findByText("Research honesty")).toBeInTheDocument();
+    expect(await screen.findByTestId("honesty-row-london_breakout")).toBeInTheDocument();
+    expect(api.researchHonesty).toHaveBeenCalledWith({ strategy: "london_breakout" });
   });
 
   it("renders cost stress scenarios and Monte Carlo summary", async () => {

@@ -39,7 +39,7 @@ import type {
 } from "@/types/crypto";
 import type { CTraderAccountView } from "@/types/broker";
 import type { DayReviewResponse } from "@/types/dayReview";
-import type { ResearchStressResponse } from "@/types/research";
+import type { ResearchHonestyResponse, ResearchStressResponse } from "@/types/research";
 import type { DecisionFilters, BarsQuery, NewsFilters, CalendarFilters } from "@/types/filters";
 
 export class ApiError extends Error {
@@ -167,6 +167,8 @@ export const api = {
     request<DayReviewResponse>(withQuery("/api/day-review", { ...query })),
   researchStress: (query: { symbol?: string; strategy?: string; limit?: number } = {}) =>
     request<ResearchStressResponse>(withQuery("/api/research/stress", { ...query })),
+  researchHonesty: (query: { strategy?: string } = {}) =>
+    request<ResearchHonestyResponse>(withQuery("/api/research/honesty", { ...query })),
   dataStatus: (symbol: string) =>
     request<DataStatus>(withQuery("/api/data/status", { symbol })),
   stageImportFile: (batchId: string, file: File) => {

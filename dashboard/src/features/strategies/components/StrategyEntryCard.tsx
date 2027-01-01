@@ -19,6 +19,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import type { AccountMode, StrategyEntry } from "@/types/api";
+import { ConsistencyChecks } from "@/components/ConsistencyChecks";
 import { runWords } from "@/utils/mode";
 import { useNavigate } from "react-router-dom";
 import { pairLabel, strategyMeta, timeframeWords } from "@/utils/plainEnglish";
@@ -102,6 +103,8 @@ export function StrategyEntryCard({
               <Text size="xs">{entry.errors[0]}</Text>
             </Alert>
           )}
+
+          <ConsistencyChecks checks={entry.checks} />
 
           <Group gap="xs" wrap="wrap">
             <Tooltip

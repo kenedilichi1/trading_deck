@@ -1,3 +1,5 @@
+import type { components } from "@/api/schema";
+
 
 
 export interface ResearchStrategyOption {
@@ -51,3 +53,6 @@ export interface ResearchStressResponse {
   available_strategies: ResearchStrategyOption[];
   warnings: string[];
 }
+
+export type FamilyHonesty = components["schemas"]["FamilyHonesty"];
+export type ResearchHonestyResponse = components["schemas"]["ResearchHonestyResponse"];

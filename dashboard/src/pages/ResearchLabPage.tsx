@@ -26,6 +26,7 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { ErrorNote, Loading } from "@/components/States";
+import { ResearchHonestyCard } from "@/features/research/components/ResearchHonestyCard";
 import { useApi } from "@/hooks/useApi";
 
 const WINDOW_OPTIONS = [
@@ -144,6 +145,8 @@ export function ResearchLabPage() {
           )}
         </Group>
       </Card>
+
+      <ResearchHonestyCard strategy={strategy} />
 
       {stressApi.state.status === "loading" && <Loading />}
       {stressApi.state.status === "error" && (

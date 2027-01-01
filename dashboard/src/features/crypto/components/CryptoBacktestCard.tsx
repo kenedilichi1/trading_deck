@@ -18,6 +18,7 @@ import { IconAlertTriangle, IconCheck, IconPlayerPlay } from "@tabler/icons-reac
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { Stat } from "@/components/ui/Layout";
+import { ConsistencyChecks } from "@/components/ConsistencyChecks";
 import type { Job } from "@/types/api";
 import type {
   CryptoBacktestJobResult,
@@ -621,6 +622,7 @@ export function CryptoBacktestCard({
                       funding intervals
                     </Text>
                   </Group>
+                  <ConsistencyChecks checks={valResult.consistency} />
                   <Alert
                     color={valResult.promotion_gate_passed ? "teal" : "red"}
                     variant="light"

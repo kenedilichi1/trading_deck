@@ -1257,6 +1257,11 @@ describe("CryptoPage", () => {
       { timeout: 5_000 },
     );
 
+    // Look-ahead / warm-up checks
+    const lookahead = within(valResult).getByTestId("check-lookahead");
+    expect(lookahead).toHaveAttribute("data-color", "green");
+    expect(within(valResult).getByTestId("check-warmup")).toHaveAttribute("data-color", "orange");
+
     // Promotion gate banner + gate reasons
     expect(
       within(valResult).getByText(/Promotion gate passed/i),
