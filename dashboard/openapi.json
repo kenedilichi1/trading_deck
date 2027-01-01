@@ -8107,8 +8107,8 @@
             "title": "Curve Model",
             "type": "string"
           },
-          "live_fee_multiple": {
-            "title": "Live Fee Multiple",
+          "promotion_fee_multiple": {
+            "title": "Promotion Fee Multiple",
             "type": "number"
           },
           "rows": {
@@ -8136,7 +8136,7 @@
         },
         "required": [
           "capital_usdt",
-          "live_fee_multiple",
+          "promotion_fee_multiple",
           "curve_model",
           "unresolved",
           "unpriced_trades",
@@ -8205,10 +8205,6 @@
             "title": "Estimated Trades",
             "type": "integer"
           },
-          "fee_gate_refused_at_20": {
-            "title": "Fee Gate Refused At 20",
-            "type": "integer"
-          },
           "fee_share_of_r": {
             "anyOf": [
               {
@@ -8266,6 +8262,10 @@
           },
           "reality_trades": {
             "title": "Reality Trades",
+            "type": "integer"
+          },
+          "refused_at_capital_other": {
+            "title": "Refused At Capital Other",
             "type": "integer"
           },
           "research_avg_loss_r": {
@@ -8417,7 +8417,7 @@
           "min_track_record_trades",
           "trades_needed",
           "research_gate_trades",
-          "fee_gate_refused_at_20",
+          "refused_at_capital_other",
           "curve_start_usdt",
           "curve",
           "curve_trades_taken",

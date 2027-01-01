@@ -15,7 +15,7 @@ from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.application.crypto_executor import CryptoDecisionEntry
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.shared.domain.primitives import Side
-from tests.entrypoints.api.routes.test_crypto import _crypto_policy, _make_client
+from tests.entrypoints.api.routes.test_crypto import NOW, _crypto_policy, _make_client
 
 STRAT = "spot_range_reversion_1h"
 BAR = datetime(2026, 3, 19, 8, 0, tzinfo=UTC)  # signal bar open; well before NOW
@@ -72,9 +72,9 @@ def write_spec(tmp_path: Path, *, time_stop: int | None = 3) -> Path:
     return root
 
 
-def store_bars(tmp_path: Path, rows: list[tuple[int, str, str, str]]) -> None:
+def store_bars(tmp_path: Path, rows: list[tuple[int, str, str, str]], base: datetime = BAR) -> None:
     """Bars k hours after the signal bar: (k, high, low, close)."""
-    idx = pd.DatetimeIndex([BAR + timedelta(hours=k) for k, *_ in rows], name="time", tz="UTC")
+    idx = pd.DatetimeIndex([base + timedelta(hours=k) for k, *_ in rows], name="time", tz="UTC")
     frame = pd.DataFrame(
         {
             "bid_open": [float(c) for *_, c in rows],
@@ -95,6 +95,7 @@ def store_bars(tmp_path: Path, rows: list[tuple[int, str, str, str]]) -> None:
 class Gate:
     def __init__(self, klines: list[list[str]] | None = None) -> None:
         self.kline_calls = 0
+        self.kline_params: list[dict[str, Any]] = []
         self.klines = klines
 
     def get(self, url: str, params: dict[str, Any]) -> Any:
@@ -110,6 +111,7 @@ class Gate:
             }
         if url.endswith("/spot/candlesticks"):
             self.kline_calls += 1
+            self.kline_params.append(dict(params))
             if self.klines is None:
                 raise GateMarketDataError("public api down")
             lo, hi = int(params.get("from", 0)), int(params.get("to", 2**62))
@@ -118,7 +120,7 @@ class Gate:
 
 
 def client_for(
-    tmp_path: Path, gate: Gate | None = None, *, time_stop: int | None = 3
+    tmp_path: Path, gate: Gate | None = None, *, time_stop: int | None = 3, clock: Any = None
 ) -> TestClient:
     the_gate = gate or Gate()
     return _make_client(
@@ -126,6 +128,7 @@ def client_for(
         strategies_root=write_spec(tmp_path, time_stop=time_stop),
         crypto_policy_loader=lambda: _crypto_policy(),
         gateio_factory=lambda: GatePublicMarketData(http_get=the_gate.get),
+        clock=clock,
     )
 
 
@@ -257,3 +260,56 @@ def test_a_corrupt_cache_line_is_ignored(tmp_path: Path) -> None:
     assert (
         client_for(tmp_path).get("/api/crypto/shadow").json()["signals"][0]["status"] == "resolved"
     )
+
+
+LATE = NOW - timedelta(hours=2)  # a signal bar that closed two hours ago: its window is still open
+
+
+def test_an_unclosed_stored_bar_never_resolves_a_signal_and_nothing_is_cached(
+    tmp_path: Path,
+) -> None:
+    seed(runtime(tmp_path), bar=LATE, at=NOW - timedelta(hours=1))
+    # bar 1 (11:00) is closed; bar 2 (12:00, the deadline) is still forming and shows the stop
+    store_bars(tmp_path, [(1, "100.4", "99.6", "100.2"), (2, "100.5", "98.5", "99")], base=LATE)
+    client = client_for(tmp_path, time_stop=2)
+    sig = client.get("/api/crypto/shadow").json()["signals"][0]
+    assert sig["status"] == "pending"
+    assert not (runtime(tmp_path) / "crypto_shadow_cache.jsonl").exists()
+
+
+def test_an_unclosed_gate_bar_never_resolves_a_signal_and_nothing_is_cached(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), bar=LATE, at=NOW - timedelta(hours=1))
+    store_bars(tmp_path, [(1, "100.4", "99.6", "100.2")], base=LATE - timedelta(hours=8))
+    t_open = int((LATE + timedelta(hours=2)).timestamp())  # the forming bar at NOW
+    gate = Gate(klines=[[str(t_open), "1000", "98", "100", "97.5", "99.9", "10", "false"]])
+    client = client_for(tmp_path, gate, time_stop=2, clock=lambda: NOW + timedelta(minutes=30))
+    assert client.get("/api/crypto/shadow").json()["signals"][0]["status"] == "pending"
+    assert not (runtime(tmp_path) / "crypto_shadow_cache.jsonl").exists()
+
+
+def test_the_gate_top_up_starts_at_the_newest_stored_bar(tmp_path: Path) -> None:
+    seed(runtime(tmp_path))
+    store_bars(tmp_path, [(1, "100.5", "99.5", "100.2"), (2, "100.4", "99.6", "100.1")])
+    gate = Gate(klines=[])
+    client_for(tmp_path, gate).get("/api/crypto/shadow")
+    newest = int((BAR + timedelta(hours=2)).timestamp())
+    assert gate.kline_params and min(int(p["from"]) for p in gate.kline_params) >= newest
+
+
+def test_a_corrupt_stored_bar_file_warns_and_falls_back_to_gate(tmp_path: Path) -> None:
+    seed(runtime(tmp_path))
+    store_bars(tmp_path, [(1, "100.5", "99.5", "100.2")])
+    for f in (tmp_path / "data").rglob("*.parquet"):
+        f.write_bytes(b"not parquet")
+    t2 = int((BAR + timedelta(hours=2)).timestamp())
+    gate = Gate(klines=[[str(t2), "1000", "98", "100", "97.5", "99.9", "10", "true"]])
+    body = client_for(tmp_path, gate).get("/api/crypto/shadow").json()
+    assert any("stored bars" in w and "could not be read" in w for w in body["warnings"])
+    assert gate.kline_calls >= 1
+
+
+def test_a_hole_in_the_stored_bars_is_warned_about(tmp_path: Path) -> None:
+    seed(runtime(tmp_path))
+    store_bars(tmp_path, [(1, "100.4", "99.6", "100.2"), (3, "100.5", "98.5", "99")])
+    body = client_for(tmp_path).get("/api/crypto/shadow").json()
+    assert any("missing" in w for w in body["warnings"])

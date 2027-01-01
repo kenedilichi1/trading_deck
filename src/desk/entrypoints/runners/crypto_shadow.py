@@ -3,9 +3,11 @@
 Read-only analytics: nothing here places an order, proposes a trade or touches `desk.db`. The
 ledger is derived on every read from the crypto journal and the bars, so a restart or a repeated
 read can never double-count a signal. Resolved scores are cached in
-`runtime/crypto_shadow_cache.jsonl` only to save work; the cache key carries every input of the
-score, so a stale entry can never be served. Bars come from the stored Parquet bars and, when
-those do not reach far enough, from Gate's public klines (cached for a few minutes)."""
+`runtime/crypto_shadow_cache.jsonl` only to save work. The cache key carries every scoring input
+but not the bars, so the only bars ever scored are fully closed ones (the forming bar is dropped,
+whatever its source), and a result whose window has a missing bar is not cached. Bars come from
+the stored Parquet bars and, when those stop short, from Gate's public klines (cached for a few
+minutes)."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -37,7 +39,6 @@ from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.shared.infrastructure.yaml_file import load_yaml
 
 _GATE_BARS_TTL: Final = timedelta(minutes=5)
-_FALLBACK_MIN_RR: Final = Decimal("1.5")
 
 
 class JsonlShadowCache:
@@ -95,7 +96,7 @@ class CryptoShadowService:
         self._clock = clock
         self._gateio_factory = gateio_factory
         self._ledger = ledger
-        self._gate_bars: dict[tuple[str, Timeframe], _GateBars] = {}
+        self._gate_bars: dict[tuple[str, Timeframe, datetime], _GateBars] = {}
 
     def strategies(self, warnings: list[str]) -> dict[str, StrategyShadowInfo]:
         """Each crypto strategy's bar size and `time_stop` bars, from its spec file."""
@@ -154,7 +155,7 @@ class CryptoShadowService:
             strategies=infos,
             bars_for=bars_for,
             fee_rate_for=fee_rate,
-            min_reward_risk=rules.min_reward_risk if policy is not None else _FALLBACK_MIN_RR,
+            min_reward_risk=rules.min_reward_risk,
             cache=JsonlShadowCache(self._cache_path),
             warnings=warnings,
         )
@@ -162,23 +163,31 @@ class CryptoShadowService:
     def _bars(
         self, symbol: str, tf: Timeframe, since: datetime, warnings: list[str]
     ) -> pd.DataFrame:
-        """Stored bars from `since`, topped up from Gate's public klines when the stored ones
-        stop well short of now. Stored bars win where both have a bar."""
-        stored = self._store.read(symbol, tf, start=since)
+        """Closed bars from `since`: the stored ones, topped up from Gate's public klines from
+        the newest stored bar when the stored ones stop well short of now. Stored bars win where
+        both have a bar. A bar still forming (its close is after now) is never returned."""
         now = self._clock()
+        try:
+            stored = self._store.read(symbol, tf, start=since)
+        except Exception as exc:  # a damaged Parquet file must not take the ledger down
+            warnings.append(
+                f"{symbol} {tf}: stored bars could not be read ({exc}); using Gate.io klines."
+            )
+            stored = empty_bars()
         newest = pd.DatetimeIndex(stored.index).max() if not stored.empty else None
-        if newest is not None and newest.to_pydatetime() >= now - tf.duration * 2:
-            return stored
-        fetched = self._gate_klines(symbol, tf, since, now, warnings)
-        if fetched.empty:
-            return stored
-        merged = pd.concat([stored, fetched])
-        return merged[~merged.index.duplicated(keep="first")].sort_index()
+        merged = stored
+        if newest is None or newest.to_pydatetime() < now - tf.duration * 2:
+            start = since if newest is None else max(since, newest.to_pydatetime())
+            fetched = self._gate_klines(symbol, tf, start, now, warnings)
+            if not fetched.empty:
+                merged = pd.concat([stored, fetched])
+                merged = merged[~merged.index.duplicated(keep="first")].sort_index()
+        return _closed_only(merged, tf, now)
 
     def _gate_klines(
         self, symbol: str, tf: Timeframe, since: datetime, now: datetime, warnings: list[str]
     ) -> pd.DataFrame:
-        cached = self._gate_bars.get((symbol, tf))
+        cached = self._gate_bars.get((symbol, tf, since))
         if cached is not None and now - cached.fetched_at < _GATE_BARS_TTL:
             return cached.frame
         inst = CRYPTO_INSTRUMENTS.get(symbol)
@@ -195,5 +204,14 @@ class CryptoShadowService:
                 f"({exc}); signals that need them stay pending."
             )
             frame = empty_bars()
-        self._gate_bars[(symbol, tf)] = _GateBars(now, frame)
+        frame = _closed_only(frame, tf, now)
+        self._gate_bars[(symbol, tf, since)] = _GateBars(now, frame)
         return frame
+
+
+def _closed_only(frame: pd.DataFrame, tf: Timeframe, now: datetime) -> pd.DataFrame:
+    """Drop bars whose close (open time + timeframe) is after `now`."""
+    if frame.empty:
+        return frame
+    closes = pd.DatetimeIndex(frame.index) + pd.Timedelta(tf.duration)
+    return frame[closes <= pd.Timestamp(now)]

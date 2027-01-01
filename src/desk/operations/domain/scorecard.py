@@ -42,8 +42,8 @@ class StrategyScorecard(Record):
     reality_expectancy_r: float | None  # their mean R at the reference capital (promotion)
     promotion_stats: TradeStats  # stats (PSR, MinTRL) of those trades' R at the reference capital
     trades_needed: int | None  # more promotion trades to reach the minimum track record length
-    research_gate_trades: int  # trades admitted under the research fee multiple
-    fee_gate_refused_at_20: int  # trades the micro fee gate would have refused
+    research_gate_trades: int  # trades admitted only by the research fee gate
+    refused_at_capital_other: int  # other trades the promotion gate refuses at the capital
     curve: CapitalCurve
 
 
@@ -53,6 +53,12 @@ def _fee_share(trade: LedgerTrade) -> float | None:
     if trade.fees_usdt is None or risk <= 0:
         return None
     return float(trade.fees_usdt / risk)
+
+
+def _research_only(trade: LedgerTrade, reality: TradeReality) -> bool:
+    """Admitted only by the research fee gate: marked by the runner, and the micro-mode gate
+    does refuse it in the reality view (a mark on a trade that passes both counts as normal)."""
+    return trade.research_gate_multiple is not None and reality.fee_gate_passes is not True
 
 
 def _mean(values: list[float]) -> float | None:
@@ -100,8 +106,12 @@ def _scorecard(
         trades_needed=(
             max(promotion.min_trl - promotion.trades, 0) if promotion.min_trl is not None else None
         ),
-        research_gate_trades=sum(1 for t, _ in rows if t.research_gate_multiple is not None),
-        fee_gate_refused_at_20=sum(1 for _, r in rows if r.fee_gate_passes is False),
+        research_gate_trades=sum(1 for t, r in rows if _research_only(t, r)),
+        refused_at_capital_other=sum(
+            1
+            for t, r in rows
+            if not _research_only(t, r) and not (r.placeable and r.fee_gate_passes is True)
+        ),
         curve=build_capital_curve(rows, rules, start=min(t.opened_at for t, _ in rows)),
     )
 

@@ -18,6 +18,7 @@ from desk.risk.domain.crypto_policy import (
     CryptoRiskBook,
     CryptoRiskPolicy,
     EffectiveCryptoLimits,
+    FeeGateEvaluation,
     effective_crypto_limits,
     evaluate_crypto_risk,
     passes_fee_and_rr_gate,
@@ -1000,28 +1001,81 @@ def _policy_with_gate(mode: str, gate: str | None) -> CryptoRiskPolicy:
 def test_without_a_research_gate_the_micro_multiple_applies() -> None:
     from desk.risk.domain.crypto_policy import fee_gate_choice
 
-    choice = fee_gate_choice(_policy_with_gate("testnet", None), "testnet")
+    choice = fee_gate_choice(_policy_with_gate("testnet", None))
     assert choice.min_fee_multiple == Decimal("8")
-    assert choice.research_applied is False
+    assert choice.research_active is False
 
 
 @pytest.mark.parametrize("mode", ["testnet", "paper"])
-@pytest.mark.parametrize("execution_mode", ["testnet", "spot_paper", "dry_run"])
-def test_the_research_gate_applies_in_testnet_and_paper(mode: str, execution_mode: str) -> None:
+def test_the_research_gate_applies_in_testnet_and_paper(mode: str) -> None:
     from desk.risk.domain.crypto_policy import fee_gate_choice
 
-    choice = fee_gate_choice(_policy_with_gate(mode, "3"), execution_mode)
+    choice = fee_gate_choice(_policy_with_gate(mode, "3"))
     assert choice.min_fee_multiple == Decimal("3")
-    assert choice.research_applied is True
+    assert choice.research_active is True
 
 
 def test_live_mode_always_uses_the_micro_multiple() -> None:
     from desk.risk.domain.crypto_policy import fee_gate_choice
 
-    for execution_mode in ("testnet", "spot_paper", "dry_run"):
-        choice = fee_gate_choice(_policy_with_gate("live", "1"), execution_mode)
-        assert choice.min_fee_multiple == Decimal("8")
-        assert choice.research_applied is False
+    choice = fee_gate_choice(_policy_with_gate("live", "1"))
+    assert choice.min_fee_multiple == Decimal("8")
+    assert choice.research_active is False
+
+
+def _evaluate(mode: str, gate: str | None, move_pct: str) -> "FeeGateEvaluation":
+    """A long with R = 1 on a price of 100, so a target `move_pct`% away; round trip fee 0.4%."""
+    from desk.risk.domain.crypto_policy import evaluate_fee_gate
+
+    entry = Decimal("100")
+    return evaluate_fee_gate(
+        _policy_with_gate(mode, gate),
+        side=Side.BUY,
+        entry=entry,
+        stop=entry - Decimal("1"),
+        target=entry + Decimal(move_pct),
+        round_trip_fee_rate=Decimal("0.004"),
+    )
+
+
+def test_a_setup_that_only_the_research_gate_lets_through_is_marked() -> None:
+    result = _evaluate("testnet", "3", "2")  # 2% >= 3 x 0.4% but < 8 x 0.4%
+    assert result.approved is True
+    assert result.research_gate_multiple == Decimal("3")
+
+
+def test_a_setup_passing_both_gates_is_not_marked() -> None:
+    result = _evaluate("testnet", "3", "4")  # 4% >= 3.2%
+    assert result.approved is True
+    assert result.research_gate_multiple is None
+
+
+def test_a_research_rejection_names_the_multiple_in_the_fee_reason() -> None:
+    result = _evaluate("testnet", "3", "1")  # 1% < 1.2%
+    assert result.approved is False
+    assert result.research_gate_multiple == Decimal("3")
+    assert result.reasons[0].startswith("fee_gate_failed:")
+    assert result.reasons[0].endswith("(research gate 3x)")
+
+
+def test_without_a_research_gate_nothing_is_marked() -> None:
+    passed = _evaluate("testnet", None, "4")
+    assert passed.approved is True and passed.research_gate_multiple is None
+    rejected = _evaluate("testnet", None, "2")
+    assert rejected.approved is False and rejected.research_gate_multiple is None
+    assert "research" not in " ".join(rejected.reasons)
+
+
+def test_in_live_mode_the_micro_gate_decides_and_nothing_is_marked() -> None:
+    result = _evaluate("live", "1", "2")
+    assert result.approved is False and result.research_gate_multiple is None
+
+
+def test_a_reward_risk_failure_is_not_a_research_gate_result() -> None:
+    result = _evaluate("testnet", "3", "1.2")  # 1.2% passes 3x, but R:R 1.2 < 1.5
+    assert result.approved is False
+    assert result.research_gate_multiple is None
+    assert result.reasons[0].startswith("reward_risk_below_minimum")
 
 
 def test_a_research_multiple_below_one_is_refused() -> None:

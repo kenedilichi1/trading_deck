@@ -74,6 +74,7 @@ from desk.operations.application.crypto_executor import (
     CryptoDecisionEntry,
     CryptoDecisionOutcome,
     CryptoExecutor,
+    CryptoLaneMode,
     CryptoSignal,
 )
 from desk.operations.application.crypto_runner import CryptoLiveRunner
@@ -107,11 +108,10 @@ from desk.risk.domain.crypto_policy import (
 )
 from desk.risk.domain.crypto_policy import (
     CryptoRiskPolicy,
-    FeeGateChoice,
+    FeeGateEvaluation,
     effective_crypto_limits,
     evaluate_crypto_risk,
-    fee_gate_choice,
-    passes_fee_and_rr_gate,
+    evaluate_fee_gate,
 )
 from desk.risk.domain.crypto_sizing import crypto_stop_out_loss_per_unit
 from desk.risk.domain.policy import RiskPolicy
@@ -963,7 +963,9 @@ class DeskJobRunner:
         equity_dec = book.equity.amount
 
         raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
-        scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)
+        scrubbing_journal = _ScrubbingCryptoJournal(
+            raw_journal, api_secret, api_key, execution_mode=p.execution_mode
+        )
         executor = CryptoExecutor(
             policy=policy,
             broker=broker,
@@ -1560,19 +1562,17 @@ class DeskJobRunner:
                 quant=quant,
                 min_rr=policy.micro_mode.min_reward_risk,
             )
-            fee_choice = fee_gate_choice(policy, p.execution_mode)
-            gate_ok, gate_reasons_t = passes_fee_and_rr_gate(
+            fee_gate = evaluate_fee_gate(
+                policy,
                 side=decision.entry.side,
                 entry=entry_dec,
                 stop=stop_dec,
                 target=target_dec,
                 round_trip_fee_rate=per_side_fee * Decimal("2"),
-                min_fee_multiple=fee_choice.min_fee_multiple,
-                min_reward_risk=policy.micro_mode.min_reward_risk,
             )
-            gate_reasons = _with_research_tag(gate_reasons_t, fee_choice)
+            gate_ok, gate_reasons = fee_gate.approved, fee_gate.reasons
             planned_target = target_dec
-            research_note = _research_note(fee_choice)
+            research_note = _research_note(fee_gate)
             if not gate_ok:
                 step_res = live_runner.step((), book, run_prefix=run_prefix)
                 reasons = list(gate_reasons)
@@ -1755,7 +1755,9 @@ class DeskJobRunner:
             kill_switch_check=lambda: crypto_kill_check() or global_kill_check(),
         )
         raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
-        scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)
+        scrubbing_journal = _ScrubbingCryptoJournal(
+            raw_journal, api_secret, api_key, execution_mode="spot_paper"
+        )
         deterministic_cid = _deterministic_client_order_id(
             spec_name, p.symbol, last_closed_bar_time
         )
@@ -2247,17 +2249,15 @@ class DeskJobRunner:
             quant=quant,
             min_rr=policy.micro_mode.min_reward_risk,
         )
-        fee_choice = fee_gate_choice(policy, "spot_paper")
-        gate_ok, gate_reasons_t = passes_fee_and_rr_gate(
+        fee_gate = evaluate_fee_gate(
+            policy,
             side=Side.BUY,
             entry=entry_dec,
             stop=stop_dec,
             target=target_dec,
             round_trip_fee_rate=per_side_fee * Decimal("2"),
-            min_fee_multiple=fee_choice.min_fee_multiple,
-            min_reward_risk=policy.micro_mode.min_reward_risk,
         )
-        gate_reasons = _with_research_tag(gate_reasons_t, fee_choice)
+        gate_ok, gate_reasons = fee_gate.approved, fee_gate.reasons
         if not gate_ok:
             reasons = list(gate_reasons)
             scrubbing_journal.record(
@@ -2443,7 +2443,7 @@ class DeskJobRunner:
             )
 
         fill_reasons = [
-            f"fee_gate_passed: target={target_dec}, fee={per_side_fee}{_research_note(fee_choice)}",
+            f"fee_gate_passed: target={target_dec}, fee={per_side_fee}{_research_note(fee_gate)}",
             f"risk_approved: qty={pos.qty}, risk_pct={limits.risk_pct}%",
         ]
         scrubbing_journal.record(
@@ -2507,9 +2507,14 @@ class _ScrubbingCryptoJournal:
     """Scrubs credentials from decision text before delegating to the JSONL journal."""
 
     def __init__(
-        self, inner: JsonlCryptoDecisionJournal, *secrets: str, dedupe_window: int = 1000
+        self,
+        inner: JsonlCryptoDecisionJournal,
+        *secrets: str,
+        execution_mode: CryptoLaneMode | None = None,
+        dedupe_window: int = 1000,
     ) -> None:
         self._inner = inner
+        self._execution_mode = execution_mode
         self._dedupe_window = dedupe_window
         self._secrets = tuple(s for s in secrets if s)
 
@@ -2521,6 +2526,7 @@ class _ScrubbingCryptoJournal:
                 "bull_case": scrub_credentials(entry.bull_case, *self._secrets),
                 "bear_case": scrub_credentials(entry.bear_case, *self._secrets),
                 "reasons": tuple(scrub_credentials(r, *self._secrets) for r in entry.reasons),
+                "execution_mode": entry.execution_mode or self._execution_mode,
             }
         )
         self._inner.record(scrubbed)
@@ -2644,17 +2650,13 @@ def _skip_behind_position_owner(
     )
 
 
-def _research_note(choice: FeeGateChoice) -> str:
-    """Names the research fee multiple on rows it shaped, so they can be told apart from trades
-    taken under the micro-mode gate. Empty when the micro multiple applied."""
-    return f" (research gate {choice.min_fee_multiple:f}x)" if choice.research_applied else ""
-
-
-def _with_research_tag(reasons: tuple[str, ...], choice: FeeGateChoice) -> tuple[str, ...]:
-    """A fee/RR rejection under the research gate also says which multiple applied."""
-    if reasons and choice.research_applied:
-        return (*reasons, f"research_gate_applied: {choice.min_fee_multiple:f}x")
-    return reasons
+def _research_note(gate: FeeGateEvaluation) -> str:
+    """Names the research multiple on a fill the research gate alone let through (the micro-mode
+    multiple would have refused it), so it can be told apart from trades the promotion gate
+    accepts. Empty otherwise."""
+    if gate.approved and gate.research_gate_multiple is not None:
+        return f" (research gate {gate.research_gate_multiple:f}x)"
+    return ""
 
 
 def _deterministic_client_order_id(strategy: str, symbol: str, bar_time: datetime) -> str:

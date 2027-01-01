@@ -69,7 +69,7 @@ Each slice gets its own branch and PR: tests first, then reviewer, plus risk-off
 ### Slice 3: Shadow ledger
 
 - **What it records.** Every signal that was not taken: filtered, fee-gated, risk-rejected, held by another strategy, or paused. Each is scored with triple-barrier labelling: target, stop or time limit, whichever is hit first, in R.
-- **Filter attribution.** This is the evidence CLAUDE.md requires before a counter-case check is switched on. It shows, for each filter, the fee gate and the one-owner rule, the R of the trades it blocked.
+- **Filter attribution (deferred).** Strategy filters are combined inside `entry_permissions` and suppress a signal before any rejected row is written, so the first shadow-ledger PR scores only rejections downstream of the strategy: the fee gate, the research gate, risk rules and held-by-owner. Scoring "the raw trigger fired but filter X blocked it" needs a runner change (evaluate without filters, compare, journal `filter:<block>`) and is a later item. This is the evidence CLAUDE.md requires before a counter-case check is switched on. It shows, for each filter, the fee gate and the one-owner rule, the R of the trades it blocked.
 - **No new signals.** The shadow ledger records hypothetical outcomes only.
 
 ### Slice 4: Control strategy (the "monkey test")

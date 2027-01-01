@@ -132,7 +132,7 @@ class ScorecardRowView(BaseModel):
     min_track_record_trades: int | None
     trades_needed: int | None
     research_gate_trades: int
-    fee_gate_refused_at_20: int
+    refused_at_capital_other: int
     curve_start_usdt: float
     curve: list[CurvePointView]
     curve_trades_taken: int
@@ -143,7 +143,7 @@ class ScorecardRowView(BaseModel):
 
 class ScorecardResponse(BaseModel):
     capital_usdt: float
-    live_fee_multiple: float  # the micro fee gate the promotion numbers are judged by
+    promotion_fee_multiple: float  # the micro fee gate the promotion numbers are judged by
     curve_model: str
     unresolved: int
     unpriced_trades: int
@@ -246,7 +246,7 @@ def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
         min_track_record_trades=promotion.min_trl,
         trades_needed=card.trades_needed,
         research_gate_trades=card.research_gate_trades,
-        fee_gate_refused_at_20=card.fee_gate_refused_at_20,
+        refused_at_capital_other=card.refused_at_capital_other,
         curve_start_usdt=float(card.curve.start_equity_usdt),
         curve=[
             CurvePointView(time=p.time, equity_usdt=float(p.equity_usdt)) for p in card.curve.points
@@ -326,7 +326,7 @@ def crypto_ledger_router(
         cards = build_scorecards(service.price(trades, policy, rules, warnings), rules)
         return ScorecardResponse(
             capital_usdt=float(rules.capital_usdt),
-            live_fee_multiple=float(rules.min_fee_multiple),
+            promotion_fee_multiple=float(rules.min_fee_multiple),
             curve_model=curve_model_text(rules),
             unresolved=build.unresolved if desk in (None, "testnet") else 0,
             unpriced_trades=sum(c.unpriced_trades for c in cards),

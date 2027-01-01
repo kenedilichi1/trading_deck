@@ -4310,8 +4310,8 @@ export interface components {
             capital_usdt: number;
             /** Curve Model */
             curve_model: string;
-            /** Live Fee Multiple */
-            live_fee_multiple: number;
+            /** Promotion Fee Multiple */
+            promotion_fee_multiple: number;
             /** Rows */
             rows: components["schemas"]["ScorecardRowView"][];
             /** Unpriced Trades */
@@ -4350,8 +4350,6 @@ export interface components {
             desk: "testnet" | "spot_paper";
             /** Estimated Trades */
             estimated_trades: number;
-            /** Fee Gate Refused At 20 */
-            fee_gate_refused_at_20: number;
             /** Fee Share Of R */
             fee_share_of_r: number | null;
             /** Min Track Record Trades */
@@ -4364,6 +4362,8 @@ export interface components {
             reality_expectancy_r: number | null;
             /** Reality Trades */
             reality_trades: number;
+            /** Refused At Capital Other */
+            refused_at_capital_other: number;
             /** Research Avg Loss R */
             research_avg_loss_r: number | null;
             /** Research Avg Win R */

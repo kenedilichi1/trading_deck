@@ -345,7 +345,7 @@ def test_the_scorecard_reports_what_it_models_and_what_is_missing(tmp_path: Path
 
     assert "no concurrency or group-risk limits" in body["curve_model"]
     assert "$20" in body["curve_model"]
-    assert body["live_fee_multiple"] == 8  # the micro (live) gate the promotion numbers use
+    assert body["promotion_fee_multiple"] == 8  # the micro (live) gate the promotion numbers use
     assert body["unresolved"] == 1
     assert body["unpriced_trades"] == 1
     (row,) = body["rows"]
@@ -438,7 +438,7 @@ def test_the_scorecard_has_one_row_per_strategy_with_statistics_and_the_small_ac
     assert row["placeable_rate"] == 1.0
     assert row["research_placeable_rate"] == 1.0
     assert row["psr"] is None  # two trades are too few for a Sharpe ratio
-    assert row["research_gate_trades"] == 0 and row["fee_gate_refused_at_20"] == 0
+    assert row["research_gate_trades"] == 0 and row["refused_at_capital_other"] == 0
     assert row["curve"][0]["equity_usdt"] == 20.0
     assert len(row["curve"]) == 3
     assert client.get("/api/crypto/scorecard?desk=spot_paper").json()["rows"] == []
@@ -500,6 +500,6 @@ def test_a_trade_admitted_only_by_the_research_gate_is_marked_and_not_promoted(
 
     (row,) = client.get("/api/crypto/scorecard?desk=spot_paper").json()["rows"]
     assert row["research_trades"] == 1 and row["research_gate_trades"] == 1
-    assert row["fee_gate_refused_at_20"] == 1
+    assert row["refused_at_capital_other"] == 0
     assert row["reality_trades"] == 0 and row["reality_expectancy_r"] is None
     assert row["placeable_rate"] == 0.0 and row["trades_needed"] is None

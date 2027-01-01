@@ -60,16 +60,17 @@ class ShadowOutcome(Record):
 
 
 def reason_key(first_reason: str | None) -> str:
-    """The attribution key of a journal row's first reason: the fee gate, the one-owner rule and
-    a filter each get a stable key; any other reason (a risk rule) is slugged from its text, so
-    the same cause groups together whatever numbers it quotes."""
+    """The attribution key of a journal row's first reason: the micro-mode fee gate, the research
+    fee gate, the kill switch and the one-owner rule each get a stable key; any other reason (a
+    risk rule) is slugged from its text, so the same cause groups together whatever numbers it
+    quotes."""
     text = (first_reason or "").strip()
     if not text:
         return "unknown"
-    if text.startswith("filter:"):
-        return text
     if text.startswith("fee_gate"):
-        return "fee_gate"
+        return "fee_gate_research" if "(research gate" in text else "fee_gate"
+    if text.startswith(("global_kill_switch", "crypto_kill_switch", "kill_switch", "halted")):
+        return "kill_switch"
     if text.startswith("reward_risk"):
         return "reward_risk"
     if text.startswith(("position_held_by", "position_owner_unknown")):
@@ -98,7 +99,8 @@ def score_triple_barrier(
     stop, the target (`take_profit` when it lies beyond the entry, else `min_reward_risk` x R) or
     the time limit, which exits at the last bar's close. A bar touching both counts as the stop.
     Costs come off in R: (round-trip fee rate + slippage both ways) x entry / R. Until a barrier
-    is hit and the window is still open the signal is pending."""
+    is hit and the window is still open the signal is pending. A stop or target fills at its own
+    price, so a gap through a stop is understated (the real loss would be larger)."""
     sign = side.sign
     risk = sign * (entry - stop)
     if risk <= 0:
@@ -113,7 +115,7 @@ def score_triple_barrier(
     window = [b for b in after if b.time <= deadline]
     window_closed = len(window) < len(after) or (bool(window) and window[-1].time == deadline)
 
-    for b in window:
+    for walked, b in enumerate(window, start=1):
         stop_hit = b.low <= stop if side is Side.BUY else b.high >= stop
         target_hit = b.high >= target if side is Side.BUY else b.low <= target
         if stop_hit:
@@ -126,7 +128,7 @@ def score_triple_barrier(
                 risk,
                 round_trip_fee_rate,
                 slippage_bps,
-                len(window),
+                walked,
             )
         if target_hit:
             return _resolved(
@@ -138,7 +140,7 @@ def score_triple_barrier(
                 risk,
                 round_trip_fee_rate,
                 slippage_bps,
-                len(window),
+                walked,
             )
     if window and window_closed:
         last = window[-1]
@@ -217,12 +219,14 @@ def reason_label(key: str) -> str:
     """A plain-words name for an attribution key."""
     if key == "fee_gate":
         return "The fee gate"
+    if key == "fee_gate_research":
+        return "The research fee gate"
+    if key == "kill_switch":
+        return "The kill switch"
     if key == "reward_risk":
         return "The reward:risk gate"
     if key == "held_by_owner":
         return "The one-owner rule"
-    if key.startswith("filter:"):
-        return f"The {key.removeprefix('filter:')} filter"
     return f"Risk rule: {key.replace('_', ' ')}"
 
 
@@ -234,9 +238,11 @@ def _net_rs(items: Sequence[ScoredShadow]) -> list[Decimal]:
     return [i.outcome.net_r for i in items if i.outcome.net_r is not None]
 
 
-def _reason_text(label: str, blocked: int, net: Sequence[Decimal]) -> str:
+def _reason_text(key: str, label: str, blocked: int, net: Sequence[Decimal]) -> str:
     noun = "signal" if blocked == 1 else "signals"
     head = f"{label} blocked {blocked} {noun}; "
+    if key == "kill_switch":
+        return head + "that is a safety stop, not a rule, so it is not judged."
     avg = _mean(net)
     if avg is None:
         return head + "none has resolved yet."
@@ -255,9 +261,18 @@ def summarize_shadow(items: Sequence[ScoredShadow]) -> ShadowSummary:
     reason: what the blocker saved or cost. Winners are net R above zero, losers the rest."""
     by_strategy: dict[tuple[AutopilotDesk, str], list[ScoredShadow]] = {}
     by_reason: dict[str, list[ScoredShadow]] = {}
+    # A strategy's signal on one bar is one hypothetical trade, however many rules blocked it:
+    # the strategy rows count it once (the earliest journaled); the reason rows count each rule.
+    first_per_bar: dict[tuple[AutopilotDesk, str, str, datetime], ScoredShadow] = {}
     for item in items:
+        sig = item.signal
+        by_reason.setdefault(sig.reason, []).append(item)
+        bar_key = (sig.desk, sig.strategy, sig.symbol, sig.bar_time)
+        kept = first_per_bar.get(bar_key)
+        if kept is None or sig.journaled_at < kept.signal.journaled_at:
+            first_per_bar[bar_key] = item
+    for item in first_per_bar.values():
         by_strategy.setdefault((item.signal.desk, item.signal.strategy), []).append(item)
-        by_reason.setdefault(item.signal.reason, []).append(item)
 
     strategies = []
     for (desk, strategy), group in by_strategy.items():
@@ -289,7 +304,7 @@ def summarize_shadow(items: Sequence[ScoredShadow]) -> ShadowSummary:
                 avg_net_r=_mean(net),
                 blocked_winners=sum(1 for r in net if r > 0),
                 blocked_losers=sum(1 for r in net if r <= 0),
-                text=_reason_text(label, len(group), net),
+                text=_reason_text(key, label, len(group), net),
             )
         )
     reasons.sort(key=lambda r: (-r.blocked, r.reason))

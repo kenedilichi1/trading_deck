@@ -135,15 +135,25 @@ class CryptoResearchGate(Record):
     """Optional, research-only fee gate for testnet and paper runs. It never applies in live
     mode. The $20 reality view still judges every trade at the micro-mode multiple, and the
     scorecard's promotion numbers (`reality_*`, `placeable_rate`, PSR, `trades_needed`, the $20
-    curve) count only trades that pass it; trades admitted solely by this gate appear in the
-    research numbers and are counted as `research_gate_trades`."""
+    curve) count only trades that pass it. A fill is marked as research-gate only when the
+    micro-mode multiple would have refused it; those trades appear in the research numbers and
+    are counted as `research_gate_trades`."""
 
     min_fee_multiple: Decimal = Field(ge=Decimal("1"), allow_inf_nan=False)
 
 
 class FeeGateChoice(Record):
-    min_fee_multiple: Decimal
-    research_applied: bool
+    min_fee_multiple: Decimal  # the multiple this run step applies
+    research_active: bool  # True when that multiple is the research one
+
+
+class FeeGateEvaluation(Record):
+    approved: bool
+    reasons: tuple[str, ...]
+    # Set only when the research gate decided the outcome against the promotion gate: it
+    # rejected the setup, or it alone let through a setup the micro-mode multiple refuses.
+    # None when the micro multiple applied, or when both gates agree the setup passes.
+    research_gate_multiple: Decimal | None
 
 
 class EffectiveCryptoLimits(Record):
@@ -309,15 +319,58 @@ def effective_crypto_limits(
     )
 
 
-def fee_gate_choice(policy: CryptoRiskPolicy, execution_mode: str) -> FeeGateChoice:
-    """The fee-gate multiple a run step applies: the optional research multiple in testnet or
-    paper account mode (any execution mode), else always the micro-mode multiple. Live mode
-    never uses the research multiple."""
+def fee_gate_choice(policy: CryptoRiskPolicy) -> FeeGateChoice:
+    """The fee-gate multiple a run step applies: the optional research multiple when the account
+    mode is testnet or paper (whatever the execution mode), else the micro-mode multiple. Live
+    mode never uses the research multiple."""
     gate = policy.research_gate
     if gate is not None and policy.account_mode in ("testnet", "paper"):
-        return FeeGateChoice(min_fee_multiple=gate.min_fee_multiple, research_applied=True)
-    return FeeGateChoice(
-        min_fee_multiple=policy.micro_mode.min_fee_multiple, research_applied=False
+        return FeeGateChoice(min_fee_multiple=gate.min_fee_multiple, research_active=True)
+    return FeeGateChoice(min_fee_multiple=policy.micro_mode.min_fee_multiple, research_active=False)
+
+
+def evaluate_fee_gate(
+    policy: CryptoRiskPolicy,
+    *,
+    side: Side,
+    entry: Decimal,
+    stop: Decimal,
+    target: Decimal,
+    round_trip_fee_rate: Decimal,
+) -> FeeGateEvaluation:
+    """Run the fee and reward:risk gate at the multiple that applies, and say whether the
+    research multiple made the difference. `min_reward_risk` is always the micro-mode one."""
+    choice = fee_gate_choice(policy)
+    rr = policy.micro_mode.min_reward_risk
+
+    def gate(multiple: Decimal) -> tuple[bool, tuple[str, ...]]:
+        return passes_fee_and_rr_gate(
+            side=side,
+            entry=entry,
+            stop=stop,
+            target=target,
+            round_trip_fee_rate=round_trip_fee_rate,
+            min_fee_multiple=multiple,
+            min_reward_risk=rr,
+        )
+
+    ok, reasons = gate(choice.min_fee_multiple)
+    if not choice.research_active:
+        return FeeGateEvaluation(approved=ok, reasons=reasons, research_gate_multiple=None)
+    tag = f" (research gate {choice.min_fee_multiple:f}x)"
+    if not ok:
+        fee_failed = any(r.startswith("fee_gate_failed") for r in reasons)
+        tagged = tuple(r + tag if r.startswith("fee_gate_failed") else r for r in reasons)
+        return FeeGateEvaluation(
+            approved=False,
+            reasons=tagged,
+            research_gate_multiple=choice.min_fee_multiple if fee_failed else None,
+        )
+    micro_ok, _ = gate(policy.micro_mode.min_fee_multiple)
+    return FeeGateEvaluation(
+        approved=True,
+        reasons=reasons,
+        research_gate_multiple=None if micro_ok else choice.min_fee_multiple,
     )
 
 

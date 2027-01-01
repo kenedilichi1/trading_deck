@@ -162,7 +162,13 @@ def test_a_stop_on_the_wrong_side_is_refused() -> None:
         ("position_owner_unknown", "held_by_owner"),
         ("correlated group risk cap (1.5%) reached", "correlated_group_risk_cap"),
         ("max_open_positions reached", "max_open_positions_reached"),
-        ("filter:adx_regime", "filter:adx_regime"),
+        (
+            "fee_gate_failed: expected move 0.86% < 3x round-trip fee (1.20%) (research gate 3x)",
+            "fee_gate_research",
+        ),
+        ("global_kill_switch", "kill_switch"),
+        ("crypto_kill_switch", "kill_switch"),
+        ("halted: crypto kill switch engaged", "kill_switch"),
         ("", "unknown"),
         (None, "unknown"),
     ],
@@ -181,6 +187,7 @@ def scored(
     strategy: str = "s1",
     desk: str = "spot_paper",
     n: int = 0,
+    bar_n: int | None = None,
 ) -> ScoredShadow:
     signal = ShadowSignal(
         signal_id=f"id-{strategy}-{reason}-{n}",
@@ -188,8 +195,8 @@ def scored(
         strategy=strategy,
         symbol="BTCUSDT_SPOT",
         side=Side.BUY,
-        bar_time=T0,
-        journaled_at=T0,
+        bar_time=T0 + STEP * (n if bar_n is None else bar_n),
+        journaled_at=T0 + STEP * n,
         reason=reason,
         reason_text=reason,
         entry_price=D("100"),
@@ -265,9 +272,32 @@ def test_rows_are_separated_by_desk_and_strategy_and_ordered_by_desk_then_volume
         ("fee_gate", "The fee gate"),
         ("reward_risk", "The reward:risk gate"),
         ("held_by_owner", "The one-owner rule"),
-        ("filter:adx_regime", "The adx_regime filter"),
+        ("fee_gate_research", "The research fee gate"),
+        ("kill_switch", "The kill switch"),
         ("max_open_positions_reached", "Risk rule: max open positions reached"),
     ],
 )
 def test_reason_labels_are_plain_words(key: str, label: str) -> None:
     assert reason_label(key) == label
+
+
+def test_a_kill_switch_block_is_not_judged_as_a_rule_that_saved_or_cost_money() -> None:
+    row = summarize_shadow([scored("-1", reason="kill_switch", n=1)]).reasons[0]
+    assert "saved you money" not in row.text and "cost you" not in row.text
+    assert "safety stop" in row.text
+
+
+def test_strategy_rows_count_a_bar_once_however_many_reasons_blocked_it() -> None:
+    a = scored("-1", reason="fee_gate", n=1, bar_n=1)
+    b = scored("-1", reason="held_by_owner", n=2, bar_n=1)  # same strategy, symbol and bar
+    summary = summarize_shadow([a, b])
+    (row,) = summary.strategies
+    assert row.signals == 1 and row.resolved == 1
+    assert {r.reason: r.blocked for r in summary.reasons} == {"fee_gate": 1, "held_by_owner": 1}
+
+
+def test_a_barrier_exit_counts_only_the_bars_walked_up_to_it() -> None:
+    out = score(
+        [bar(1, "100.5", "99.5", "100"), bar(2, "98", "97", "97.5"), bar(3, "99", "98", "98")]
+    )
+    assert out.exit_reason == "stop" and out.bars_seen == 2

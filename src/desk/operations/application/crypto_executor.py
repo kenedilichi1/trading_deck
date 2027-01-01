@@ -35,6 +35,7 @@ from desk.trading.application.crypto_ports import (
 )
 
 CryptoDecisionOutcome = Literal["filled", "dry_run", "rejected", "emergency_closed"]
+CryptoLaneMode = Literal["testnet", "spot_paper", "dry_run"]
 _PCT_DIVISOR = Decimal(100)
 
 
@@ -83,6 +84,8 @@ class CryptoDecisionEntry(Record):
     kill_switch_triggered: bool = False
     # The proposed target when one was planned (journal-only; the shadow ledger scores with it).
     take_profit: Decimal | None = None
+    # The lane that wrote the row (None on rows from before this was recorded).
+    execution_mode: CryptoLaneMode | None = None
 
 
 class CryptoDecisionJournal(Protocol):

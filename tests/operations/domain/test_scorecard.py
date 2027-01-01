@@ -161,7 +161,7 @@ def test_trades_that_only_a_research_gate_admitted_never_count_toward_promotion(
     assert card.research_stats.expectancy_r == pytest.approx(2.0)
     assert card.research_placeable_rate == 1.0
     assert card.research_gate_trades == 3
-    assert card.fee_gate_refused_at_20 == 3
+    assert card.refused_at_capital_other == 0  # they are counted once, as research-gate trades
     # promotion counts none of them
     assert card.reality_trades == 0
     assert card.reality_expectancy_r is None
@@ -183,4 +183,21 @@ def test_promotion_fields_keep_only_trades_placeable_and_passing_the_micro_gate(
     assert card.reality_expectancy_r == pytest.approx(1.8)
     assert card.placeable_rate == pytest.approx(1 / 3)
     assert card.research_placeable_rate == pytest.approx(2 / 3)
-    assert card.fee_gate_refused_at_20 == 1 and card.research_gate_trades == 1
+    assert card.research_gate_trades == 1
+    assert card.refused_at_capital_other == 1  # the unplaceable trade, not the research one
+
+
+def test_a_marked_trade_that_also_passes_the_micro_gate_still_counts_for_promotion() -> None:
+    (card,) = build_scorecards([row(0, "2", r20="1.8", pnl20="0.4", research_gate="3")], RULES)
+    assert card.research_gate_trades == 0
+    assert card.refused_at_capital_other == 0
+    assert card.reality_trades == 1 and card.placeable_rate == 1.0
+
+
+def test_trades_the_micro_gate_refuses_without_a_research_gate_are_counted_apart() -> None:
+    (card,) = build_scorecards(
+        [row(0, "1", r20="0.9", pnl20="0.2", fee_gate_passes=False), row(1, "1", placeable=False)],
+        RULES,
+    )
+    assert card.research_gate_trades == 0
+    assert card.refused_at_capital_other == 2

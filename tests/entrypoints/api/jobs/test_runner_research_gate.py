@@ -86,7 +86,7 @@ def test_a_research_gate_rejection_names_the_multiple_that_applied(tmp_path: Pat
     assert result["outcome"] == "rejected"
     joined = " | ".join(result["reasons"])
     assert "fee_gate_failed" in joined and "7x round-trip fee" in joined
-    assert "research_gate_applied: 7x" in joined
+    assert "(research gate 7x)" in joined
 
 
 def test_a_research_gate_lets_a_setup_through_that_the_micro_gate_rejects(
@@ -102,7 +102,7 @@ def test_a_research_gate_lets_a_setup_through_that_the_micro_gate_rejects(
 
 def test_the_paper_account_mode_also_uses_the_research_gate(tmp_path: Path) -> None:
     result = _run(_client(tmp_path, _with_gate(_spot_policy(mode="paper"), "7")))
-    assert any("7x round-trip fee" in r for r in result["reasons"])
+    assert any("7x round-trip fee" in r and "(research gate 7x)" in r for r in result["reasons"])
 
 
 def test_a_fee_gate_rejection_journals_entry_stop_and_take_profit(tmp_path: Path) -> None:
@@ -217,3 +217,24 @@ def test_live_mode_is_refused_before_any_fee_gate_even_with_a_research_gate(
     assert job["status"] == "failed"
     assert "live" in job["error"].lower()
     assert _rows(tmp_path) == ()
+
+
+def test_a_fill_that_passes_both_gates_is_not_marked_as_research_gate(tmp_path: Path) -> None:
+    client = _client(tmp_path, _with_gate(_spot_policy(), "2"), scale=20.0)  # about an 8% move
+    assert client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "1000"}).is_success
+    result = _run(client)
+    assert result["outcome"] == "filled", result["reasons"]
+    for row in _rows(tmp_path):
+        assert "research gate" not in " ".join((*row.reasons, row.bull_case))
+
+
+def test_every_row_records_the_execution_mode_it_was_written_in(tmp_path: Path) -> None:
+    client = _client(tmp_path, _spot_policy())
+    _run(client, "dry_run")
+    (row,) = _rows(tmp_path)
+    assert row.execution_mode == "dry_run"
+    other = tmp_path / "other"
+    other.mkdir()
+    _run(_client(other, _spot_policy()), "spot_paper")
+    (row,) = JsonlCryptoDecisionJournal(other / "runtime" / "crypto_journal.jsonl").read_all()
+    assert row.execution_mode == "spot_paper"

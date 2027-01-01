@@ -230,3 +230,58 @@ def test_a_changed_input_is_a_cache_miss() -> None:
     run(bars, cache=cache)
     run(bars, cache=cache, sigs=signals(row(stop_loss=D("98"))))
     assert len(cache.data) == 2
+
+
+# --- lane, taken signals and holes ---------------------------------------------------------
+
+
+def test_the_desk_comes_from_the_lane_the_row_was_written_in() -> None:
+    (spot,) = signals(row(execution_mode="spot_paper"))
+    assert spot.desk == "spot_paper"
+    (dry,) = signals(row(execution_mode="dry_run"))  # a spot pair run as a dry run
+    assert dry.desk == "testnet"
+    (perp,) = signals(row(symbol="BTCUSDT", execution_mode="testnet"))
+    assert perp.desk == "testnet"
+
+
+def test_a_row_without_a_lane_falls_back_to_the_symbols_market() -> None:
+    assert signals(row())[0].desk == "spot_paper"
+    assert signals(row(symbol="BTCUSDT"))[0].desk == "testnet"
+
+
+def test_a_rejection_that_was_taken_later_on_the_same_bar_is_not_a_signal() -> None:
+    taken = row(outcome="filled", reasons=("risk_approved",))
+    assert signals(row(), taken) == []
+    dry = row(outcome="dry_run", reasons=("risk_approved",))
+    assert signals(row(), dry) == []
+    other_bar = row(outcome="filled", client_order_id="d-btcusd-20260601T0900-abc123")
+    assert len(signals(row(), other_bar)) == 1
+
+
+def _scored_with(bars: pd.DataFrame, **kw: object) -> tuple[list, list[str]]:  # type: ignore[type-arg]
+    warnings: list[str] = []
+    return run(bars, warnings=warnings, **kw), warnings  # type: ignore[arg-type]
+
+
+def test_a_hole_inside_the_window_warns_and_the_result_is_not_cached() -> None:
+    cache = MemoryCache()
+    bars = frame((1, "100.4", "99.6", "100.2"), (3, "100.5", "98.5", "99"))  # bar 2 is missing
+    (scored,), warnings = _scored_with(bars, cache=cache)
+    assert scored.outcome.exit_reason == "stop"
+    assert cache.data == {}
+    assert any("missing" in w for w in warnings)
+
+
+def test_a_complete_window_is_cached_without_a_warning() -> None:
+    cache = MemoryCache()
+    (_,), warnings = _scored_with(
+        frame((1, "100.4", "99.6", "100.2"), (2, "100.5", "98.5", "99")), cache=cache
+    )
+    assert len(cache.data) == 1 and warnings == []
+
+
+def test_a_missing_window_with_later_bars_warns_instead_of_staying_silently_pending() -> None:
+    bars = frame((10, "100.4", "99.6", "100.2"))  # the strategy's 3 bar window is missing
+    (scored,), warnings = _scored_with(bars)
+    assert scored.outcome.status == "pending"
+    assert any("missing" in w for w in warnings)
