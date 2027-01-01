@@ -51,3 +51,7 @@ class Notifier(Protocol):
     blocks: an alert that cannot be delivered is the notifier's problem, not the caller's."""
 
     def notify(self, message: str) -> None: ...
+
+    def reset_repeat_guard(self) -> None:
+        """Forget the last message, so the next alert goes out even if it repeats it."""
+        ...

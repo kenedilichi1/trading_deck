@@ -884,8 +884,8 @@ class DeskJobRunner:
 
         def engage_crypto_kill(reason: str, when: datetime) -> None:
             clean = scrub_credentials(reason, api_secret, api_key)
-            write_flag(self._crypto_flag, clean, when)
-            self._announce_kill(clean)
+            if write_flag(self._crypto_flag, clean, when):  # False: it was already engaged
+                self._announce_kill(clean)
 
         reporter.log(f"loading {p.bars_source} {p.symbol} {tf} bars for {spec.name}")
         reporter.checkpoint()

@@ -1019,20 +1019,12 @@ def test_the_typed_kind_beats_the_error_text(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("error", "is_network"),
-    [
-        (OFFLINE, True),
-        ("Live Gate.io bars unavailable: nodename nor servname provided, or not known", True),
-        ("Crypto cycle failed: The read operation timed out", True),
-        ("Crypto cycle failed: peer closed connection without sending complete message", True),
-        ("Invalid crypto strategy spec 'x'", False),
-        ("timed out after running 900s", False),
-        ("boom", False),
-    ],
+    "error", [OFFLINE, "Crypto cycle failed: The read operation timed out", "boom"]
 )
-def test_without_a_typed_kind_the_documented_text_fallback_decides(
-    tmp_path: Path, error: str, is_network: bool
+def test_a_failed_job_with_no_kind_is_an_error_whatever_its_text_says(
+    tmp_path: Path, error: str
 ) -> None:
+    """Fail closed: only a typed network kind keeps the autopilot going through an outage."""
     rig = Rig(
         tmp_path,
         handler=lambda r: ("failed", None, error) if r.kind == "crypto_run_step" else ok_handler(r),
@@ -1041,9 +1033,7 @@ def test_without_a_typed_kind_the_documented_text_fallback_decides(
     rig.autopilot.start(TESTNET_ONLY)
     rig.autopilot.tick()
     status = rig.autopilot.status()
-    assert (status.network_failures, status.consecutive_errors) == (
-        (1, 0) if is_network else (0, 1)
-    )
+    assert (status.network_failures, status.consecutive_errors) == (0, 1)
 
 
 # --- owner alerts ---------------------------------------------------------------------------
@@ -1082,7 +1072,7 @@ def test_failed_cycles_halting_the_desk_send_one_alert_only_at_the_halt(tmp_path
     assert "3 cycles in a row" in message
 
 
-def test_the_network_backstop_halt_sends_one_alert_and_the_outage_itself_sends_none(
+def test_the_network_backstop_halt_sends_one_alert_after_the_outage_start_alert(
     tmp_path: Path,
 ) -> None:
     from tests.entrypoints.alert_fakes import RecordingNotifier
@@ -1094,9 +1084,10 @@ def test_the_network_backstop_halt_sends_one_alert_and_the_outage_itself_sends_n
     rig.autopilot.start(TESTNET_ONLY)
     rig.autopilot.tick()
     hourly(rig, 6)
-    assert note.messages == []
+    assert len(note.messages) == 1 and "unreachable since" in note.messages[0]
     hourly(rig, 1)
-    (message,) = note.messages
+    assert len(note.messages) == 2
+    message = note.messages[1]
     assert "unreachable" in message and "6 hours" in message
 
 
@@ -1124,3 +1115,63 @@ def test_a_broken_notifier_does_not_stop_the_autopilot_from_halting_cleanly(
     status = rig.autopilot.status()
     assert status.state == "halted" and status.halt_reason
     assert note.calls == 1
+
+
+def test_an_outage_sends_one_alert_when_it_starts_and_one_when_it_ends(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    note = RecordingNotifier()
+    rig = network_rig(tmp_path)
+    online = False
+    rig.jobs.handler = lambda r: ok_handler(r) if online else offline_handler(r)
+    rig.notifier = note
+    rig.autopilot = rig.desks["testnet"] = rig.build("testnet", 900.0, 10.0, all_pairs)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 2)  # the outage goes on: no more alerts
+    (start,) = note.messages
+    assert (
+        start
+        == "Gate.io Testnet: Gate.io unreachable since 12:00 UTC; still running, retrying each bar"
+    )
+    online = True
+    hourly(rig, 1)
+    assert len(note.messages) == 2
+    assert note.messages[1] == "Gate.io Testnet: connection back after 180 min"
+
+
+def test_a_mixed_ok_and_network_cycle_neither_counts_nor_resets_real_failures(
+    tmp_path: Path,
+) -> None:
+    rig = Rig(
+        tmp_path,
+        handler=lambda r: (
+            ("failed", None, "boom") if r.kind == "crypto_run_step" else ok_handler(r)
+        ),
+    )
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 1)
+    assert rig.autopilot.status().consecutive_errors == 2
+
+    # now only BTCUSDT fails, and only because the exchange is unreachable; the rest are fine
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        if r.kind == "crypto_run_step" and r.params.symbol == "BTCUSDT":
+            return "failed", None, OFFLINE
+        return ok_handler(r)
+
+    rig.jobs.handler = handler
+    rig.jobs.network_failure = lambda r: True
+    hourly(rig, 1)
+    status = rig.autopilot.status()
+    assert status.state == "running"
+    assert status.consecutive_errors == 2 and status.network_failures == 1
+
+
+def test_starting_a_desk_resets_the_notifier_repeat_guard(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    note = RecordingNotifier()
+    rig = Rig(tmp_path, notifier=note)
+    rig.autopilot.start(TESTNET_ONLY)
+    assert note.resets == 1

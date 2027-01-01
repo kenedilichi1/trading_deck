@@ -538,7 +538,7 @@ def _install_job_routers(
     )
     notifier = build_notifier(sink=cfg.alert_sink, env_path=cfg.env_path, clock=cfg.clock)
     app.state.notifier = notifier
-    app.include_router(alerts_router(notifier, write))
+    app.include_router(alerts_router(notifier, write, cfg.clock))
     pauses = StrategyPauseService(
         notifier=notifier,
         trades=ledger,

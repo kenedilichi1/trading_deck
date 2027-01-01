@@ -1,6 +1,7 @@
 """Telling a 'couldn't reach the exchange' failure from a real one, by exception type."""
 
 import socket
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -10,6 +11,13 @@ from desk.entrypoints.runners.progress import NetworkRunFailed, RunFailed
 from desk.market_data.infrastructure.gateio_public import (
     GateMarketDataError,
     GateNetworkError,
+)
+from desk.shared.domain.primitives import Side
+from desk.trading.infrastructure.gateio_broker import (
+    GateBroker,
+    GateBrokerError,
+    GateCredentials,
+    _default_http_request,
 )
 
 REQUEST = httpx.Request("GET", "https://api.gateio.ws/x")
@@ -32,7 +40,6 @@ def _status_error(code: int) -> httpx.HTTPStatusError:
         OSError(51, "Network is unreachable"),
         ConnectionResetError("reset"),
         ConnectionRefusedError("refused"),
-        TimeoutError("timed out"),
         GateNetworkError("Gate.io request failed"),
     ],
 )
@@ -64,6 +71,60 @@ def test_a_network_error_in_the_cause_chain_counts() -> None:
 )
 def test_other_failures_are_not_network(exc: BaseException) -> None:
     assert not is_network_error(exc)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        httpx.UnsupportedProtocol("Request URL has no scheme"),
+        httpx.LocalProtocolError("illegal header"),
+        httpx.ProxyError("proxy refused"),
+        TimeoutError("a local or futures timeout can't be told from a socket one"),
+        GateBrokerError("Gate.io HTTP request failed: ConnectError"),
+    ],
+)
+def test_local_misuse_proxy_and_bare_timeouts_are_errors_not_network(exc: BaseException) -> None:
+    assert not is_network_error(exc)
+
+
+def test_a_private_api_failure_is_an_error_even_with_a_transport_cause() -> None:
+    try:
+        try:
+            raise httpx.ConnectError("dns")
+        except httpx.ConnectError as inner:
+            raise GateBrokerError("Gate.io HTTP request failed for POST /orders") from inner
+    except GateBrokerError as outer:
+        assert not is_network_error(outer)
+
+
+@pytest.mark.parametrize("call", ["close_position", "update_stop_loss"])
+def test_a_transport_error_in_a_private_broker_call_is_an_error_so_the_desk_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    """Documented: once the desk talks to the private API (positions, stops) a failure counts
+    toward the error limit. An unreachable exchange mid-management may leave a stop unverified,
+    so it is never written off as a harmless outage."""
+
+    def offline(*args: object, **kwargs: object) -> httpx.Response:
+        raise httpx.ConnectError("nodename nor servname provided")
+
+    for verb in ("get", "post", "delete", "put"):
+        monkeypatch.setattr(httpx, verb, offline)
+    broker = GateBroker(
+        account_mode="testnet",
+        credentials=GateCredentials(api_key="k", api_secret="s"),
+        http_request=_default_http_request(1.0),
+        kill_switch_check=lambda: False,
+    )
+    raised: BaseException | None = None
+    try:
+        if call == "close_position":
+            broker.close_position("BTCUSDT")
+        else:
+            broker.update_stop_loss("BTCUSDT", side=Side.BUY, new_stop=Decimal("99"))
+    except Exception as exc:
+        raised = exc
+    assert raised is not None and not is_network_error(raised)
 
 
 @pytest.mark.parametrize("code", [429, 500, 502, 503, 504])

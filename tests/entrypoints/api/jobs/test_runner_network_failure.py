@@ -62,7 +62,9 @@ def test_an_unreachable_exchange_is_a_network_failure(tmp_path: Path, error: str
     assert "Live Gate.io bars unavailable" in job["error"]
 
 
-def test_a_transport_error_from_the_broker_layer_is_a_network_failure(tmp_path: Path) -> None:
+def test_a_raw_transport_error_from_the_market_data_client_is_a_network_failure(
+    tmp_path: Path,
+) -> None:
     def offline(url: str, params: dict[str, str | int]) -> Any:
         raise httpx.ConnectError("nodename nor servname provided, or not known")
 

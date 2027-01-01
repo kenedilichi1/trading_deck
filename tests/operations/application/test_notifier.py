@@ -128,3 +128,29 @@ def test_a_slow_sink_does_not_block_the_caller_when_running_in_the_background() 
     finally:
         release.set()
         n.close()
+
+
+def test_the_same_message_within_ten_minutes_is_sent_once_and_after_eleven_twice() -> None:
+    sink, clock = FakeSink(), Clock()
+    n = make(sink, clock)
+    n.notify("halted")
+    clock.now += timedelta(minutes=9, seconds=59)
+    n.notify("halted")
+    assert sink.sent == ["halted"]
+    clock.now += timedelta(minutes=1, seconds=1)  # 11 minutes after the first
+    n.notify("halted")
+    assert sink.sent == ["halted", "halted"]
+
+
+def test_reset_repeat_guard_lets_the_same_message_through_at_once() -> None:
+    sink = FakeSink()
+    n = make(sink)
+    n.notify("halted")
+    n.reset_repeat_guard()
+    n.notify("halted")
+    assert sink.sent == ["halted", "halted"]
+
+
+def test_a_startup_problem_shows_in_the_status_without_a_sink() -> None:
+    n = AlertNotifier(None, channel=None, clock=Clock(), initial_error="alerts off: bad .env")
+    assert n.status().last_error == "alerts off: bad .env" and not n.status().configured

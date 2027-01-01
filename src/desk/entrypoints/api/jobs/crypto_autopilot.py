@@ -56,36 +56,8 @@ JOB_TIMEOUT_SECONDS: Final = 900.0
 JOIN_TIMEOUT_SECONDS: Final = 10.0
 MAX_NETWORK_OUTAGE: Final = timedelta(hours=6)  # longer than this blind, the owner decides
 NETWORK_DOWN_MESSAGE: Final = "network unavailable; will retry at the next bar"
-# Fallback only: a failed job whose runner gave no typed `failure_kind` is read as a network
-# failure when its error text has one of these (lower case) phrases. The runner marks network
-# failures by exception type (`desk.entrypoints.runners.network`), which is the real signal;
-# this covers jobs from an older runner or a wrapper that lost the type. Our own job timeout
-# ("timed out after running ...") is deliberately not listed: a hung step is not an outage.
-_NETWORK_TEXT: Final = (
-    "nodename nor servname",
-    "name or service not known",
-    "temporary failure in name resolution",
-    "network is unreachable",
-    "no route to host",
-    "connection refused",
-    "connection reset",
-    "read operation timed out",
-    "connect operation timed out",
-    "peer closed connection",
-)
 _ACTIVE: Final = ("starting", "running")
 LaneResult = Literal["ok", "network", "error"]
-
-
-def is_network_failure(job: Job | None, error: str | None) -> bool:
-    """Whether a failed lane job could not reach the exchange. The typed kind decides; the text
-    match is used only when the job carries no kind."""
-    if error is None or job is None:
-        return False
-    if job.failure_kind is not None:
-        return job.failure_kind == "network"
-    text = error.lower()
-    return any(marker in text for marker in _NETWORK_TEXT)
 
 
 class PreflightCheckView(BaseModel):
@@ -226,6 +198,7 @@ class CryptoAutopilot:
             self._lanes = lanes
             self._started_at = now
             self._lane_status = {lane_key(lane): AutopilotLaneStatus(lane=lane) for lane in lanes}
+            self._reset_repeat_guard()
             self._wake = threading.Event()
             if self._use_thread:
                 self.worker = threading.Thread(
@@ -417,6 +390,7 @@ class CryptoAutopilot:
         real = "error" in results
         offline = "network" in results
         backstop: str | None = None
+        outage_note: str | None = None
         exhausted = False
         with self._lock:
             if self._state not in _ACTIVE:
@@ -432,6 +406,10 @@ class CryptoAutopilot:
                 self._network_failures += 1
                 if self._degraded_since is None:
                     self._degraded_since = now
+                    outage_note = (
+                        f"{DESK_TITLES[self._desk]}: Gate.io unreachable since {now:%H:%M} UTC; "
+                        "still running, retrying each bar"
+                    )
                 if not real:
                     self._last_error = NETWORK_DOWN_MESSAGE
                 if now - self._degraded_since > MAX_NETWORK_OUTAGE:
@@ -443,11 +421,16 @@ class CryptoAutopilot:
                         "then start again."
                     )
             else:
+                if self._degraded_since is not None:
+                    minutes = int((now - self._degraded_since).total_seconds() // 60)
+                    outage_note = f"{DESK_TITLES[self._desk]}: connection back after {minutes} min"
                 self._network_failures = 0
                 self._degraded_since = None
                 if not real:
                     self._last_error = None
             exhausted = self._consecutive_errors >= config.max_consecutive_errors
+        if outage_note is not None:
+            self._announce(outage_note)
         if backstop is not None:
             self._halt(backstop)
             return False
@@ -527,7 +510,8 @@ class CryptoAutopilot:
             self._halt(halt)
         if error is None:
             return "ok"
-        return "network" if is_network_failure(job, error) else "error"
+        # fail closed: only a typed network kind is an outage; no kind counts as an error
+        return "network" if job is not None and job.failure_kind == "network" else "error"
 
     # --- jobs ---------------------------------------------------------------------------------
 
@@ -573,6 +557,15 @@ class CryptoAutopilot:
             self._next_run_at = None
         self._wake.set()
         self._announce(f"{DESK_TITLES[self._desk]} autopilot halted: {reason}")
+
+    def _reset_repeat_guard(self) -> None:
+        """A fresh start may send a message the last run sent too (the same halt, days later)."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.reset_repeat_guard()
+        except Exception:
+            log.exception("could not reset the alert repeat guard")
 
     def _announce(self, message: str) -> None:
         """Tell the owner after the state change; an alert problem never touches the autopilot."""

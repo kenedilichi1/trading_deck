@@ -10,12 +10,13 @@ import queue
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from desk.intelligence.application.ports import TextAlertSink
 from desk.operations.domain.alerting import AlertStatus, scrub_alert_text
 
 log = logging.getLogger(__name__)
+REPEAT_WINDOW = timedelta(minutes=10)  # the same text inside this window is sent once
 TEST_MESSAGE = "Desk alert test: alerts are set up and reaching you."
 
 
@@ -28,6 +29,7 @@ class AlertNotifier:
         clock: Callable[[], datetime],
         secrets: tuple[str, ...] = (),
         background: bool = True,
+        initial_error: str | None = None,
     ) -> None:
         self._sink = sink
         self._channel = channel if sink is not None else None
@@ -36,7 +38,8 @@ class AlertNotifier:
         self._lock = threading.Lock()
         self._last_message: str | None = None  # last accepted (pending or sent) message
         self._last_sent_at: datetime | None = None
-        self._last_error: str | None = None
+        self._last_error: str | None = initial_error
+        self._last_message_at: datetime | None = None
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._worker: threading.Thread | None = None
         self._background = background and sink is not None
@@ -50,9 +53,15 @@ class AlertNotifier:
             if not text:
                 return
             with self._lock:
-                if text == self._last_message:
+                now = self._clock()
+                if (
+                    text == self._last_message
+                    and self._last_message_at is not None
+                    and now - self._last_message_at < REPEAT_WINDOW
+                ):
                     return
                 self._last_message = text
+                self._last_message_at = now
             if self._background:
                 self._start_worker()
                 self._queue.put(text)
@@ -60,6 +69,12 @@ class AlertNotifier:
                 self._deliver(text)
         except Exception:  # an alert must never break the caller
             log.exception("alert could not be queued")
+
+    def reset_repeat_guard(self) -> None:
+        """Forget the last message, so the next alert goes out even if it repeats it."""
+        with self._lock:
+            self._last_message = None
+            self._last_message_at = None
 
     def send_test(self) -> AlertStatus:
         """Owner-triggered: send one test message now (repeats allowed) and report the status."""

@@ -117,3 +117,57 @@ def test_a_broken_sink_does_not_change_the_kill_switch_outcome(tmp_path: Path) -
     assert res["kill_switch_triggered"] is True and res["halted"] is True
     assert "ConnectError" in client.get("/api/alerts/status").json()["last_error"]
     assert (tmp_path / "runtime" / "KILL_CRYPTO").exists()
+
+
+def test_the_kill_flag_is_on_disk_by_the_time_the_alert_goes_out(tmp_path: Path) -> None:
+    flag = tmp_path / "runtime" / "KILL_CRYPTO"
+    seen: list[bool] = []
+
+    class FlagCheckingSink(RecordingSink):
+        def send_text(self, message: str) -> None:
+            seen.append(flag.exists())
+            super().send_text(message)
+
+    client = kill_client(tmp_path, FlagCheckingSink())
+    run_step(client)
+    client.app.state.notifier.flush()  # type: ignore[attr-defined]
+    assert seen == [True]
+
+
+def test_no_kill_alert_when_the_switch_was_already_engaged(tmp_path: Path) -> None:
+    sink = RecordingSink()
+    client = kill_client(tmp_path, sink)
+    flag = tmp_path / "runtime" / "KILL_CRYPTO"
+    flag.parent.mkdir(parents=True, exist_ok=True)
+    flag.write_text("2026-03-20T00:00:00+00:00 owner engaged it\n")
+    run_step(client)
+    client.app.state.notifier.flush()  # type: ignore[attr-defined]
+    assert sink.sent == []
+    assert flag.read_text().endswith("owner engaged it\n")
+
+
+def test_the_test_endpoint_is_limited_to_one_per_thirty_seconds(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    sink = RecordingSink()
+    now = [NOW]
+    client = _make_client(tmp_path, alert_sink=sink, clock=lambda: now[0])
+    assert client.post("/api/alerts/test").status_code == 200
+    now[0] += timedelta(seconds=29)
+    limited = client.post("/api/alerts/test")
+    assert limited.status_code == 429 and "30 seconds" in limited.json()["detail"]
+    assert len(sink.sent) == 1
+    now[0] += timedelta(seconds=2)
+    assert client.post("/api/alerts/test").status_code == 200
+    assert len(sink.sent) == 2
+
+
+def test_the_app_starts_with_an_unreadable_env_file_and_the_status_says_why(
+    tmp_path: Path,
+) -> None:
+    env = tmp_path / "bad.env"
+    env.write_bytes(b"TELEGRAM_BOT_TOKEN=\xff\xfe\n")
+    client = _make_client(tmp_path, env_path=env)
+    body = client.get("/api/alerts/status").json()
+    assert body["configured"] is False and "could not be read" in body["last_error"]
+    assert client.get("/api/crypto/autopilot").status_code == 200  # the app is up
