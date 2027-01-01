@@ -82,6 +82,27 @@ export function gapSentences(gaps: {
   return out;
 }
 
+/**
+ * Why some trades do not count toward going live; empty when none depend on the research gate.
+ * Promotion is judged only on trades that pass the live 8x fee gate at the reference capital.
+ */
+export function researchGateNote(gateTrades: number, refused: number, cap: string): string {
+  if (gateTrades <= 0 && refused <= 0) return "";
+  const parts: string[] = [];
+  if (gateTrades > 0)
+    parts.push(`${count(gateTrades, "trade", "trades")} only passed the research gate`);
+  if (refused > 0)
+    parts.push(`${refused} would be refused by the 8\u00d7 gate at ${cap}`);
+  return `${parts.join("; ")}. They don't count toward going live.`;
+}
+
+/** Badge text for a trade admitted only under the research fee multiple: "research 3\u00d7". */
+export function researchGateBadge(multiple: string | null | undefined): string | null {
+  if (!multiple) return null;
+  const n = Number(multiple);
+  return `research ${Number.isFinite(n) ? n : multiple}\u00d7`;
+}
+
 const SKIP_LABELS: [keyof CurveSkipped, (cap: string) => string][] = [
   ["unplaceable", (cap) => `not placeable at ${cap}`],
   ["fee_gate", () => "refused by the fee gate"],
