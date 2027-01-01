@@ -33,12 +33,15 @@ from desk.research.application.backtest import (
     stored_sources,
 )
 from desk.research.application.ports import BarReader
+from desk.research.application.trials import TrialRecorder
 from desk.research.domain.split import ResearchSplit
 from desk.research.infrastructure.report import write_report
 from desk.research.infrastructure.split_file import load_research_split
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import RiskPolicyError
 from desk.shared.infrastructure.database import connect, migrate
+from desk.strategies.application.consistency_checks import with_consistency_checks
+from desk.strategies.application.ports import BarReader as StoredBars
 from desk.strategies.application.ports import SpecFileError, SpecFiles
 from desk.strategies.application.validate_inbox import FileReport, validate_files
 from desk.strategies.domain.blocks.base import BlockDefinition, FloatArray
@@ -54,11 +57,21 @@ def validate_specs(
     registry: Registry,
     strategies_root: Path,
     files: SpecFiles | None = None,
+    bars: StoredBars | None = None,
+    now: datetime | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> list[FileReport]:
-    """Validate spec files; with no paths, strategies/inbox and strategies/baselines."""
+    """Validate spec files; with no paths, strategies/inbox and strategies/baselines. With
+    `bars`, each valid spec also gets the look-ahead and warm-up checks on its stored bars."""
     baselines = strategies_root / "baselines"
     chosen = list(paths) or [strategies_root / "inbox", baselines]
-    return validate_files(chosen, files or YamlSpecFiles(), registry, baselines)
+    reports = validate_files(chosen, files or YamlSpecFiles(), registry, baselines)
+    if bars is None:
+        return reports
+    return [
+        with_consistency_checks(report, bars, registry, now=now, checkpoint=checkpoint)
+        for report in reports
+    ]
 
 
 @dataclass(frozen=True)
@@ -112,7 +125,9 @@ class BacktestRunner:
         clock: Callable[[], datetime],
         data_source: str | None,
         policy_loader: Callable[[], RiskPolicy],
+        trials: TrialRecorder | None = None,
     ) -> None:
+        self._trials = trials
         self._registry_factory = registry_factory
         self._store_factory = store_factory
         self._baselines = strategies_root / "baselines"
@@ -273,12 +288,19 @@ class BacktestRunner:
                     config,
                     policy=policy,
                     rate_differential=rate_diff,
+                    on_run=self._record_baseline,
                 )
             )
         except (NoBars, DataNotAvailable, RiskAbovePolicy, KeyError) as e:
             return [Problem(f"{spec.name} {pair}: {e}")]
+        if self._trials is not None:
+            self._trials.backtest(run, "baseline" if task.baselines is None else "backtest")
         md, js = write_report(run, comparison, self._reports_dir, self._clock())
         return [BacktestEntry(run, comparison, md, js)]
+
+    def _record_baseline(self, run: BacktestRun) -> None:
+        if self._trials is not None:
+            self._trials.backtest(run, "baseline")
 
     def _research_split(self) -> ResearchSplit | None:
         return load_research_split()

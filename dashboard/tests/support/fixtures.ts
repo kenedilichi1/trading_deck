@@ -1,4 +1,5 @@
 import type { AlertStatus } from "@/types/alerts";
+import type { ResearchHonestyResponse } from "@/types/research";
 import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
 import type {
   CryptoAccountResponse,
@@ -755,6 +756,11 @@ export const cryptoValidateResult: CryptoValidateJobResult = {
   timeframe: "H4",
   bars_count: 1080,
   funding_count: 540,
+  consistency: [
+    { name: "lookahead", status: "pass", summary: "No future data used.", details: [] },
+    { name: "warmup", status: "warn", summary: "Warm-up is shorter than the slowest indicator.", details: ["EMA 200 needs 200 bars; the first 150 are used."] },
+  ],
+  consistency_on: "2024-02-01T10:00:00Z",
   promotion_gate_passed: true,
   gate_reasons: [
     "OOS expectancy +0.42R >= 0.00R",
@@ -1564,4 +1570,68 @@ export const alertsOff: AlertStatus = {
   channel: null,
   last_sent_at: null,
   last_error: null,
+};
+
+export const researchHonesty: ResearchHonestyResponse = {
+  trials_recorded: 16,
+  note: "Counts every backtest and validation recorded.",
+  families: [
+    {
+      strategy: "london_breakout",
+      trials: 14,
+      usable_trials: 14,
+      unscored_runs: 0,
+      best_sharpe: 0.6,
+      best_trial: "fast=8 slow=21",
+      best_n_obs: 240,
+      dsr: 0.38,
+      pbo: 0.45,
+      pbo_variants: 14,
+      pbo_note: null,
+      verdict:
+        "After 14 tries, the best Sharpe 0.60 has a 38% chance of being real skill, not luck. Probability of backtest overfitting: 45% across 14 variants.",
+    },
+    {
+      strategy: "ema_cross",
+      trials: 2,
+      usable_trials: 2,
+      unscored_runs: 0,
+      best_sharpe: 1.4,
+      best_trial: "default",
+      best_n_obs: 300,
+      dsr: 0.97,
+      pbo: null,
+      pbo_variants: null,
+      pbo_note: "Needs at least 4 variants to estimate.",
+      verdict: "After 2 tries, the best Sharpe 1.40 has a 97% chance of being real skill, not luck.",
+    },
+    {
+      strategy: "asian_sweep",
+      trials: 1,
+      usable_trials: 0,
+      unscored_runs: 0,
+      best_sharpe: null,
+      best_trial: null,
+      best_n_obs: null,
+      dsr: null,
+      pbo: null,
+      pbo_variants: null,
+      pbo_note: null,
+      verdict: "Not enough usable trials yet.",
+    },
+    {
+      strategy: "range_fade",
+      trials: 5,
+      usable_trials: 5,
+      unscored_runs: 0,
+      best_sharpe: 0.1,
+      best_trial: "default",
+      best_n_obs: 200,
+      dsr: 0.2,
+      pbo: null,
+      pbo_variants: null,
+      pbo_note: null,
+      verdict: "After 5 tries, the best Sharpe 0.10 has a 20% chance of being real skill, not luck.",
+    },
+  ],
 };

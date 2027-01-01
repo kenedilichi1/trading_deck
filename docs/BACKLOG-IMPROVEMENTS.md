@@ -142,6 +142,28 @@ Behaviour-preserving refactors: the suite stays green, with no new features mixe
 
 ---
 
+## 8. Paused by the owner (2027-01-01): remaining items from "build everything"
+
+Items 1–4 are merged: the owner config and deny rules (#76), network outages and alerts (#77), risk hardening (#78) and research honesty. The owner asked to stop after item 4. Resume in this order when the owner gives the go:
+
+- [ ] **5. Control strategy (Phase 3 Slice 4).** Random entries with the same stops, exits and size as the real strategies, testnet only, as a baseline every strategy must beat. About 1.5–2 h.
+- [ ] **6. New strategy candidates (Slice 6)**, through validator → backtest → walk-forward → stress → beat the baseline:
+  - 15-minute candidates;
+  - a range grid with a hard stop (spot paper first);
+  - a funding/crowding reversal;
+  - a 5-minute experiment on testnet futures only (needs M5 timeframe support; fees make it spot-unfriendly);
+  - filter attribution: scoring what strategy filters block (needs a runner change).
+
+  About 5–8 h, in 2–3 PRs.
+- [ ] **7. Limit-order (maker) entries (Slice 5).** Off by default, with fill-rate tracking. Confirm Gate's maker fee for the owner's tier first. Needs risk-officer sign-off. About 2–3 h.
+- [ ] **8. Spot paper state written from polled dashboard views** (see section 6). About 1 h.
+- [ ] **9. The refactoring list** (section 7), starting with moving the ~3,000-line crypto runner into operations use cases. Several PRs, about 1–2 days.
+
+**Smaller leftovers:**
+- A backtest job run twice within the same second fails with "report already exists".
+- The broker matches positions by contract and side; an order lookup by client text is unconfirmed against Gate's API.
+- The Research Lab page has no validation output view, so look-ahead and warm-up results show on the strategy cards and the crypto validate result only.
+
 ## Notes & Recommended Order While Waiting for Approval
 
 1. **Upgraded `CandleChart.tsx`** (Section 2: lifecycle split, `ResizeObserver`, `priceFormat`, theme sync, OHLC legend).

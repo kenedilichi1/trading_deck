@@ -115,6 +115,12 @@ export const validateDone = job({
         warnings: [],
         missing_blocks: [],
         unmet_data: [],
+        checks: [
+          { name: "lookahead", status: "pass", summary: "No future data used.", details: [] },
+          { name: "warmup", status: "pass", summary: "Warm-up period covers every indicator.", details: [] },
+        ],
+        checked_on: "2024-02-01T10:00:00Z",
+        checks_stale: false,
         baselines_to_beat: {},
       },
       {
@@ -128,6 +134,12 @@ export const validateDone = job({
         warnings: [],
         missing_blocks: [],
         unmet_data: [],
+        checks: [
+          { name: "lookahead", status: "pass", summary: "No future data used.", details: [] },
+          { name: "warmup", status: "pass", summary: "Warm-up period covers every indicator.", details: [] },
+        ],
+        checked_on: "2024-02-01T10:00:00Z",
+        checks_stale: false,
         baselines_to_beat: {},
       },
     ],
@@ -158,6 +170,12 @@ export const strategies: StrategiesView = {
       warnings: [],
       missing_blocks: [],
       unmet_data: [],
+      checks: [
+        { name: "lookahead", status: "pass", summary: "No future data used.", details: [] },
+        { name: "warmup", status: "pass", summary: "Warm-up period covers every indicator.", details: [] },
+      ],
+      checked_on: "2024-02-01T10:00:00Z",
+      checks_stale: false,
       baselines_to_beat: {},
       latest_backtest: {
         pair: "EURUSD",
@@ -181,6 +199,12 @@ export const strategies: StrategiesView = {
       warnings: ["no stop distance"],
       missing_blocks: [],
       unmet_data: [],
+      checks: [
+        { name: "lookahead", status: "pass", summary: "No future data used.", details: [] },
+        { name: "warmup", status: "pass", summary: "Warm-up period covers every indicator.", details: [] },
+      ],
+      checked_on: "2024-02-01T10:00:00Z",
+      checks_stale: false,
       baselines_to_beat: { GBPUSD: ["ema_cross"] },
       latest_backtest: null,
     },

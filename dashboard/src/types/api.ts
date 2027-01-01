@@ -54,6 +54,7 @@ export type BacktestRunView = Schemas["BacktestRunView"];
 export type ReplayResult = Schemas["ReplayResult"];
 export type Metrics = Schemas["Metrics"];
 export type SpecFileView = Schemas["SpecFileView"];
+export type ConsistencyCheckView = Schemas["ConsistencyCheckView"];
 export type StrategyEntry = Schemas["StrategyEntry"];
 export type StrategiesView = Schemas["StrategiesView"];
 export type SettingField = Schemas["SettingField"];

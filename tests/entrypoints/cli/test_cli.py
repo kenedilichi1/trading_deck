@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -95,6 +96,17 @@ def test_backtest_runs_end_to_end_and_writes_a_report(
     assert "ema_crossover" in capsys.readouterr().out
     reports = list((desk_with_history / "reports").glob("ema_crossover-EURUSD-*"))
     assert {p.suffix for p in reports} == {".md", ".json"}
+
+
+def test_backtest_records_a_trial_in_the_registry(
+    desk_with_history: Path, private_trial_registry: Path
+) -> None:
+    spec = REPO_ROOT / "strategies" / "baselines" / "ema_crossover.yaml"
+    assert main(["backtest", str(spec)]) == 0
+    strategies = {
+        json.loads(line)["strategy"] for line in private_trial_registry.read_text().splitlines()
+    }
+    assert "ema_crossover" in strategies
 
 
 def test_backtest_baselines_runs_all_and_skips_carry(

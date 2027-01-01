@@ -11,6 +11,8 @@ entries also provide `range_levels`). A requirement the entry doesn't provide is
 is reported as an unmet data need (a warning, not an error) and backtests skip the strategy.
 """
 
+import hashlib
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -140,6 +142,12 @@ class Strategy:
     @property
     def exit_names(self) -> tuple[str, ...]:
         return tuple(ref.block for ref in self.spec.exits)
+
+
+def spec_hash(spec: StrategySpec) -> str:
+    """A hash of the parsed spec's content: key order, comments and whitespace don't change it."""
+    canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 def validate_spec(

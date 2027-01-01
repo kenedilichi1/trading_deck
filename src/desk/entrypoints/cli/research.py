@@ -21,7 +21,8 @@ from desk.entrypoints.runners.research import (
     validate_specs,
 )
 from desk.research.application.backtest import BacktestRun, BaselineComparison
-from desk.research.application.ports import BarReader
+from desk.research.application.ports import BarReader, TrialStore
+from desk.research.application.trials import TrialRecorder
 from desk.research.infrastructure.report import REPORTS_DIR
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import load_risk_policy
@@ -47,6 +48,7 @@ def register(
     clock: Callable[[], datetime] = _utc_now,
     data_source: str | None = None,
     policy_loader: Callable[[], RiskPolicy] = load_risk_policy,
+    trial_store: TrialStore | None = None,
 ) -> None:
     cli = _ResearchCli(
         registry_factory,
@@ -56,6 +58,7 @@ def register(
         clock,
         data_source,
         policy_loader,
+        None if trial_store is None else TrialRecorder(trial_store, clock),
     )
 
     strategy = subparsers.add_parser("strategy", help="strategy specs")
@@ -95,6 +98,7 @@ class _ResearchCli:
         clock: Callable[[], datetime],
         data_source: str | None,
         policy_loader: Callable[[], RiskPolicy],
+        trials: TrialRecorder | None,
     ) -> None:
         self.registry_factory = registry_factory
         self.strategies_root = strategies_root
@@ -106,6 +110,7 @@ class _ResearchCli:
             clock=clock,
             data_source=data_source,
             policy_loader=policy_loader,
+            trials=trials,
         )
 
     def validate(self, args: argparse.Namespace) -> int:
