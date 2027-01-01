@@ -34,7 +34,7 @@ export function AutopilotStartDialog({
         if (!current) return;
         const list = all[desk];
         setCatalogue(list);
-        setTicked(new Set(list.map((s) => s.spec)));
+        setTicked(new Set(list.filter((s) => !s.error).map((s) => s.spec)));
       },
       (e: unknown) => {
         if (current) setLoadError(e instanceof Error ? e.message : String(e));
@@ -54,7 +54,7 @@ export function AutopilotStartDialog({
     });
   };
 
-  const chosen = (catalogue ?? []).filter((s) => ticked.has(s.spec)).map((s) => s.spec);
+  const chosen = (catalogue ?? []).filter((s) => !s.error && ticked.has(s.spec)).map((s) => s.spec);
 
   return (
     <Modal opened onClose={onClose} title={`Start ${deskTitle(desk)}`}>
@@ -73,12 +73,13 @@ export function AutopilotStartDialog({
         {catalogue?.map((s) => (
           <Checkbox
             key={s.spec}
-            checked={ticked.has(s.spec)}
+            checked={!s.error && ticked.has(s.spec)}
+            disabled={Boolean(s.error)}
             onChange={(e) => {
               toggle(s.spec, e.currentTarget.checked);
             }}
             label={s.name}
-            description={`${s.timeframe} · ${s.pairs.join(", ")}`}
+            description={s.error ?? `${s.timeframe} · ${s.pairs.join(", ")}`}
           />
         ))}
         <List size="sm" spacing={2}>

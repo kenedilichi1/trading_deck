@@ -1,6 +1,7 @@
 import type {
   AutopilotDesk,
   AutopilotState,
+  CryptoAutopilotCatalogue,
   CryptoAutopilotDesks,
 } from "@/types/crypto";
 
@@ -48,4 +49,14 @@ export function autopilotStateView(state: AutopilotState): {
     case "stopped":
       return { label: "Stopped", color: "gray" };
   }
+}
+
+/** Display name of a lane's strategy: the catalogue name, else the spec filename without `.yaml`. */
+export function laneStrategyName(
+  spec: string,
+  desk: AutopilotDesk,
+  catalogue: CryptoAutopilotCatalogue | null,
+): string {
+  const hit = catalogue?.[desk].find((s) => s.spec === spec && !s.error);
+  return hit?.name ?? spec.replace(/\.yaml$/, "");
 }

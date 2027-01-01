@@ -18,13 +18,19 @@ import {
 import { useEffect, useState } from "react";
 import { Stat } from "@/components/ui/Layout";
 import { AutopilotStartDialog } from "@/features/crypto/components/AutopilotStartDialog";
-import { useCryptoAutopilot } from "@/features/crypto/hooks/useCryptoAutopilot";
+import { type DeskAction, useCryptoAutopilot } from "@/features/crypto/hooks/useCryptoAutopilot";
 import {
   autopilotStateView,
   countdownLabel,
   deskTitle,
+  laneStrategyName,
 } from "@/features/crypto/utils/autopilot";
-import type { AutopilotDesk, CryptoAutopilotStatus } from "@/types/crypto";
+import { api } from "@/api/client";
+import type {
+  AutopilotDesk,
+  CryptoAutopilotCatalogue,
+  CryptoAutopilotStatus,
+} from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
 export interface CryptoAutopilotCardProps {
@@ -55,7 +61,8 @@ interface DeskPanelProps {
   now: Date;
   hasSession: boolean;
   effectiveKilled: boolean;
-  busy: boolean;
+  busy: DeskAction | null;
+  catalogue: CryptoAutopilotCatalogue | null;
   onStart: () => void;
   onStop: () => void;
 }
@@ -67,6 +74,7 @@ function DeskPanel({
   hasSession,
   effectiveKilled,
   busy,
+  catalogue,
   onStart,
   onStop,
 }: DeskPanelProps) {
@@ -90,7 +98,7 @@ function DeskPanel({
           <Button
             size="xs"
             leftSection={<IconPlayerPlay size={16} />}
-            disabled={!hasSession || effectiveKilled || running || busy}
+            disabled={!hasSession || effectiveKilled || running || busy !== null}
             onClick={onStart}
           >
             Start
@@ -99,7 +107,7 @@ function DeskPanel({
             size="xs"
             variant="default"
             leftSection={<IconPlayerStop size={16} />}
-            loading={busy}
+            loading={busy === "stop"}
             disabled={!hasSession || stopped}
             onClick={onStop}
           >
@@ -108,12 +116,6 @@ function DeskPanel({
         </Group>
       </Group>
 
-      {effectiveKilled && (
-        <Alert color="red" variant="light" role="alert" icon={<IconAlertTriangle size={16} />}>
-          Start is disabled: a kill switch is engaged. Use Safety → Resume Crypto
-          (or Resume Global) first.
-        </Alert>
-      )}
       {status.halt_reason && (
         <Alert color="red" variant="light" role="alert" icon={<IconAlertTriangle size={16} />}>
           Halted: {status.halt_reason}
@@ -157,7 +159,7 @@ function DeskPanel({
             {status.lanes.map((l) => (
               <Table.Tr key={`${l.lane.spec}-${l.lane.symbol}`}>
                 <Table.Td>{l.lane.symbol}</Table.Td>
-                <Table.Td>{l.lane.spec}</Table.Td>
+                <Table.Td>{laneStrategyName(l.lane.spec, desk, catalogue)}</Table.Td>
                 <Table.Td>{l.lane.timeframe}</Table.Td>
                 <Table.Td>{l.last_bar_time ? utcLabel(l.last_bar_time) : "—"}</Table.Td>
                 <Table.Td>{l.last_error ?? l.last_outcome ?? "—"}</Table.Td>
@@ -177,10 +179,32 @@ export function CryptoAutopilotCard({
   activeIntervalMs,
   idleIntervalMs,
 }: CryptoAutopilotCardProps) {
-  const { desks, error, busyDesk, start, stop, clearActionError } =
+  const { desks, loadError, actionErrors, busy, start, stop, clearActionError } =
     useCryptoAutopilot({ onCycle, activeIntervalMs, idleIntervalMs });
+  const [catalogue, setCatalogue] = useState<CryptoAutopilotCatalogue | null>(null);
+  useEffect(() => {
+    let current = true;
+    api.getCryptoAutopilotCatalogue().then(
+      (c) => {
+        if (current) setCatalogue(c);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
   const now = useNow();
   const [dialogDesk, setDialogDesk] = useState<AutopilotDesk | null>(null);
+
+  // The dialog owns its desk's action error; everything else shows here.
+  const cardError =
+    (dialogDesk === null ? loadError : null) ??
+    (["testnet", "spot_paper"] as const)
+      .filter((d) => d !== dialogDesk)
+      .map((d) => actionErrors[d])
+      .find((e) => e !== null) ??
+    null;
 
   const confirm = async (desk: AutopilotDesk, strategies: string[]) => {
     if (await start(desk, strategies)) setDialogDesk(null);
@@ -197,9 +221,16 @@ export function CryptoAutopilotCard({
           </Text>
         </Stack>
 
-        {dialogDesk === null && error && (
+        {effectiveKilled && (
+          <Alert color="red" variant="light" role="alert" icon={<IconAlertTriangle size={16} />}>
+            Start is disabled: a kill switch is engaged. Use Safety → Resume Crypto
+            (or Resume Global) first.
+          </Alert>
+        )}
+
+        {cardError && (
           <Alert color="red" variant="light" role="alert">
-            {error}
+            {cardError}
           </Alert>
         )}
 
@@ -212,9 +243,10 @@ export function CryptoAutopilotCard({
               now={now}
               hasSession={hasSession}
               effectiveKilled={effectiveKilled}
-              busy={busyDesk === desk}
+              busy={busy[desk]}
+              catalogue={catalogue}
               onStart={() => {
-                clearActionError();
+                clearActionError(desk);
                 setDialogDesk(desk);
               }}
               onStop={() => {
@@ -227,8 +259,8 @@ export function CryptoAutopilotCard({
       {dialogDesk && (
         <AutopilotStartDialog
           desk={dialogDesk}
-          busy={busyDesk === dialogDesk}
-          error={error}
+          busy={busy[dialogDesk] === "start"}
+          error={actionErrors[dialogDesk]}
           onConfirm={(strategies) => {
             void confirm(dialogDesk, strategies);
           }}

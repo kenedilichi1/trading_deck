@@ -18,6 +18,47 @@ describe("AutopilotPill", () => {
     expect(await screen.findByTestId("autopilot-pill")).toHaveTextContent("Testnet: Running · Spot: Stopped");
   });
 
+  const desksOf = (
+    testnet: Partial<typeof fx.cryptoAutopilotTestnetStopped>,
+    spot_paper: Partial<typeof fx.cryptoAutopilotSpotStopped>,
+  ): CryptoAutopilotDesks => ({
+    testnet: { ...fx.cryptoAutopilotTestnetStopped, ...testnet },
+    spot_paper: { ...fx.cryptoAutopilotSpotStopped, ...spot_paper },
+  });
+
+  it.each([
+    ["red when a desk is halted", desksOf({ state: "halted", halt_reason: "x" }, { state: "running" }), "red"],
+    ["teal when a desk is running", desksOf({}, { state: "running" }), "teal"],
+    ["grey otherwise", desksOf({}, {}), "gray"],
+  ] as const)("is %s", async (_n, body, color) => {
+    mockApi({ "GET /api/crypto/autopilot": { body } });
+    renderAt(<AutopilotPill />, "/crypto");
+    const pill = await screen.findByTestId("autopilot-pill");
+    expect(pill.getAttribute("style") ?? "").toContain(`--mantine-color-${color}-`);
+  });
+
+  it("does not go red from a halt reason on a desk that is not halted", async () => {
+    mockApi({ "GET /api/crypto/autopilot": { body: desksOf({ state: "stopped", halt_reason: "old" }, {}) } });
+    renderAt(<AutopilotPill />, "/crypto");
+    const pill = await screen.findByTestId("autopilot-pill");
+    expect(pill.getAttribute("style") ?? "").toContain("--mantine-color-gray-");
+  });
+
+  it("puts the halt reason in the tooltip, both reasons when both desks are halted", async () => {
+    mockApi({
+      "GET /api/crypto/autopilot": {
+        body: desksOf(
+          { state: "halted", halt_reason: "3 errors in a row" },
+          { state: "halted", halt_reason: "feed down" },
+        ),
+      },
+    });
+    renderAt(<AutopilotPill />, "/crypto");
+    const pill = await screen.findByTestId("autopilot-pill");
+    expect(pill).toHaveAttribute("title", expect.stringContaining("3 errors in a row"));
+    expect(pill).toHaveAttribute("title", expect.stringContaining("feed down"));
+  });
+
   it("follows a start and a stop from the card at once, not at its next poll", async () => {
     const user = userEvent.setup();
     let current: CryptoAutopilotDesks = fx.cryptoAutopilot;

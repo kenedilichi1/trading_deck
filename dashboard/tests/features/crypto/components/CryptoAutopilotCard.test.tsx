@@ -46,8 +46,8 @@ describe("CryptoAutopilotCard", () => {
   });
 
   it.each([
-    ["testnet", ["crypto/b.yaml", "crypto/c.yaml"], /Breakout B/],
-    ["spot_paper", ["crypto/a.yaml", "crypto/d.yaml"], /Mean Reversion A/],
+    ["testnet", ["crypto_breakout_4h.yaml", "crypto_trend_4h.yaml"], /Breakout B/],
+    ["spot_paper", ["crypto_meanrev_4h.yaml", "crypto_momentum_1d.yaml"], /Mean Reversion A/],
   ] as const)("starts %s with every strategy ticked by default", async (desk, specs, firstName) => {
     const user = userEvent.setup();
     const calls = mockApi({
@@ -89,7 +89,7 @@ describe("CryptoAutopilotCard", () => {
     await user.click(dialog.getByRole("checkbox", { name: /Trend C/ }));
     await user.click(dialog.getByRole("button", { name: /Confirm start/i }));
     await waitFor(() => {
-      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ strategies: ["crypto/b.yaml"] });
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ strategies: ["crypto_breakout_4h.yaml"] });
     });
   });
 
@@ -153,7 +153,159 @@ describe("CryptoAutopilotCard", () => {
       const p = await panel(desk);
       expect(p.getByRole("button", { name: /^Start$/ })).toBeDisabled();
     }
-    expect(screen.getAllByText(/Safety → Resume Crypto \(or Resume Global\)/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Start is disabled: a kill switch is engaged/)).toHaveLength(1);
+    expect(screen.getAllByText(/Safety → Resume Crypto \(or Resume Global\)/)).toHaveLength(1);
+  });
+
+  it("keeps each halt banner short when both desks are halted by the kill switch", async () => {
+    const reason = "Kill switch engaged";
+    mockApi({
+      "GET /api/crypto/autopilot": {
+        body: {
+          testnet: { ...fx.cryptoAutopilotTestnetStopped, state: "halted", halt_reason: reason },
+          spot_paper: { ...fx.cryptoAutopilotSpotStopped, state: "halted", halt_reason: reason },
+        },
+      },
+      ...CATALOGUE,
+    });
+    renderAt(card({ effectiveKilled: true }), "/crypto");
+    await waitFor(() => {
+      expect(screen.getAllByText(/Halted: Kill switch engaged/)).toHaveLength(2);
+    });
+    expect(screen.getAllByText(/Start is disabled/)).toHaveLength(1);
+    expect(screen.queryAllByText(/Resume Crypto/)).toHaveLength(1);
+  });
+
+  it("does not show a failed status poll under Confirm start", async () => {
+    const user = userEvent.setup();
+    let fail = false;
+    mockApi({
+      "GET /api/crypto/autopilot": () =>
+        fail ? { status: 500, body: { detail: "poll exploded" } } : { body: fx.cryptoAutopilot },
+      ...CATALOGUE,
+    });
+    renderAt(card(), "/crypto");
+    const dialog = await openDialog(user, "testnet");
+    fail = true;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(dialog.queryByText(/poll exploded/)).toBeNull();
+  });
+
+  it("shows the strategy's display name in the lane table, not the spec filename", async () => {
+    mockApi({ "GET /api/crypto/autopilot": { body: fx.cryptoAutopilotRunning }, ...CATALOGUE });
+    renderAt(card(), "/crypto");
+    const testnet = await panel("testnet");
+    expect(await testnet.findByText("Breakout B")).toBeInTheDocument();
+    expect(testnet.queryByText(/\.yaml/)).toBeNull();
+  });
+
+  it("falls back to the filename without .yaml when the catalogue has no such strategy", async () => {
+    mockApi({ "GET /api/crypto/autopilot": { body: fx.cryptoAutopilotRunning } });
+    renderAt(card(), "/crypto");
+    const testnet = await panel("testnet");
+    expect(await testnet.findByText("crypto_breakout_4h")).toBeInTheDocument();
+  });
+
+  it("tracks busy per desk: spot stays guarded until its own start resolves while testnet stop is pending", async () => {
+    const user = userEvent.setup();
+    const resolvers: Record<string, () => void> = {};
+    let current = { testnet: fx.cryptoAutopilotTestnetRunning, spot_paper: fx.cryptoAutopilotSpotStopped };
+    const calls = mockApi({
+      "GET /api/crypto/autopilot": () => ({ body: current }),
+      ...CATALOGUE,
+    });
+    const inner = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const path = new URL(input, "http://localhost").pathname;
+        if (init?.method === "POST") {
+          calls.push({ method: "POST", url: new URL(input, "http://localhost"), body: init.body ? JSON.parse(init.body as string) : null, headers: new Headers() });
+          const body = path.includes("testnet") ? fx.cryptoAutopilotTestnetStopped : fx.cryptoAutopilotSpotRunning;
+          return new Promise<Response>((resolve) => {
+            resolvers[path] = () => {
+              current = path.includes("testnet")
+                ? { ...current, testnet: fx.cryptoAutopilotTestnetStopped }
+                : { ...current, spot_paper: fx.cryptoAutopilotSpotRunning };
+              resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+            };
+          });
+        }
+        return inner(input, init);
+      }),
+    );
+    renderAt(card(), "/crypto");
+    const testnet = await panel("testnet");
+    const spot = await panel("spot_paper");
+    await waitFor(() => {
+      expect(testnet.getByRole("button", { name: /^Stop$/ })).toBeEnabled();
+    });
+    await user.click(testnet.getByRole("button", { name: /^Stop$/ }));
+    // Testnet's Start does not make its own Stop spin, and spot is unaffected so far.
+    expect(spot.getByRole("button", { name: /^Start$/ })).toBeEnabled();
+    const dialog = await openDialog(user, "spot_paper");
+    await user.click(dialog.getByRole("button", { name: /Confirm start/i }));
+    await waitFor(() => {
+      expect(dialog.getByRole("button", { name: /Confirm start/i })).toBeDisabled();
+    });
+    expect(spot.getByRole("button", { name: /^Start$/ })).toBeDisabled();
+    // Resolving testnet's stop must not release spot's guard.
+    resolvers["/api/crypto/autopilot/testnet/stop"]?.();
+    await waitFor(() => {
+      expect(testnet.getByTestId("autopilot-state-testnet")).toHaveTextContent("Stopped");
+    });
+    expect(dialog.getByRole("button", { name: /Confirm start/i })).toBeDisabled();
+    expect(calls.filter((c) => c.url.pathname.endsWith("/spot_paper/start"))).toHaveLength(1);
+    resolvers["/api/crypto/autopilot/spot_paper/start"]?.();
+    await waitFor(() => {
+      expect(spot.getByTestId("autopilot-state-spot_paper")).toHaveTextContent("Running");
+    });
+  });
+
+  it("does not spin a desk's Stop while that desk's Start is in flight", async () => {
+    const user = userEvent.setup();
+    const resolvers: Record<string, () => void> = {};
+    mockApi({ "GET /api/crypto/autopilot": { body: fx.cryptoAutopilot }, ...CATALOGUE });
+    const inner = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          const path = new URL(input, "http://localhost").pathname;
+          return new Promise<Response>((resolve) => {
+            resolvers[path] = () => {
+              resolve(new Response(JSON.stringify(fx.cryptoAutopilotTestnetRunning), { status: 200, headers: { "content-type": "application/json" } }));
+            };
+          });
+        }
+        return inner(input, init);
+      }),
+    );
+    renderAt(card(), "/crypto");
+    const dialog = await openDialog(user, "testnet");
+    await user.click(dialog.getByRole("button", { name: /Confirm start/i }));
+    const testnet = await panel("testnet");
+    await waitFor(() => {
+      expect(dialog.getByRole("button", { name: /Confirm start/i })).toBeDisabled();
+    });
+    expect(testnet.getByRole("button", { name: /^Stop$/ })).not.toHaveAttribute("data-loading");
+    resolvers["/api/crypto/autopilot/testnet/start"]?.();
+  });
+
+  it("keeps a start error on its own desk", async () => {
+    const user = userEvent.setup();
+    mockApi({
+      "GET /api/crypto/autopilot": { body: fx.cryptoAutopilot },
+      "POST /api/crypto/autopilot/testnet/start": { status: 409, body: { detail: "testnet refused" } },
+      ...CATALOGUE,
+    });
+    renderAt(card(), "/crypto");
+    const testnetDialog = await openDialog(user, "testnet");
+    await user.click(testnetDialog.getByRole("button", { name: /Confirm start/i }));
+    expect(await testnetDialog.findByText(/testnet refused/)).toBeInTheDocument();
+    await user.click(testnetDialog.getByRole("button", { name: /Cancel/ }));
+    const spotDialog = await openDialog(user, "spot_paper");
+    expect(spotDialog.queryByText(/testnet refused/)).toBeNull();
   });
 
   it("shows each desk's state, counters, lanes and banners separately", async () => {

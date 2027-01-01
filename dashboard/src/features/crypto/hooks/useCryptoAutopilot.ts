@@ -22,6 +22,10 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+export type DeskAction = "start" | "stop";
+
+type DeskFlags<T> = Record<AutopilotDesk, T>;
+
 const DESKS: AutopilotDesk[] = ["testnet", "spot_paper"];
 
 export function useCryptoAutopilot({
@@ -31,8 +35,15 @@ export function useCryptoAutopilot({
 }: UseCryptoAutopilotOptions = {}) {
   const [desks, setDesks] = useState<CryptoAutopilotDesks | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busyDesk, setBusyDesk] = useState<AutopilotDesk | null>(null);
+  const [actionErrors, setActionErrors] = useState<DeskFlags<string | null>>({
+    testnet: null,
+    spot_paper: null,
+  });
+  const [busy, setBusy] = useState<DeskFlags<DeskAction | null>>({
+    testnet: null,
+    spot_paper: null,
+  });
+  const inFlightRef = useRef<Set<AutopilotDesk>>(new Set());
   const mountedRef = useRef(true);
   const lastCyclesRef = useRef<Partial<Record<AutopilotDesk, number>>>({});
   const onCycleRef = useRef(onCycle);
@@ -96,10 +107,13 @@ export function useCryptoAutopilot({
   const act = useCallback(
     async (
       desk: AutopilotDesk,
+      action: DeskAction,
       call: () => Promise<CryptoAutopilotStatus>,
     ): Promise<boolean> => {
-      setBusyDesk(desk);
-      setActionError(null);
+      if (inFlightRef.current.has(desk)) return false;
+      inFlightRef.current.add(desk);
+      setBusy((b) => ({ ...b, [desk]: action }));
+      setActionErrors((m) => ({ ...m, [desk]: null }));
       try {
         const next = await call();
         const advanced = applyDesk(desk, next);
@@ -110,10 +124,11 @@ export function useCryptoAutopilot({
         window.dispatchEvent(new Event(CHANGED_EVENT));
         return true;
       } catch (e) {
-        if (mountedRef.current) setActionError(messageOf(e));
+        if (mountedRef.current) setActionErrors((m) => ({ ...m, [desk]: messageOf(e) }));
         return false;
       } finally {
-        if (mountedRef.current) setBusyDesk(null);
+        inFlightRef.current.delete(desk);
+        if (mountedRef.current) setBusy((b) => ({ ...b, [desk]: null }));
       }
     },
     [applyDesk],
@@ -121,22 +136,22 @@ export function useCryptoAutopilot({
 
   const start = useCallback(
     (desk: AutopilotDesk, strategies: string[]) =>
-      act(desk, () => api.startCryptoAutopilot(desk, strategies)),
+      act(desk, "start", () => api.startCryptoAutopilot(desk, strategies)),
     [act],
   );
   const stop = useCallback(
-    (desk: AutopilotDesk) => act(desk, () => api.stopCryptoAutopilot(desk)),
+    (desk: AutopilotDesk) => act(desk, "stop", () => api.stopCryptoAutopilot(desk)),
     [act],
   );
 
   return {
     desks,
-    error: actionError ?? loadError,
-    actionError,
-    clearActionError: () => {
-      setActionError(null);
+    loadError,
+    actionErrors,
+    clearActionError: (desk: AutopilotDesk) => {
+      setActionErrors((m) => ({ ...m, [desk]: null }));
     },
-    busyDesk,
+    busy,
     start,
     stop,
   };
