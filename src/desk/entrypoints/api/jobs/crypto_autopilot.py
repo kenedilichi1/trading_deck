@@ -6,7 +6,9 @@ flag: it refuses to start while one is engaged and halts (fail-closed) when one 
 lives in memory only, so a fresh app always starts stopped.
 """
 
+import contextlib
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,6 +16,7 @@ from typing import Final, Protocol
 
 from pydantic import BaseModel
 
+from desk.entrypoints.api.jobs.manager import NotCancellable
 from desk.entrypoints.api.jobs.models import (
     CryptoFetchJob,
     CryptoFetchParams,
@@ -37,7 +40,8 @@ from desk.operations.domain.crypto_autopilot import (
 )
 from desk.risk.infrastructure.kill_switch import flag_engaged
 
-CLEAR_HINT: Final = "Safety → Clear kill switch"
+GLOBAL_RESUME_HINT: Final = "Safety → Resume Global"
+CRYPTO_RESUME_HINT: Final = "Safety → Resume Crypto"
 WARM_UP_TIMEFRAMES: Final = ("H1", "H4", "D1")
 MAX_IDLE_WAIT_SECONDS: Final = 2.0  # re-check the kill flags at least this often
 JOB_TIMEOUT_SECONDS: Final = 900.0
@@ -86,6 +90,8 @@ class CryptoAutopilot:
         account_mode: Callable[[], str],
         preflight: Callable[[], PreflightOutcome],
         spec_pairs: Callable[[str], frozenset[str]],
+        job_timeout_seconds: float = JOB_TIMEOUT_SECONDS,
+        join_timeout_seconds: float = JOIN_TIMEOUT_SECONDS,
         poll_seconds: float = 0.25,
         use_thread: bool = True,
     ) -> None:
@@ -96,6 +102,8 @@ class CryptoAutopilot:
         self._account_mode = account_mode
         self._preflight = preflight
         self._spec_pairs = spec_pairs
+        self._job_timeout = job_timeout_seconds
+        self._join_timeout = join_timeout_seconds
         self._poll = poll_seconds
         self._use_thread = use_thread
         self._lock = threading.RLock()
@@ -209,9 +217,9 @@ class CryptoAutopilot:
 
     def _kill_reason(self) -> str | None:
         if flag_engaged(self._global_flag()):
-            return f"The global kill switch is engaged. Use {CLEAR_HINT}, then start again."
+            return f"The global kill switch is engaged. Use {GLOBAL_RESUME_HINT}, then start again."
         if flag_engaged(self._crypto_flag):
-            return f"The crypto kill switch is engaged. Use {CLEAR_HINT}, then start again."
+            return f"The crypto kill switch is engaged. Use {CRYPTO_RESUME_HINT}, then start again."
         return None
 
     def _refuse_if_killed(self) -> None:
@@ -252,7 +260,7 @@ class CryptoAutopilot:
 
     def _join(self, worker: threading.Thread | None) -> None:
         if worker is not None and worker is not threading.current_thread():
-            worker.join(timeout=JOIN_TIMEOUT_SECONDS)
+            worker.join(timeout=self._join_timeout)
 
     # --- the worker ---------------------------------------------------------------------------
 
@@ -290,7 +298,7 @@ class CryptoAutopilot:
                     ),
                 )
                 _, error = self._submit_and_wait(request)
-                if error is not None:
+                if error is not None and self._active():
                     self._note_error(f"warm-up {symbol} {timeframe}: {error}")
 
     def tick(self) -> float | None:
@@ -309,6 +317,8 @@ class CryptoAutopilot:
             self._halt(reason)
             return None
         with self._lock:
+            if self._state not in _ACTIVE:  # stopped or halted while the guards ran
+                return None
             self._state = "running"
             lanes = self._lanes
             last_bar = dict(self._last_bar)
@@ -346,6 +356,8 @@ class CryptoAutopilot:
             self._cycles += 1
             self._last_cycle_at = self._clock()
             self._consecutive_errors = self._consecutive_errors + 1 if failed else 0
+            if not failed:
+                self._last_error = None
             exhausted = self._consecutive_errors >= config.max_consecutive_errors
         if exhausted:
             self._halt(
@@ -368,16 +380,20 @@ class CryptoAutopilot:
             ),
         )
         job, error = self._submit_and_wait(request)
+        if not self._active():  # stopped or halted while the job ran: nothing to record
+            return True
+        shown_bar = bar - lane.timeframe.duration  # the desk labels bars by open time
         outcome: str | None = None
         halt: str | None = None
         result = None if job is None else job.result
         if error is None and result is not None and result.kind == "crypto_run_step":
             outcome = result.outcome
+            shown_bar = result.last_closed_bar_time or shown_bar
             detail = result.halt_reason or "the run step reported a halt"
             if result.kill_switch_triggered:
                 halt = (
                     f"{lane.spec} {lane.symbol} engaged the kill switch: {detail}. "
-                    f"Use {CLEAR_HINT}."
+                    f"Use {CRYPTO_RESUME_HINT}."
                 )
             elif result.halted:
                 halt = (
@@ -390,7 +406,7 @@ class CryptoAutopilot:
             previous = self._lane_status[key]
             self._lane_status[key] = previous.model_copy(
                 update={
-                    "last_bar_time": bar,
+                    "last_bar_time": shown_bar,
                     "last_run_at": self._clock(),
                     "last_outcome": outcome if error is None else "error",
                     "last_error": error,
@@ -414,7 +430,7 @@ class CryptoAutopilot:
             job = self._jobs.submit(request)
         except Exception as exc:
             return None, f"{type(exc).__name__}: {exc}"
-        waited = 0.0
+        running_since: float | None = None  # time queued behind other jobs doesn't count
         delay = min(0.005, self._poll)  # poll quickly at first, then back off
         while True:
             current = self._jobs.get(job.id)
@@ -425,14 +441,19 @@ class CryptoAutopilot:
             if current.status in ("failed", "cancelled"):
                 return current, current.error or f"the job {current.status}"
             if not self._active():
-                self._jobs.cancel(job.id)
+                self._cancel(job.id)
                 return current, "cancelled: the autopilot was stopped"
-            if waited >= JOB_TIMEOUT_SECONDS:
-                self._jobs.cancel(job.id)
-                return current, f"timed out after {int(JOB_TIMEOUT_SECONDS)}s"
+            if current.status == "running" and running_since is None:
+                running_since = time.monotonic()
+            if running_since is not None and time.monotonic() - running_since >= self._job_timeout:
+                self._cancel(job.id)
+                return current, f"timed out after running {self._job_timeout:g}s"
             self._wake.wait(delay)
-            waited += delay
             delay = min(delay * 2, self._poll)
+
+    def _cancel(self, job_id: str) -> None:
+        with contextlib.suppress(NotCancellable):  # it ended between the get and the cancel
+            self._jobs.cancel(job_id)
 
     # --- state changes ------------------------------------------------------------------------
 

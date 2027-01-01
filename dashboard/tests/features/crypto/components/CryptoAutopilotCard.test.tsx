@@ -75,13 +75,13 @@ describe("CryptoAutopilotCard", () => {
       "GET /api/crypto/autopilot": { body: fx.cryptoAutopilot },
       "POST /api/crypto/autopilot/start": {
         status: 409,
-        body: { detail: "Kill switch engaged. Safety → Clear kill switch first." },
+        body: { detail: "The crypto kill switch is engaged. Use Safety → Resume Crypto, then start again." },
       },
     });
     renderAt(card(), "/crypto");
     const dialog = await openModal(user);
     await user.click(within(dialog).getByRole("button", { name: /Confirm start/i }));
-    expect(await screen.findByText(/Safety → Clear kill switch first/)).toBeInTheDocument();
+    expect(await screen.findByText(/Use Safety → Resume Crypto, then start again/)).toBeInTheDocument();
   });
 
   it("pauses through the stop endpoint while running", async () => {
@@ -102,7 +102,7 @@ describe("CryptoAutopilotCard", () => {
     renderAt(card({ effectiveKilled: true }), "/crypto");
     const start = await screen.findByRole("button", { name: /Start crypto desk/i });
     expect(start).toBeDisabled();
-    expect(screen.getByText(/Safety → Clear kill switch/)).toBeInTheDocument();
+    expect(screen.getByText(/Safety → Resume Crypto/)).toBeInTheDocument();
   });
 
   it("shows state, counters, lanes by group, and halt and error banners", async () => {

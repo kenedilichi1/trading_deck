@@ -7,6 +7,8 @@ import type {
 
 export const ACTIVE_POLL_MS = 5_000;
 export const IDLE_POLL_MS = 30_000;
+/** Sent after a start or stop so every mounted copy (the card, the top-bar pill) reloads. */
+const CHANGED_EVENT = "desk:crypto-autopilot-changed";
 
 export interface UseCryptoAutopilotOptions {
   /** Called when `cycles_completed` goes up between two polls (not on the first load). */
@@ -69,9 +71,11 @@ export function useCryptoAutopilot({
     };
     load();
     const id = setInterval(load, interval);
+    window.addEventListener(CHANGED_EVENT, load);
     return () => {
       current = false;
       clearInterval(id);
+      window.removeEventListener(CHANGED_EVENT, load);
     };
   }, [apply, interval]);
 
@@ -82,6 +86,7 @@ export function useCryptoAutopilot({
       try {
         const next = await call();
         if (mountedRef.current) apply(next);
+        window.dispatchEvent(new Event(CHANGED_EVENT));
         return true;
       } catch (e) {
         if (mountedRef.current) setActionError(messageOf(e));

@@ -137,8 +137,8 @@ export function CryptoAutopilotCard({
             role="alert"
             icon={<IconAlertTriangle size={16} />}
           >
-            Start is disabled: the kill switch is engaged. Use Safety → Clear
-            kill switch first.
+            Start is disabled: a kill switch is engaged. Use Safety → Resume
+            Crypto (or Resume Global) first.
           </Alert>
         )}
 

@@ -116,6 +116,34 @@ def all_pairs(spec: str) -> frozenset[str]:
     return ALL_SYMBOLS
 
 
+Step = Callable[[Job, int], Job | None]
+
+
+class SteppedJobs(FakeJobs):
+    """Jobs start queued; each `get` hands the job and its get count to `step`, which moves it
+    on (or returns None for a job that vanished). By default: queued, running, then done."""
+
+    def __init__(self, step: Step | None = None) -> None:
+        super().__init__()
+        self.step = step or self._default_step
+        self.gets: dict[str, int] = {}
+
+    @staticmethod
+    def _default_step(job: Job, n: int) -> Job | None:
+        job.status = "running" if n < 3 else "done"
+        return job
+
+    def submit(self, request: JobRequest) -> Job:
+        job = super().submit(request)
+        job.status, job.result = "queued", ok_handler(request)[1]
+        return job
+
+    def get(self, job_id: str) -> Job | None:
+        self.gets[job_id] = self.gets.get(job_id, 0) + 1
+        job = self._jobs.get(job_id)
+        return None if job is None else self.step(job, self.gets[job_id])
+
+
 def passing_preflight() -> PreflightOutcome:
     return PreflightOutcome(
         ok=True, error=None, checks=[PreflightCheckView(name="policy", ok=True, detail="ok")]
@@ -139,9 +167,12 @@ class Rig:
         preflight: Callable[[], PreflightOutcome] = passing_preflight,
         account_mode: str = "testnet",
         spec_pairs: Callable[[str], frozenset[str]] = all_pairs,
+        jobs: FakeJobs | None = None,
+        job_timeout_seconds: float = 900.0,
+        join_timeout_seconds: float = 10.0,
     ) -> None:
         self.clock = FakeClock()
-        self.jobs = FakeJobs(handler)
+        self.jobs = jobs or FakeJobs(handler)
         self.crypto_flag = tmp_path / "KILL_CRYPTO"
         self.global_flag = tmp_path / "KILL"
         self.preflight_calls = 0
@@ -155,6 +186,8 @@ class Rig:
             account_mode=lambda: self.account_mode,
             preflight=self._counted_preflight,
             spec_pairs=spec_pairs,
+            job_timeout_seconds=job_timeout_seconds,
+            join_timeout_seconds=join_timeout_seconds,
             poll_seconds=0.001,
             use_thread=False,
         )

@@ -163,7 +163,7 @@ def test_start_while_killed_is_409_and_points_to_the_dashboard(tmp_path: Path) -
     flag.write_text("")
     r = client.post("/api/crypto/autopilot/start", json={})
     assert r.status_code == 409
-    assert "Safety → Clear kill switch" in r.json()["detail"]
+    assert "Safety → Resume" in r.json()["detail"]
     assert flag.exists()
     assert client.get("/api/crypto/autopilot").json()["state"] == "stopped"
 

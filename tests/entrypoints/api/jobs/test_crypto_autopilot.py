@@ -7,12 +7,14 @@ from pathlib import Path
 import pytest
 
 from desk.entrypoints.api.jobs.crypto_autopilot import AutopilotRefused, CryptoAutopilot
-from desk.entrypoints.api.jobs.models import CryptoRunStepJob, JobRequest, JobResult
+from desk.entrypoints.api.jobs.manager import NotCancellable
+from desk.entrypoints.api.jobs.models import CryptoRunStepJob, Job, JobRequest, JobResult
 from desk.operations.domain.crypto_autopilot import AutopilotConfig
 from tests.entrypoints.api.jobs.crypto_autopilot_fixtures import (
     FakeClock,
     FakeJobs,
     Rig,
+    SteppedJobs,
     all_pairs,
     failing_preflight,
     ok_handler,
@@ -51,7 +53,7 @@ def test_start_refuses_while_a_kill_flag_is_engaged(tmp_path: Path, flag: str) -
     with pytest.raises(AutopilotRefused) as e:
         rig.autopilot.start(AutopilotConfig())
     assert e.value.status_code == 409
-    assert "Safety → Clear kill switch" in e.value.message
+    assert "Safety → Resume" in e.value.message
     assert "desk " not in e.value.message
     assert rig.autopilot.status().state == "stopped"
     assert rig.preflight_calls == 0
@@ -211,7 +213,7 @@ def test_kill_flag_engaged_mid_run_halts_before_the_next_lane(tmp_path: Path) ->
     assert len(rig.jobs.run_steps) == 1
     status = rig.autopilot.status()
     assert status.state == "halted"
-    assert status.halt_reason and "Safety → Clear kill switch" in status.halt_reason
+    assert status.halt_reason and "Safety → Resume" in status.halt_reason
     assert rig.crypto_flag.exists()  # never cleared
 
 
@@ -466,4 +468,219 @@ def test_a_run_step_that_engaged_the_kill_switch_points_to_clearing_it(tmp_path:
     rig.autopilot.tick()
     reason = rig.autopilot.status().halt_reason or ""
     assert "drawdown breach" in reason
-    assert "Safety → Clear kill switch" in reason
+    assert "Safety → Resume" in reason
+
+
+# --- kill-switch hints name the real Safety buttons ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("flag", "button"), [("KILL", "Resume Global"), ("KILL_CRYPTO", "Resume Crypto")]
+)
+def test_kill_refusal_names_the_safety_resume_button(
+    tmp_path: Path, flag: str, button: str
+) -> None:
+    rig = Rig(tmp_path)
+    (tmp_path / flag).write_text("")
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(AutopilotConfig())
+    assert f"Safety → {button}" in e.value.message
+
+
+# --- the stop race ---------------------------------------------------------------------------
+
+
+def test_stop_during_the_tick_guards_is_not_undone(tmp_path: Path) -> None:
+    rig = started(Rig(tmp_path))
+    calls = 0
+
+    def mode() -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            rig.autopilot.stop()  # the owner presses Pause while tick() reads the policy
+        return "testnet"
+
+    rig.autopilot._account_mode = mode
+    assert rig.autopilot.tick() is None
+    assert rig.autopilot.status().state == "stopped"
+    assert rig.jobs.run_steps == []
+
+
+# --- waiting on jobs -------------------------------------------------------------------------
+
+
+def test_the_wait_polls_a_queued_then_running_job_until_it_is_done(tmp_path: Path) -> None:
+    jobs = SteppedJobs()
+    rig = started(Rig(tmp_path, jobs=jobs), TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert rig.autopilot.status().consecutive_errors == 0
+    assert all(n == 3 for n in jobs.gets.values())
+
+
+def test_stop_cancels_the_job_in_flight_without_recording_an_error(tmp_path: Path) -> None:
+    def step(job: Job, n: int) -> Job:
+        if job.kind == "crypto_run_step":
+            job.status = "running"
+            rig.autopilot.stop()
+        else:
+            job.status = "done"
+        return job
+
+    jobs = SteppedJobs(step)
+    rig = started(Rig(tmp_path, jobs=jobs), TESTNET_ONLY)
+    assert rig.autopilot.tick() is None
+    assert len(jobs.cancelled) == 1
+    status = rig.autopilot.status()
+    assert status.state == "stopped"
+    assert status.last_error is None
+
+
+def test_a_running_job_past_the_timeout_is_cancelled_and_counts_as_a_failure(
+    tmp_path: Path,
+) -> None:
+    def step(job: Job, n: int) -> Job:
+        job.status = "running" if job.kind == "crypto_run_step" else "done"
+        return job
+
+    jobs = SteppedJobs(step)
+    rig = started(Rig(tmp_path, jobs=jobs, job_timeout_seconds=0.02), TESTNET_ONLY)
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert status.consecutive_errors == 1
+    assert status.last_error and "timed out" in status.last_error
+    assert len(jobs.cancelled) == len(rig.jobs.run_steps)
+
+
+def test_time_spent_queued_does_not_count_toward_the_timeout(tmp_path: Path) -> None:
+    import time as _time
+
+    def step(job: Job, n: int) -> Job:
+        if job.kind == "crypto_run_step" and n < 4:
+            _time.sleep(0.01)  # queued behind a long manual job
+            job.status = "queued"
+        else:
+            job.status = "done"
+        return job
+
+    rig = started(Rig(tmp_path, jobs=SteppedJobs(step), job_timeout_seconds=0.02), TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert rig.autopilot.status().consecutive_errors == 0
+
+
+def test_a_cancel_that_races_the_job_ending_does_not_crash(tmp_path: Path) -> None:
+    def step(job: Job, n: int) -> Job:
+        job.status = "running" if job.kind == "crypto_run_step" else "done"
+        return job
+
+    jobs = SteppedJobs(step)
+
+    def cancel(job_id: str) -> Job | None:
+        raise NotCancellable(f"job {job_id} is already done")
+
+    jobs.cancel = cancel  # type: ignore[method-assign]
+    rig = started(Rig(tmp_path, jobs=jobs, job_timeout_seconds=0.01), TESTNET_ONLY)
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert status.state == "running"
+    assert status.last_error and "timed out" in status.last_error
+
+
+def test_a_vanished_job_and_a_failing_submit_are_lane_failures(tmp_path: Path) -> None:
+    def vanish(job: Job, n: int) -> Job | None:
+        if job.kind == "crypto_run_step":
+            return None
+        job.status = "done"
+        return job
+
+    vanished = SteppedJobs(vanish)
+    rig = started(Rig(tmp_path, jobs=vanished), TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert "disappeared" in (rig.autopilot.status().last_error or "")
+
+    def boom(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        raise RuntimeError("queue full")
+
+    rig = started(Rig(tmp_path), TESTNET_ONLY)
+    rig.jobs.handler = boom
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert status.consecutive_errors == 1
+    assert "queue full" in (status.last_error or "")
+
+
+# --- failure paths ---------------------------------------------------------------------------
+
+
+def test_an_unexpected_error_in_the_worker_halts_it(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.autopilot.start(TESTNET_ONLY)
+
+    def broken_clock() -> object:
+        raise RuntimeError("clock broke")
+
+    rig.autopilot._clock = broken_clock  # type: ignore[assignment]
+    rig.autopilot._run()
+    status = rig.autopilot.status()
+    assert status.state == "halted"
+    assert status.halt_reason and "clock broke" in status.halt_reason
+
+
+def test_start_while_the_old_worker_is_still_stopping_is_409(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, join_timeout_seconds=0.01)
+    release = threading.Event()
+    stuck = threading.Thread(target=release.wait, daemon=True)
+    stuck.start()
+    rig.autopilot.worker = stuck
+    try:
+        with pytest.raises(AutopilotRefused) as e:
+            rig.autopilot.start(AutopilotConfig())
+        assert e.value.status_code == 409
+        assert "still stopping" in e.value.message
+    finally:
+        release.set()
+
+
+def test_an_unreadable_policy_refuses_start_and_halts_a_running_autopilot(tmp_path: Path) -> None:
+    def unreadable() -> str:
+        raise OSError("crypto_risk.yaml: permission denied")
+
+    rig = Rig(tmp_path)
+    rig.autopilot._account_mode = unreadable
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(AutopilotConfig())
+    assert e.value.status_code == 422 and "could not be read" in e.value.message
+
+    rig = started(Rig(tmp_path))
+    rig.autopilot._account_mode = unreadable
+    rig.autopilot.tick()
+    assert rig.autopilot.status().state == "halted"
+    assert rig.jobs.run_steps == []
+
+
+# --- what the owner sees ---------------------------------------------------------------------
+
+
+def test_lane_bar_time_is_the_bar_open_time_like_the_rest_of_the_desk(tmp_path: Path) -> None:
+    rig = started(Rig(tmp_path), TESTNET_ONLY)  # T0 is 12:00:20 UTC
+    rig.autopilot.tick()
+    by_tf = {s.lane.timeframe.value: s.last_bar_time for s in rig.autopilot.status().lanes}
+    assert by_tf["H1"] is not None and by_tf["H1"].hour == 11
+    assert by_tf["H4"] is not None and by_tf["H4"].hour == 8
+
+
+def test_a_clean_cycle_clears_the_last_error(tmp_path: Path) -> None:
+    failing = True
+
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        if failing and r.kind == "crypto_run_step":
+            return "failed", None, "boom"
+        return ok_handler(r)
+
+    rig = started(Rig(tmp_path, handler=handler), TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert rig.autopilot.status().last_error
+    failing = False
+    rig.clock.advance(hours=1)
+    rig.autopilot.tick()
+    assert rig.autopilot.status().last_error is None
