@@ -60,7 +60,7 @@ function ScorecardTable({
   onOpen: (row: CryptoScorecardRow) => void;
 }) {
   const cap = fmtCapital(data.capital_usdt);
-  const gate = fmtMultiple(data.live_fee_multiple);
+  const gate = fmtMultiple(data.promotion_fee_multiple);
   return (
     <Table.ScrollContainer minWidth={900}>
       <Table highlightOnHover verticalSpacing={6}>
@@ -85,7 +85,7 @@ function ScorecardTable({
             <Table.Th>Longest losing streak</Table.Th>
             <Table.Th>Fee share of R</Table.Th>
             <Table.Th>Trades</Table.Th>
-            <Table.Th>Placeable at {cap}</Table.Th>
+            <Table.Th>Placeable & passes gate at {cap}</Table.Th>
             <Table.Th>{cap} expectancy (R)</Table.Th>
             <Table.Th>Confidence</Table.Th>
           </Table.Tr>
@@ -94,7 +94,7 @@ function ScorecardTable({
           {data.rows.map((r) => {
             const gateNote = researchGateNote(
               r.research_gate_trades,
-              r.fee_gate_refused_at_20,
+              r.refused_at_capital_other,
               cap,
               gate,
             );

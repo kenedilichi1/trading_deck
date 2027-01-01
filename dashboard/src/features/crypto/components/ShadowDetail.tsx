@@ -2,7 +2,7 @@ import { Alert, Modal, Stack, Table, Text } from "@mantine/core";
 import { Loaded } from "@/components/States";
 import { useShadowSignals } from "@/features/crypto/hooks/useCryptoShadow";
 import { exitReasonLabel } from "@/features/crypto/utils/scorecard";
-import { shadowNetLabel, shadowRColor } from "@/features/crypto/utils/shadow";
+import { SHADOW_LEGEND, shadowNetLabel, shadowReasonColor } from "@/features/crypto/utils/shadow";
 import type { CryptoShadowSignal, ScorecardDesk } from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
@@ -15,7 +15,7 @@ export interface ShadowFilter {
 
 function SignalRow({ s }: { s: CryptoShadowSignal }) {
   const waiting = s.status === "pending" || s.net_r === null;
-  const color = waiting ? undefined : shadowRColor(s.net_r);
+  const color = waiting ? undefined : shadowReasonColor(s.reason, s.net_r);
   return (
     <Table.Tr data-testid={`shadow-signal-${s.signal_id}`}>
       <Table.Td>{utcLabel(s.bar_time)}</Table.Td>
@@ -51,6 +51,9 @@ export function ShadowDetail({ filter, onClose }: { filter: ShadowFilter; onClos
                   ))}
                 </Alert>
               )}
+              <Text size="xs" c="dimmed">
+                {SHADOW_LEGEND}
+              </Text>
               {data.signals.length === 0 ? (
                 <Text size="sm" c="dimmed">
                   No signals to show here yet.

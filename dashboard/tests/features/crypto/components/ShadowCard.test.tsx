@@ -38,6 +38,14 @@ describe("ShadowCard", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the kill switch row neutral, with no saved-or-cost colour", async () => {
+    mockApi(routes());
+    renderAt(<ShadowCard />, "/crypto");
+    const row = await screen.findByTestId("shadow-reason-kill_switch");
+    const r = within(row).getByText("-0.60R");
+    expect(r).not.toHaveAttribute("data-color");
+  });
+
   it("lists strategies with signals, resolved, pending, expectancy and win rate", async () => {
     mockApi(routes());
     renderAt(<ShadowCard />, "/crypto");
@@ -98,6 +106,39 @@ describe("ShadowCard", () => {
     expect(within(pending).getByText("waiting for bars")).toBeInTheDocument();
     const call = calls.find((c) => c.url.pathname === "/api/crypto/shadow");
     expect(call?.url.searchParams.get("reason")).toBe("fee_gate");
+  });
+
+  it("shows the colour legend and colours each signal's net R in the modal", async () => {
+    const user = userEvent.setup();
+    mockApi(
+      routes({
+        "GET /api/crypto/shadow": {
+          body: {
+            ...fx.shadowSignals,
+            signals: [
+              fx.shadowSignal({ signal_id: "s-saved", net_r: -1.5 }),
+              fx.shadowSignal({ signal_id: "s-cost", net_r: 2.0 }),
+              fx.shadowSignal({ signal_id: "s-kill", reason: "kill_switch", net_r: -1.0 }),
+            ],
+          },
+        },
+      }),
+    );
+    renderAt(<ShadowCard />, "/crypto");
+    await user.click(await screen.findByTestId("shadow-reason-fee_gate"));
+    const modal = await screen.findByRole("dialog");
+    await within(modal).findByTestId("shadow-signal-s-saved");
+    expect(
+      within(modal).getByText(
+        "Negative R here means the blocked trade would have lost — the rule saved you money.",
+      ),
+    ).toBeInTheDocument();
+    const saved = within(within(modal).getByTestId("shadow-signal-s-saved")).getByText("-1.50R");
+    expect(saved).toHaveAttribute("data-color", "teal");
+    const cost = within(within(modal).getByTestId("shadow-signal-s-cost")).getByText("2.00R");
+    expect(cost).toHaveAttribute("data-color", "red");
+    const kill = within(within(modal).getByTestId("shadow-signal-s-kill")).getByText("-1.00R");
+    expect(kill).not.toHaveAttribute("data-color");
   });
 
   it("opens a strategy's signals filtered by strategy and desk", async () => {

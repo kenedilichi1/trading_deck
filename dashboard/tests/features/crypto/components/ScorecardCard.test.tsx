@@ -34,7 +34,7 @@ describe("ScorecardCard", () => {
     expect(within(row).getByText("75%")).toBeInTheDocument();
     expect(within(row).getByText("+0.21R")).toBeInTheDocument();
     expect(within(row).getByText("83% (needs ~28 more trades)")).toBeInTheDocument();
-    expect(within(card).getByText(/Placeable at \$20/)).toBeInTheDocument();
+    expect(within(card).getByText(/Placeable & passes gate at \$20/)).toBeInTheDocument();
   });
 
   it("reads as two labelled groups: the research book and what counts for going live", async () => {
@@ -61,7 +61,7 @@ describe("ScorecardCard", () => {
         "GET /api/crypto/scorecard": {
           body: {
             ...fx.cryptoScorecard,
-            rows: [fx.scorecardRow({ research_gate_trades: 5, fee_gate_refused_at_20: 6 })],
+            rows: [fx.scorecardRow({ research_gate_trades: 5, refused_at_capital_other: 2 })],
           },
         },
       }),
@@ -69,8 +69,27 @@ describe("ScorecardCard", () => {
     renderAt(<ScorecardCard />, "/crypto");
     const row = await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h");
     expect(row).toHaveTextContent(
-      "5 trades only passed the research gate; 6 would be refused by the 8\u00d7 gate at $20. They don't count toward going live.",
+      "5 trades only passed the research gate. 2 other trades would be refused at $20 (not placeable, or failing the 8\u00d7 fee gate). None of these count toward going live.",
     );
+  });
+
+  it("shows only the part of the research note that has a count", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/scorecard": {
+          body: {
+            ...fx.cryptoScorecard,
+            rows: [fx.scorecardRow({ research_gate_trades: 0, refused_at_capital_other: 3 })],
+          },
+        },
+      }),
+    );
+    renderAt(<ScorecardCard />, "/crypto");
+    const row = await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    expect(row).toHaveTextContent(
+      "3 other trades would be refused at $20 (not placeable, or failing the 8\u00d7 fee gate). None of these count toward going live.",
+    );
+    expect(row).not.toHaveTextContent(/only passed the research gate/);
   });
 
   it("shows no research-gate note when no trade depends on it", async () => {
@@ -110,7 +129,7 @@ describe("ScorecardCard", () => {
   it("uses the capital from the API in the labels", async () => {
     mockApi(routes({ "GET /api/crypto/scorecard": { body: { ...fx.cryptoScorecard, capital_usdt: 50 } } }));
     renderAt(<ScorecardCard />, "/crypto");
-    expect(await screen.findByText(/Placeable at \$50/)).toBeInTheDocument();
+    expect(await screen.findByText(/Placeable & passes gate at \$50/)).toBeInTheDocument();
     expect(screen.getByText(/as if traded on \$50/)).toBeInTheDocument();
   });
 
@@ -249,8 +268,8 @@ describe("ScorecardCard", () => {
         "GET /api/crypto/scorecard": {
           body: {
             ...fx.cryptoScorecard,
-            live_fee_multiple: 6,
-            rows: [fx.scorecardRow({ research_gate_trades: 1, fee_gate_refused_at_20: 2 })],
+            promotion_fee_multiple: 6,
+            rows: [fx.scorecardRow({ research_gate_trades: 1, refused_at_capital_other: 2 })],
           },
         },
       }),
@@ -260,6 +279,6 @@ describe("ScorecardCard", () => {
     expect(
       await within(card).findByText("Counts for going live (at $20, 6\u00d7 fee gate)"),
     ).toBeInTheDocument();
-    expect(card).toHaveTextContent("2 would be refused by the 6\u00d7 gate at $20");
+    expect(card).toHaveTextContent("2 other trades would be refused at $20 (not placeable, or failing the 6\u00d7 fee gate)");
   });
 });

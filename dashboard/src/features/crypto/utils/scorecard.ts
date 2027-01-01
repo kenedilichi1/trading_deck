@@ -93,17 +93,20 @@ export function fmtMultiple(value: number): string {
  */
 export function researchGateNote(
   gateTrades: number,
-  refused: number,
+  refusedOther: number,
   cap: string,
   gate: string,
 ): string {
-  if (gateTrades <= 0 && refused <= 0) return "";
-  const parts: string[] = [];
+  if (gateTrades <= 0 && refusedOther <= 0) return "";
+  const sentences: string[] = [];
   if (gateTrades > 0)
-    parts.push(`${count(gateTrades, "trade", "trades")} only passed the research gate`);
-  if (refused > 0)
-    parts.push(`${refused} would be refused by the ${gate} gate at ${cap}`);
-  return `${parts.join("; ")}. They don't count toward going live.`;
+    sentences.push(`${count(gateTrades, "trade", "trades")} only passed the research gate.`);
+  if (refusedOther > 0)
+    sentences.push(
+      `${refusedOther} other ${refusedOther === 1 ? "trade" : "trades"} would be refused at ${cap} (not placeable, or failing the ${gate} fee gate).`,
+    );
+  sentences.push("None of these count toward going live.");
+  return sentences.join(" ");
 }
 
 /** Badge text for a trade admitted only under the research fee multiple: "research 3\u00d7". */

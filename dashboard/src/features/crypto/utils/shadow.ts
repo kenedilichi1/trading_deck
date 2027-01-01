@@ -17,3 +17,11 @@ export function shadowNetLabel(status: "pending" | "resolved", netR: number | nu
   if (status === "pending" || netR === null) return "waiting for bars";
   return fmtR(netR, false);
 }
+
+/** The kill switch blocks for safety, not for a rule's merit, so its R is never a saved-or-cost verdict. */
+export function shadowReasonColor(
+  reason: string,
+  avgNetR: number | null | undefined,
+): string | undefined {
+  return reason === "kill_switch" ? undefined : shadowRColor(avgNetR);
+}

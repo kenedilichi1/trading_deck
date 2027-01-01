@@ -1233,7 +1233,7 @@ export function scorecardRow(overrides: Partial<CryptoScorecardRow> = {}): Crypt
     research_psr: 0.9,
     research_placeable_rate: 0.9,
     research_gate_trades: 0,
-    fee_gate_refused_at_20: 0,
+    refused_at_capital_other: 0,
     fee_share_of_r: 0.12,
     placeable_rate: 0.75,
     reality_expectancy_r: 0.21,
@@ -1268,7 +1268,7 @@ export function scorecardRow(overrides: Partial<CryptoScorecardRow> = {}): Crypt
 
 export const cryptoScorecard: CryptoScorecardResponse = {
   capital_usdt: 20,
-  live_fee_multiple: 8,
+  promotion_fee_multiple: 8,
   curve_model: "fixed $20 size; micro drawdown, daily and weekly loss stops; no concurrency or group-risk limits",
   unresolved: 0,
   unpriced_trades: 0,
@@ -1375,6 +1375,17 @@ export const cryptoLedger: CryptoLedgerResponse = {
 
 export const shadowSummary: CryptoShadowSummary = {
   reasons: [
+    {
+      reason: "kill_switch",
+      label: "Kill switch",
+      blocked: 3,
+      resolved: 2,
+      pending: 1,
+      avg_net_r: -0.6,
+      blocked_winners: 0,
+      blocked_losers: 2,
+      text: "The kill switch blocked 3 signals.",
+    },
     {
       reason: "fee_gate",
       label: "Fee gate",

@@ -5,7 +5,12 @@ import { ShadowDetail, type ShadowFilter } from "@/features/crypto/components/Sh
 import { SHADOW_POLL_MS, useCryptoShadowSummary } from "@/features/crypto/hooks/useCryptoShadow";
 import { deskTitle } from "@/features/crypto/utils/autopilot";
 import { fmtR, pctLabel } from "@/features/crypto/utils/scorecard";
-import { SHADOW_EMPTY_TEXT, SHADOW_LEGEND, shadowRColor } from "@/features/crypto/utils/shadow";
+import {
+  SHADOW_EMPTY_TEXT,
+  SHADOW_LEGEND,
+  shadowReasonColor,
+  shadowRColor,
+} from "@/features/crypto/utils/shadow";
 import type {
   CryptoShadowReasonRow,
   CryptoShadowStrategyRow,
@@ -44,7 +49,7 @@ function ReasonTable({
         </Table.Thead>
         <Table.Tbody>
           {rows.map((r) => {
-            const color = shadowRColor(r.avg_net_r);
+            const color = shadowReasonColor(r.reason, r.avg_net_r);
             return (
               <Table.Tr
                 key={r.reason}
