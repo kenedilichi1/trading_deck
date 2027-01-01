@@ -1,5 +1,6 @@
 """Telling a 'couldn't reach the exchange' failure from a real one, by exception type."""
 
+import errno
 import socket
 from decimal import Decimal
 
@@ -37,7 +38,7 @@ def _status_error(code: int) -> httpx.HTTPStatusError:
         httpx.RemoteProtocolError("peer closed connection without sending complete message"),
         httpx.ConnectTimeout("t"),
         socket.gaierror(8, "nodename nor servname provided, or not known"),
-        OSError(51, "Network is unreachable"),
+        OSError(errno.ENETUNREACH, "Network is unreachable"),
         ConnectionResetError("reset"),
         ConnectionRefusedError("refused"),
         GateNetworkError("Gate.io request failed"),
