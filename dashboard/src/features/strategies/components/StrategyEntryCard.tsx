@@ -104,6 +104,11 @@ export function StrategyEntryCard({
             </Alert>
           )}
 
+          {entry.checks_stale && entry.checks.length > 0 && (
+            <Text size="xs" c="dimmed">
+              These checks are from an older version of this strategy. Validate it again to refresh them.
+            </Text>
+          )}
           <ConsistencyChecks checks={entry.checks} />
 
           <Group gap="xs" wrap="wrap">

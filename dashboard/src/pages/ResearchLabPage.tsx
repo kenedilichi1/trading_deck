@@ -146,7 +146,7 @@ export function ResearchLabPage() {
         </Group>
       </Card>
 
-      <ResearchHonestyCard strategy={strategy} />
+      <ResearchHonestyCard />
 
       {stressApi.state.status === "loading" && <Loading />}
       {stressApi.state.status === "error" && (

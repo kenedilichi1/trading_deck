@@ -39,4 +39,18 @@ describe("StrategyEntryCard checks", () => {
     expect(screen.getByTestId("check-lookahead")).toHaveAttribute("data-color", "red");
     expect(screen.getByText("Uses future data — this strategy can't be trusted as written.")).toBeInTheDocument();
   });
+
+  it("marks checks from an older version of the strategy as out of date", () => {
+    show({
+      ...FIRST,
+      checks_stale: true,
+      checks: [{ name: "lookahead", status: "pass", summary: "No look-ahead found.", details: [] }],
+    });
+    expect(screen.getByText(/older version of this strategy/)).toBeInTheDocument();
+  });
+
+  it("shows no out-of-date note for current checks", () => {
+    show({ ...FIRST, checks_stale: false });
+    expect(screen.queryByText(/older version of this strategy/)).toBeNull();
+  });
 });

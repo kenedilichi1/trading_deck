@@ -93,12 +93,12 @@ describe("ResearchLabPage", () => {
     vi.spyOn(api, "researchHonesty").mockResolvedValue(fx.researchHonesty);
   });
 
-  it("shows the research honesty card for the chosen strategy", async () => {
+  it("shows the research honesty card for every strategy family, forex and crypto", async () => {
     vi.spyOn(api, "researchStress").mockResolvedValue(SAMPLE);
     renderPage();
     expect(await screen.findByText("Research honesty")).toBeInTheDocument();
     expect(await screen.findByTestId("honesty-row-london_breakout")).toBeInTheDocument();
-    expect(api.researchHonesty).toHaveBeenCalledWith({ strategy: "london_breakout" });
+    expect(api.researchHonesty).toHaveBeenCalledWith({});
   });
 
   it("renders cost stress scenarios and Monte Carlo summary", async () => {
