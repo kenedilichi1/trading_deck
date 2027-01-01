@@ -155,10 +155,16 @@ class CryptoLedgerService:
             weekly_loss_pct=micro.weekly_loss_pct,
         )
 
+    def fee_rate(
+        self, symbol: str, policy: CryptoRiskPolicy | None, warnings: list[str]
+    ) -> Decimal:
+        """One side's taker fee for `symbol`: the rate the fee gate and the ledger use."""
+        found = self._minimums(symbol, policy, warnings)
+        return found.fee_rate if found is not None else _PERP_FEE_RATE
+
     def load(self, policy: CryptoRiskPolicy | None, warnings: list[str]) -> LedgerBuild:
         def fee_rate(symbol: str) -> Decimal:
-            found = self._minimums(symbol, policy, warnings)
-            return found.fee_rate if found is not None else _PERP_FEE_RATE
+            return self.fee_rate(symbol, policy, warnings)
 
         testnet = build_testnet_trades(
             self._journal.read_all(),

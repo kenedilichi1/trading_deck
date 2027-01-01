@@ -131,6 +131,19 @@ class CryptoRealityView(Record):
     capital_usdt: Decimal = Field(default=Decimal("20"), gt=0, allow_inf_nan=False)
 
 
+class CryptoResearchGate(Record):
+    """Optional, research-only fee gate for testnet and paper runs. It never applies in live
+    mode, and the $20 reality view and the scorecard ignore it (promotion stays judged at the
+    micro-mode multiple)."""
+
+    min_fee_multiple: Decimal = Field(ge=Decimal("1"), allow_inf_nan=False)
+
+
+class FeeGateChoice(Record):
+    min_fee_multiple: Decimal
+    research_applied: bool
+
+
 class EffectiveCryptoLimits(Record):
     is_micro_active: bool
     anti_martingale_halved: bool
@@ -152,6 +165,7 @@ class CryptoRiskPolicy(Record):
     kill_switch: CryptoKillSwitch
     micro_mode: CryptoMicroMode = Field(default_factory=CryptoMicroMode)
     reality_view: CryptoRealityView = Field(default_factory=CryptoRealityView)
+    research_gate: CryptoResearchGate | None = None
 
     @model_validator(mode="after")
     def _pairs_are_known_crypto(self) -> Self:
@@ -290,6 +304,18 @@ def effective_crypto_limits(
         weekly_loss_pct=policy.loss_limits.weekly_loss_pct,
         max_drawdown_pct=policy.loss_limits.max_drawdown_pct,
         max_group_risk_pct=policy.exposure.max_group_risk_pct,
+    )
+
+
+def fee_gate_choice(policy: CryptoRiskPolicy, execution_mode: str) -> FeeGateChoice:
+    """The fee-gate multiple a run step applies: the optional research multiple in testnet or
+    paper account mode (any execution mode), else always the micro-mode multiple. Live mode
+    never uses the research multiple."""
+    gate = policy.research_gate
+    if gate is not None and policy.account_mode in ("testnet", "paper"):
+        return FeeGateChoice(min_fee_multiple=gate.min_fee_multiple, research_applied=True)
+    return FeeGateChoice(
+        min_fee_multiple=policy.micro_mode.min_fee_multiple, research_applied=False
     )
 
 

@@ -984,3 +984,46 @@ def test_reality_view_capital_must_be_positive(capital: str) -> None:
     raw["reality_view"] = {"capital_usdt": capital}
     with pytest.raises(ValidationError):
         CryptoRiskPolicy.model_validate(raw)
+
+
+# --- research-only fee gate ----------------------------------------------------------------
+
+
+def _policy_with_gate(mode: str, gate: str | None) -> CryptoRiskPolicy:
+    raw = valid_raw_policy()
+    raw["account_mode"] = mode
+    if gate is not None:
+        raw["research_gate"] = {"min_fee_multiple": gate}
+    return CryptoRiskPolicy.model_validate(raw)
+
+
+def test_without_a_research_gate_the_micro_multiple_applies() -> None:
+    from desk.risk.domain.crypto_policy import fee_gate_choice
+
+    choice = fee_gate_choice(_policy_with_gate("testnet", None), "testnet")
+    assert choice.min_fee_multiple == Decimal("8")
+    assert choice.research_applied is False
+
+
+@pytest.mark.parametrize("mode", ["testnet", "paper"])
+@pytest.mark.parametrize("execution_mode", ["testnet", "spot_paper", "dry_run"])
+def test_the_research_gate_applies_in_testnet_and_paper(mode: str, execution_mode: str) -> None:
+    from desk.risk.domain.crypto_policy import fee_gate_choice
+
+    choice = fee_gate_choice(_policy_with_gate(mode, "3"), execution_mode)
+    assert choice.min_fee_multiple == Decimal("3")
+    assert choice.research_applied is True
+
+
+def test_live_mode_always_uses_the_micro_multiple() -> None:
+    from desk.risk.domain.crypto_policy import fee_gate_choice
+
+    for execution_mode in ("testnet", "spot_paper", "dry_run"):
+        choice = fee_gate_choice(_policy_with_gate("live", "1"), execution_mode)
+        assert choice.min_fee_multiple == Decimal("8")
+        assert choice.research_applied is False
+
+
+def test_a_research_multiple_below_one_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        _policy_with_gate("testnet", "0.5")

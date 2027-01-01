@@ -37,6 +37,7 @@ from desk.entrypoints.api.routes.crypto import (
 )
 from desk.entrypoints.api.routes.crypto_autopilot import crypto_autopilot_router
 from desk.entrypoints.api.routes.crypto_ledger import crypto_ledger_router
+from desk.entrypoints.api.routes.crypto_shadow import crypto_shadow_router
 from desk.entrypoints.api.routes.day_review import day_review_router
 from desk.entrypoints.api.routes.intelligence import intelligence_router
 from desk.entrypoints.api.routes.jobs import jobs_router
@@ -550,6 +551,21 @@ def _install_job_routers(
         crypto_ledger_router(
             crypto_journal_path=crypto_journal_path,
             runtime_dir=cfg.runtime_dir,
+            audit_path=cfg.audit_log or cfg.runtime_dir / "audit.log",
+            clock=cfg.clock,
+            crypto_policy_loader=cfg.crypto_policy_loader,
+            gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
+            gateio_preflight_factory=cfg.gateio_preflight_factory,
+            env_path=cfg.env_path,
+        )
+    )
+
+    app.include_router(
+        crypto_shadow_router(
+            crypto_journal_path=crypto_journal_path,
+            runtime_dir=cfg.runtime_dir,
+            strategies_root=cfg.strategies_root,
+            data_root=cfg.data_root,
             audit_path=cfg.audit_log or cfg.runtime_dir / "audit.log",
             clock=cfg.clock,
             crypto_policy_loader=cfg.crypto_policy_loader,

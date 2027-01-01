@@ -8502,6 +8502,368 @@
         "title": "SettingField",
         "type": "object"
       },
+      "ShadowReasonRowView": {
+        "properties": {
+          "avg_net_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Net R"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "blocked_losers": {
+            "title": "Blocked Losers",
+            "type": "integer"
+          },
+          "blocked_winners": {
+            "title": "Blocked Winners",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "label",
+          "blocked",
+          "resolved",
+          "pending",
+          "avg_net_r",
+          "blocked_winners",
+          "blocked_losers",
+          "text"
+        ],
+        "title": "ShadowReasonRowView",
+        "type": "object"
+      },
+      "ShadowResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowSignalView"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "signals"
+        ],
+        "title": "ShadowResponse",
+        "type": "object"
+      },
+      "ShadowSignalView": {
+        "properties": {
+          "bar_time": {
+            "format": "date-time",
+            "title": "Bar Time",
+            "type": "string"
+          },
+          "bars_seen": {
+            "title": "Bars Seen",
+            "type": "integer"
+          },
+          "cost_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost R"
+          },
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "target",
+                  "time"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          },
+          "gross_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross R"
+          },
+          "journaled_at": {
+            "format": "date-time",
+            "title": "Journaled At",
+            "type": "string"
+          },
+          "net_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net R"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_label": {
+            "title": "Reason Label",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "signal_id": {
+            "title": "Signal Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_loss": {
+            "title": "Stop Loss",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit"
+          }
+        },
+        "required": [
+          "signal_id",
+          "desk",
+          "strategy",
+          "symbol",
+          "side",
+          "bar_time",
+          "journaled_at",
+          "reason",
+          "reason_label",
+          "reason_text",
+          "entry_price",
+          "stop_loss",
+          "take_profit",
+          "status",
+          "exit_reason",
+          "exit_time",
+          "exit_price",
+          "gross_r",
+          "cost_r",
+          "net_r",
+          "bars_seen"
+        ],
+        "title": "ShadowSignalView",
+        "type": "object"
+      },
+      "ShadowStrategyRowView": {
+        "properties": {
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "expectancy_net_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy Net R"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "integer"
+          },
+          "signals": {
+            "title": "Signals",
+            "type": "integer"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "desk",
+          "strategy",
+          "signals",
+          "resolved",
+          "pending",
+          "expectancy_net_r",
+          "win_rate"
+        ],
+        "title": "ShadowStrategyRowView",
+        "type": "object"
+      },
+      "ShadowSummaryResponse": {
+        "properties": {
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowReasonRowView"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowStrategyRowView"
+            },
+            "title": "Strategies",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategies",
+          "reasons"
+        ],
+        "title": "ShadowSummaryResponse",
+        "type": "object"
+      },
       "ShockAlertView": {
         "properties": {
           "alert_id": {
@@ -11422,6 +11784,152 @@
           }
         },
         "summary": "Get Crypto Scorecard"
+      }
+    },
+    "/api/crypto/shadow": {
+      "get": {
+        "description": "Signals that were not taken, newest first, each with its triple-barrier outcome in R\nnet of costs (pending until enough bars exist).",
+        "operationId": "get_crypto_shadow_api_crypto_shadow_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "desk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "testnet",
+                    "spot_paper"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crypto Shadow"
+      }
+    },
+    "/api/crypto/shadow/summary": {
+      "get": {
+        "description": "Per strategy: untaken signals, resolved and pending, expectancy and win rate. Per\nreason (the attribution): how many signals it blocked, what they would have earned and\nwhether the blocker saved or cost money.",
+        "operationId": "get_crypto_shadow_summary_api_crypto_shadow_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "desk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "testnet",
+                    "spot_paper"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crypto Shadow Summary"
       }
     },
     "/api/crypto/spot-rules": {

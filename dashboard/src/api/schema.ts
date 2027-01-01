@@ -517,6 +517,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Shadow
+         * @description Signals that were not taken, newest first, each with its triple-barrier outcome in R
+         *     net of costs (pending until enough bars exist).
+         */
+        get: operations["get_crypto_shadow_api_crypto_shadow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/shadow/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Shadow Summary
+         * @description Per strategy: untaken signals, resolved and pending, expectancy and win rate. Per
+         *     reason (the attribution): how many signals it blocked, what they would have earned and
+         *     whether the blocker saved or cost money.
+         */
+        get: operations["get_crypto_shadow_summary_api_crypto_shadow_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/spot-rules": {
         parameters: {
             query?: never;
@@ -4370,6 +4413,125 @@ export interface components {
             /** Value */
             value: string | number | boolean | string[] | null;
         };
+        /** ShadowReasonRowView */
+        ShadowReasonRowView: {
+            /** Avg Net R */
+            avg_net_r: number | null;
+            /** Blocked */
+            blocked: number;
+            /** Blocked Losers */
+            blocked_losers: number;
+            /** Blocked Winners */
+            blocked_winners: number;
+            /** Label */
+            label: string;
+            /** Pending */
+            pending: number;
+            /** Reason */
+            reason: string;
+            /** Resolved */
+            resolved: number;
+            /** Text */
+            text: string;
+        };
+        /** ShadowResponse */
+        ShadowResponse: {
+            /** Count */
+            count: number;
+            /** Signals */
+            signals: components["schemas"]["ShadowSignalView"][];
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** ShadowSignalView */
+        ShadowSignalView: {
+            /**
+             * Bar Time
+             * Format: date-time
+             */
+            bar_time: string;
+            /** Bars Seen */
+            bars_seen: number;
+            /** Cost R */
+            cost_r: number | null;
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Entry Price */
+            entry_price: string;
+            /** Exit Price */
+            exit_price: string | null;
+            /** Exit Reason */
+            exit_reason: ("stop" | "target" | "time") | null;
+            /** Exit Time */
+            exit_time: string | null;
+            /** Gross R */
+            gross_r: number | null;
+            /**
+             * Journaled At
+             * Format: date-time
+             */
+            journaled_at: string;
+            /** Net R */
+            net_r: number | null;
+            /** Reason */
+            reason: string;
+            /** Reason Label */
+            reason_label: string;
+            /** Reason Text */
+            reason_text: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Signal Id */
+            signal_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "pending";
+            /** Stop Loss */
+            stop_loss: string;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Take Profit */
+            take_profit: string | null;
+        };
+        /** ShadowStrategyRowView */
+        ShadowStrategyRowView: {
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Expectancy Net R */
+            expectancy_net_r: number | null;
+            /** Pending */
+            pending: number;
+            /** Resolved */
+            resolved: number;
+            /** Signals */
+            signals: number;
+            /** Strategy */
+            strategy: string;
+            /** Win Rate */
+            win_rate: number | null;
+        };
+        /** ShadowSummaryResponse */
+        ShadowSummaryResponse: {
+            /** Reasons */
+            reasons: components["schemas"]["ShadowReasonRowView"][];
+            /** Strategies */
+            strategies: components["schemas"]["ShadowStrategyRowView"][];
+            /** Warnings */
+            warnings?: string[];
+        };
         /** ShockAlertView */
         ShockAlertView: {
             /** Alert Id */
@@ -5642,6 +5804,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScorecardResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_shadow_api_crypto_shadow_get: {
+        parameters: {
+            query?: {
+                desk?: ("testnet" | "spot_paper") | null;
+                strategy?: string | null;
+                reason?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_shadow_summary_api_crypto_shadow_summary_get: {
+        parameters: {
+            query?: {
+                desk?: ("testnet" | "spot_paper") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowSummaryResponse"];
                 };
             };
             /** @description Validation Error */
