@@ -36,9 +36,10 @@ flowchart LR
 
 ### Lanes (chosen in the start modal, both on by default)
 
+A lane runs only on the symbols its strategy file lists in `pairs`, so the lane set follows the specs (16 lanes today: 4 testnet, 12 spot paper).
+
 1. **Gate.io Futures Testnet ($20 virtual cap):**
-   - `crypto_trend_4h` (H4) on `BTCUSDT`, `ETHUSDT`, `SOLUSDT`
-   - `crypto_range_1h` (H1) on `BTCUSDT`, `ETHUSDT`, `SOLUSDT`
+   - `crypto_trend_4h` (H4) and `crypto_range_1h` (H1), on the pairs each spec lists (today `BTCUSDT` and `ETHUSDT`)
 2. **Spot Paper desk ($20, live Gate.io prices):**
    - `spot_trend_continuation_4h` (H4), `spot_pullback_zone_1h` (H1), `spot_range_reversion_1h` (H1), `spot_momentum_breakout_1h` (H1), each on `BTCUSDT_SPOT`, `ETHUSDT_SPOT`, `SOLUSDT_SPOT`
 
@@ -59,8 +60,8 @@ flowchart LR
 - Wired in `app.py` next to `JobManager`, with clean thread shutdown when the app closes.
 - One daemon worker thread waking on `threading.Event.wait(...)` (wakes at once on stop or shutdown).
 - Pre-start guards (fail-closed):
-  - Refuses while `KILL` or `KILL_CRYPTO` is engaged (HTTP 409, pointing to **Safety → Clear kill switch**).
-  - Refuses if the crypto policy's `account_mode == "live"` (Rule 6).
+  - Refuses while `KILL` or `KILL_CRYPTO` is engaged (HTTP 409, pointing to **Safety → Resume Crypto** or **Resume Global**).
+  - Refuses if the crypto policy's `account_mode == "live"` (Rule 6), and refuses Testnet lanes unless it is `testnet`. Re-checked every tick; a change halts at once.
   - Refuses if both lanes groups are off (HTTP 422).
   - Runs the existing Gate.io testnet preflight when `enable_testnet` is on; refuses (422) with the check details if any check fails.
 - Submits `crypto_fetch` and `crypto_run_step` through `JobManager`, so autopilot never collides with manual runs and every action shows in **Activity**, **Gate.io testnet account**, **Spot paper desk** and **Crypto decision journal**.
@@ -76,7 +77,7 @@ flowchart LR
 ### Dashboard
 
 - `dashboard/src/types/crypto.ts`, `dashboard/src/api/client.ts`: `getCryptoAutopilot`, `startCryptoAutopilot`, `stopCryptoAutopilot`.
-- `dashboard/src/features/crypto/components/CryptoAutopilotCard.tsx`: status header, countdown to next UTC bar close, last cycle and fill/reject counters, lanes table, error/halt banner (pointing to **Safety → Clear kill switch** when halted by the kill switch); **Start crypto desk** → confirmation modal with `Run Gate.io Testnet (Futures)` and `Run Spot Paper ($20)` switches and a safety summary; **Pause autopilot** while running/starting; polls while running/starting and refreshes the account, paper and journal cards when `cycles_completed` advances.
+- `dashboard/src/features/crypto/components/CryptoAutopilotCard.tsx`: status header, countdown to next UTC bar close, last cycle and fill/reject counters, lanes table, error/halt banner (pointing to **Safety → Resume Crypto** or **Resume Global** when halted by the kill switch); **Start crypto desk** → confirmation modal with `Run Gate.io Testnet (Futures)` and `Run Spot Paper ($20)` switches and a safety summary; **Pause autopilot** while running/starting; polls while running/starting and refreshes the account, paper and journal cards when `cycles_completed` advances.
 - `CryptoPage.tsx` and the top-bar pill beside `KillSwitchControl` (Crypto scope).
 
 ## 4. Rules check
