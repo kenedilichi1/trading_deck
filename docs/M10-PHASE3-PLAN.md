@@ -141,7 +141,17 @@ These are starting points for the owner to judge, not changes agents make.
 | Extra liquid perpetuals (`allowed_pairs`) | BTC, ETH, SOL | Owner's choice, no meme coins | More independent trades, less owner-blocking |
 | Limit-order entries (Slice 5) | off | on for testnet and paper | Lower fees; measured fill rate |
 
-## 7. Phases and gates
+## 7. Rollback note (crypto journal)
+
+- **Change.** From the shadow-ledger PR on, crypto journal rows can carry `take_profit` and `execution_mode`.
+- **Risk.** Code from before that PR reads journal rows strictly, so it would skip those rows as corrupt. Its "bar already processed" and position-owner checks would then miss them, and a duplicate testnet order could follow.
+- **How to roll back past that PR:**
+  1. Stop both autopilots.
+  2. Flatten open testnet positions (Safety → Flatten).
+  3. Move `runtime/crypto_journal.jsonl` aside.
+- **After that PR.** Journal readers ignore unknown keys, so later rollbacks keep reading newer rows.
+
+## 8. Phases and gates
 
 | Phase | Length | Content | Gate |
 |---|---|---|---|

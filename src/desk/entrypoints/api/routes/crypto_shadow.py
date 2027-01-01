@@ -68,6 +68,7 @@ class ShadowStrategyRowView(BaseModel):
     pending: int
     expectancy_net_r: float | None
     win_rate: float | None
+    safety_stop_signals: int
 
 
 class ShadowReasonRowView(BaseModel):
@@ -77,8 +78,8 @@ class ShadowReasonRowView(BaseModel):
     resolved: int
     pending: int
     avg_net_r: float | None
-    blocked_winners: int
-    blocked_losers: int
+    blocked_winners: int | None
+    blocked_losers: int | None
     text: str
 
 
@@ -128,6 +129,7 @@ def _strategy_view(row: StrategyShadowRow) -> ShadowStrategyRowView:
         pending=row.pending,
         expectancy_net_r=_f(row.expectancy_net_r),
         win_rate=_f(row.win_rate),
+        safety_stop_signals=row.safety_stop_signals,
     )
 
 

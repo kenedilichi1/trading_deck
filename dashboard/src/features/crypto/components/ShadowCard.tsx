@@ -6,10 +6,11 @@ import { SHADOW_POLL_MS, useCryptoShadowSummary } from "@/features/crypto/hooks/
 import { deskTitle } from "@/features/crypto/utils/autopilot";
 import { fmtR, pctLabel } from "@/features/crypto/utils/scorecard";
 import {
+  isSafetyStop,
   SHADOW_EMPTY_TEXT,
   SHADOW_LEGEND,
-  shadowReasonColor,
   shadowRColor,
+  shadowReasonColor,
 } from "@/features/crypto/utils/shadow";
 import type {
   CryptoShadowReasonRow,
@@ -66,12 +67,18 @@ function ReasonTable({
                 <Table.Td>{r.blocked}</Table.Td>
                 <Table.Td>{r.resolved}</Table.Td>
                 <Table.Td>
-                  <Text size="sm" c={color} data-color={color}>
-                    {fmtR(r.avg_net_r)}
-                  </Text>
+                  {color ? (
+                    <Text size="sm" c={color} data-color={color}>
+                      {fmtR(r.avg_net_r)}
+                    </Text>
+                  ) : (
+                    <Text size="sm">{fmtR(r.avg_net_r)}</Text>
+                  )}
                 </Table.Td>
                 <Table.Td>
-                  {r.blocked_winners} winners / {r.blocked_losers} losers
+                  {isSafetyStop(r.reason)
+                    ? "Safety stop"
+                    : `${String(r.blocked_winners ?? 0)} winners / ${String(r.blocked_losers ?? 0)} losers`}
                 </Table.Td>
               </Table.Tr>
             );
@@ -100,6 +107,7 @@ function StrategyTable({
             <Table.Th>Signals</Table.Th>
             <Table.Th>Resolved</Table.Th>
             <Table.Th>Pending</Table.Th>
+            <Table.Th>Safety stops</Table.Th>
             <Table.Th>Expectancy (net R)</Table.Th>
             <Table.Th>Win rate</Table.Th>
           </Table.Tr>
@@ -128,6 +136,7 @@ function StrategyTable({
                 <Table.Td>{r.signals}</Table.Td>
                 <Table.Td>{r.resolved}</Table.Td>
                 <Table.Td>{r.pending}</Table.Td>
+                <Table.Td>{r.safety_stop_signals}</Table.Td>
                 <Table.Td>
                   <Text size="sm" c={color} data-color={color}>
                     {fmtR(r.expectancy_net_r)}

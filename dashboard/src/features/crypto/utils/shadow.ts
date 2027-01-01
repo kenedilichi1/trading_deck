@@ -19,9 +19,16 @@ export function shadowNetLabel(status: "pending" | "resolved", netR: number | nu
 }
 
 /** The kill switch blocks for safety, not for a rule's merit, so its R is never a saved-or-cost verdict. */
+const SAFETY_STOPS: ReadonlySet<string> = new Set(["kill_switch", "loss_limit"]);
+
+/** Safety stops (the kill switch, loss limits) protect the account; they are never judged. */
+export function isSafetyStop(reason: string): boolean {
+  return SAFETY_STOPS.has(reason);
+}
+
 export function shadowReasonColor(
   reason: string,
   avgNetR: number | null | undefined,
 ): string | undefined {
-  return reason === "kill_switch" ? undefined : shadowRColor(avgNetR);
+  return isSafetyStop(reason) ? undefined : shadowRColor(avgNetR);
 }

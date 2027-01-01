@@ -8572,12 +8572,26 @@
             "type": "integer"
           },
           "blocked_losers": {
-            "title": "Blocked Losers",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Losers"
           },
           "blocked_winners": {
-            "title": "Blocked Winners",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Winners"
           },
           "label": {
             "title": "Label",
@@ -8853,6 +8867,10 @@
             "title": "Resolved",
             "type": "integer"
           },
+          "safety_stop_signals": {
+            "title": "Safety Stop Signals",
+            "type": "integer"
+          },
           "signals": {
             "title": "Signals",
             "type": "integer"
@@ -8880,7 +8898,8 @@
           "resolved",
           "pending",
           "expectancy_net_r",
-          "win_rate"
+          "win_rate",
+          "safety_stop_signals"
         ],
         "title": "ShadowStrategyRowView",
         "type": "object"

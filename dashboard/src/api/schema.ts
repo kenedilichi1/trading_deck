@@ -4439,9 +4439,9 @@ export interface components {
             /** Blocked */
             blocked: number;
             /** Blocked Losers */
-            blocked_losers: number;
+            blocked_losers: number | null;
             /** Blocked Winners */
-            blocked_winners: number;
+            blocked_winners: number | null;
             /** Label */
             label: string;
             /** Pending */
@@ -4535,6 +4535,8 @@ export interface components {
             pending: number;
             /** Resolved */
             resolved: number;
+            /** Safety Stop Signals */
+            safety_stop_signals: number;
             /** Signals */
             signals: number;
             /** Strategy */

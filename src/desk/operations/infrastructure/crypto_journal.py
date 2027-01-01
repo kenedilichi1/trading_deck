@@ -1,11 +1,24 @@
 """Durable JSONL journal for crypto execution decisions."""
 
+import json
 import logging
 from pathlib import Path
 
 from desk.operations.application.crypto_executor import CryptoDecisionEntry
 
 _log = logging.getLogger(__name__)
+
+
+_KNOWN_KEYS = frozenset(CryptoDecisionEntry.model_fields)
+
+
+def _parse_entry(line: str) -> CryptoDecisionEntry:
+    """Read tolerantly: a key this build does not know (written by a newer build) is ignored, so
+    the row is still seen (`already_processed` depends on it). Writing stays strict."""
+    raw = json.loads(line)
+    if not isinstance(raw, dict):
+        raise ValueError("journal line is not an object")
+    return CryptoDecisionEntry.model_validate({k: v for k, v in raw.items() if k in _KNOWN_KEYS})
 
 
 class JsonlCryptoDecisionJournal:
@@ -54,7 +67,7 @@ class JsonlCryptoDecisionJournal:
             if not stripped:
                 continue
             try:
-                entries.append(CryptoDecisionEntry.model_validate_json(stripped))
+                entries.append(_parse_entry(stripped))
             except ValueError as exc:
                 _log.warning(
                     "skipping corrupt crypto journal line (-%d) in %s: %s",

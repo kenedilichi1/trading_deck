@@ -38,12 +38,26 @@ describe("ShadowCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the kill switch row neutral, with no saved-or-cost colour", async () => {
+  it.each(["kill_switch", "loss_limit"])(
+    "shows the %s row as a safety stop: no R, no verdict colour, no winners or losers",
+    async (reason) => {
+      mockApi(routes());
+      renderAt(<ShadowCard />, "/crypto");
+      const row = await screen.findByTestId(`shadow-reason-${reason}`);
+      expect(row).toHaveTextContent("not judged");
+      expect(within(row).getByText("Safety stop")).toBeInTheDocument();
+      expect(row.querySelector("[data-color]")).toBeNull();
+      expect(row).not.toHaveTextContent("null");
+    },
+  );
+
+  it("counts safety-stop signals per strategy, apart from the judged ones", async () => {
     mockApi(routes());
     renderAt(<ShadowCard />, "/crypto");
-    const row = await screen.findByTestId("shadow-reason-kill_switch");
-    const r = within(row).getByText("-0.60R");
-    expect(r).not.toHaveAttribute("data-color");
+    const card = await screen.findByTestId("shadow-card");
+    expect(within(card).getByRole("columnheader", { name: "Safety stops" })).toBeInTheDocument();
+    const row = await within(card).findByTestId("shadow-strategy-testnet-crypto_trend_4h");
+    expect(within(row).getAllByRole("cell")[4]).toHaveTextContent("2");
   });
 
   it("lists strategies with signals, resolved, pending, expectancy and win rate", async () => {

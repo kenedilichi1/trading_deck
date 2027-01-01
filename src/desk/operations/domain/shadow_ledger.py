@@ -71,6 +71,8 @@ def reason_key(first_reason: str | None) -> str:
         return "fee_gate_research" if "(research gate" in text else "fee_gate"
     if text.startswith(("global_kill_switch", "crypto_kill_switch", "kill_switch", "halted")):
         return "kill_switch"
+    if text.startswith(("max_drawdown", "weekly_loss", "daily_loss", "crypto max drawdown")):
+        return "loss_limit"
     if text.startswith("reward_risk"):
         return "reward_risk"
     if text.startswith(("position_held_by", "position_owner_unknown")):
@@ -194,8 +196,9 @@ class StrategyShadowRow(Record):
     signals: int
     resolved: int
     pending: int
-    expectancy_net_r: Decimal | None
+    expectancy_net_r: Decimal | None  # safety-stop signals are left out
     win_rate: Decimal | None
+    safety_stop_signals: int  # kill-switch and loss-limit blocks: counted here, never judged
 
 
 class ReasonShadowRow(Record):
@@ -205,14 +208,17 @@ class ReasonShadowRow(Record):
     resolved: int
     pending: int
     avg_net_r: Decimal | None
-    blocked_winners: int
-    blocked_losers: int
+    blocked_winners: int | None  # None for safety stops, which are never judged
+    blocked_losers: int | None
     text: str
 
 
 class ShadowSummary(Record):
     strategies: tuple[StrategyShadowRow, ...]
     reasons: tuple[ReasonShadowRow, ...]
+
+
+SAFETY_STOP_KEYS: Final = frozenset({"kill_switch", "loss_limit"})
 
 
 def reason_label(key: str) -> str:
@@ -223,6 +229,8 @@ def reason_label(key: str) -> str:
         return "The research fee gate"
     if key == "kill_switch":
         return "The kill switch"
+    if key == "loss_limit":
+        return "Loss limits (safety stop)"
     if key == "reward_risk":
         return "The reward:risk gate"
     if key == "held_by_owner":
@@ -241,7 +249,7 @@ def _net_rs(items: Sequence[ScoredShadow]) -> list[Decimal]:
 def _reason_text(key: str, label: str, blocked: int, net: Sequence[Decimal]) -> str:
     noun = "signal" if blocked == 1 else "signals"
     head = f"{label} blocked {blocked} {noun}; "
-    if key == "kill_switch":
+    if key in SAFETY_STOP_KEYS:
         return head + "that is a safety stop, not a rule, so it is not judged."
     avg = _mean(net)
     if avg is None:
@@ -254,6 +262,16 @@ def _reason_text(key: str, label: str, blocked: int, net: Sequence[Decimal]) -> 
         else "so it made no difference."
     )
     return head + f"{len(net)} resolved, averaging {float(avg):+.2f}R net, {verdict}"
+
+
+def _prefer(item: ScoredShadow, kept: ScoredShadow) -> bool:
+    """Which of two signals on one bar represents it: a judged block over a safety stop, then
+    the earliest journaled."""
+    a, b = item.signal, kept.signal
+    return (a.reason in SAFETY_STOP_KEYS, a.journaled_at) < (
+        b.reason in SAFETY_STOP_KEYS,
+        b.journaled_at,
+    )
 
 
 def summarize_shadow(items: Sequence[ScoredShadow]) -> ShadowSummary:
@@ -269,23 +287,25 @@ def summarize_shadow(items: Sequence[ScoredShadow]) -> ShadowSummary:
         by_reason.setdefault(sig.reason, []).append(item)
         bar_key = (sig.desk, sig.strategy, sig.symbol, sig.bar_time)
         kept = first_per_bar.get(bar_key)
-        if kept is None or sig.journaled_at < kept.signal.journaled_at:
+        if kept is None or _prefer(item, kept):
             first_per_bar[bar_key] = item
     for item in first_per_bar.values():
         by_strategy.setdefault((item.signal.desk, item.signal.strategy), []).append(item)
 
     strategies = []
     for (desk, strategy), group in by_strategy.items():
-        net = _net_rs(group)
+        judged = [i for i in group if i.signal.reason not in SAFETY_STOP_KEYS]
+        net = _net_rs(judged)
         strategies.append(
             StrategyShadowRow(
                 desk=desk,
                 strategy=strategy,
                 signals=len(group),
                 resolved=len(net),
-                pending=len(group) - len(net),
+                pending=len(judged) - len(net),
                 expectancy_net_r=_mean(net),
                 win_rate=Decimal(sum(1 for r in net if r > 0)) / len(net) if net else None,
+                safety_stop_signals=len(group) - len(judged),
             )
         )
     strategies.sort(key=lambda r: (r.desk, -r.signals, r.strategy))
@@ -294,6 +314,7 @@ def summarize_shadow(items: Sequence[ScoredShadow]) -> ShadowSummary:
     for key, group in by_reason.items():
         net = _net_rs(group)
         label = reason_label(key)
+        is_judged = key not in SAFETY_STOP_KEYS
         reasons.append(
             ReasonShadowRow(
                 reason=key,
@@ -301,9 +322,9 @@ def summarize_shadow(items: Sequence[ScoredShadow]) -> ShadowSummary:
                 blocked=len(group),
                 resolved=len(net),
                 pending=len(group) - len(net),
-                avg_net_r=_mean(net),
-                blocked_winners=sum(1 for r in net if r > 0),
-                blocked_losers=sum(1 for r in net if r <= 0),
+                avg_net_r=_mean(net) if is_judged else None,
+                blocked_winners=sum(1 for r in net if r > 0) if is_judged else None,
+                blocked_losers=sum(1 for r in net if r <= 0) if is_judged else None,
                 text=_reason_text(key, label, len(group), net),
             )
         )

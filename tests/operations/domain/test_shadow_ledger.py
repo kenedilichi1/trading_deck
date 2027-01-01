@@ -166,6 +166,10 @@ def test_a_stop_on_the_wrong_side_is_refused() -> None:
             "fee_gate_failed: expected move 0.86% < 3x round-trip fee (1.20%) (research gate 3x)",
             "fee_gate_research",
         ),
+        ("max_drawdown limit (15.0%) hit: equity 80 vs peak 100", "loss_limit"),
+        ("weekly_loss limit (6.0%) hit: equity 90 vs week start 100", "loss_limit"),
+        ("daily_loss limit (3.0%) hit: equity 95 vs day start 100", "loss_limit"),
+        ("crypto max drawdown breached", "loss_limit"),
         ("global_kill_switch", "kill_switch"),
         ("crypto_kill_switch", "kill_switch"),
         ("halted: crypto kill switch engaged", "kill_switch"),
@@ -274,6 +278,7 @@ def test_rows_are_separated_by_desk_and_strategy_and_ordered_by_desk_then_volume
         ("held_by_owner", "The one-owner rule"),
         ("fee_gate_research", "The research fee gate"),
         ("kill_switch", "The kill switch"),
+        ("loss_limit", "Loss limits (safety stop)"),
         ("max_open_positions_reached", "Risk rule: max open positions reached"),
     ],
 )
@@ -301,3 +306,30 @@ def test_a_barrier_exit_counts_only_the_bars_walked_up_to_it() -> None:
         [bar(1, "100.5", "99.5", "100"), bar(2, "98", "97", "97.5"), bar(3, "99", "98", "98")]
     )
     assert out.exit_reason == "stop" and out.bars_seen == 2
+
+
+def test_safety_stop_rows_keep_counts_but_carry_no_verdict_or_r() -> None:
+    for key in ("kill_switch", "loss_limit"):
+        row = summarize_shadow(
+            [scored("-1", reason=key, n=1), scored("2", reason=key, n=2)]
+        ).reasons[0]
+        assert (row.blocked, row.resolved, row.pending) == (2, 2, 0)
+        assert row.avg_net_r is None
+        assert row.blocked_winners is None and row.blocked_losers is None
+        assert "saved you money" not in row.text and "cost you" not in row.text
+        assert "safety stop" in row.text
+
+
+def test_safety_stop_signals_stay_out_of_strategy_expectancy_and_win_rate() -> None:
+    summary = summarize_shadow(
+        [
+            scored("2", n=1),
+            scored("-1", reason="loss_limit", n=2),
+            scored("-1", reason="kill_switch", n=3),
+            scored(None, reason="kill_switch", n=4),
+        ]
+    )
+    (row,) = summary.strategies
+    assert row.signals == 4 and row.safety_stop_signals == 2 + 1  # a pending halted one counts too
+    assert (row.resolved, row.pending) == (1, 0)
+    assert row.expectancy_net_r == D("2") and row.win_rate == D(1)

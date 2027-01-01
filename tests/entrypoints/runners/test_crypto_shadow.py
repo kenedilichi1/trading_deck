@@ -313,3 +313,21 @@ def test_a_hole_in_the_stored_bars_is_warned_about(tmp_path: Path) -> None:
     store_bars(tmp_path, [(1, "100.4", "99.6", "100.2"), (3, "100.5", "98.5", "99")])
     body = client_for(tmp_path).get("/api/crypto/shadow").json()
     assert any("missing" in w for w in body["warnings"])
+
+
+def test_safety_stops_are_counted_but_never_judged_in_the_summary(tmp_path: Path) -> None:
+    seed(runtime(tmp_path), reasons=("daily_loss limit (3.0%) hit: equity 95 vs day start 100",))
+    seed(runtime(tmp_path), bar=BAR + timedelta(hours=10))
+    store_bars(
+        tmp_path,
+        [(k, "100.3", "98.5", "99") for k in (1, 2, 3, 11, 12, 13)],
+    )
+    body = client_for(tmp_path).get("/api/crypto/shadow/summary").json()
+    (strategy,) = body["strategies"]
+    assert strategy["signals"] == 2 and strategy["safety_stop_signals"] == 1
+    assert strategy["resolved"] == 1
+    loss = next(r for r in body["reasons"] if r["reason"] == "loss_limit")
+    assert loss["label"] == "Loss limits (safety stop)"
+    assert loss["blocked"] == 1 and loss["resolved"] == 1
+    assert loss["avg_net_r"] is None
+    assert loss["blocked_winners"] is None and loss["blocked_losers"] is None

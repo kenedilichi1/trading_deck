@@ -121,3 +121,24 @@ def test_read_recent_reads_only_the_tail_and_matches_read_all(tmp_path: Path) ->
     assert journal.read_recent(5) == journal.read_all()[:5]
     assert journal.read_recent(1000) == journal.read_all()
     assert len(journal.read_recent(50)) == 50
+
+
+def test_a_row_with_an_unknown_future_key_is_read_not_skipped(tmp_path: Path) -> None:
+    import json
+
+    journal = JsonlCryptoDecisionJournal(tmp_path / "j.jsonl")
+    journal.record(_entry(0))
+    line = json.loads(journal.path.read_text().splitlines()[0])
+    line["some_future_field"] = "x"
+    with journal.path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(line | {"client_order_id": "cid-future"}) + "\n")
+    assert [e.client_order_id for e in journal.read_all()] == ["cid-future", "cid-0"]
+    assert [e.client_order_id for e in journal.read_recent(5)] == ["cid-future", "cid-0"]
+
+
+def test_writing_stays_strict_about_unknown_fields() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        CryptoDecisionEntry.model_validate(_entry(0).model_dump() | {"some_future_field": "x"})
