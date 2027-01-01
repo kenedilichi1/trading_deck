@@ -23,6 +23,11 @@ class CryptoUnprotectedPositionError(RuntimeError):
     """Raised when an order filled without a stop-loss and rollback close failed."""
 
 
+class CryptoOrderOutcomeUnknownError(RuntimeError):
+    """Raised when an entry order's fate is unknown (timeout, transport error, 5xx, garbled
+    reply): it may have filled. Callers must check the exchange and fail closed."""
+
+
 class CryptoApiPermissions(Record):
     read_only: bool
     has_contract_trade: bool

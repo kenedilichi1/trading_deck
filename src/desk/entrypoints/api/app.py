@@ -549,28 +549,34 @@ def _install_job_routers(
             _strategy_name(spec_summary, s.spec) for s in desk_strategies(desk)
         ),
     )
-    runner = cfg.job_runner or DeskJobRunner(
-        strategies_root=cfg.strategies_root,
-        data_root=cfg.data_root,
-        reports_dir=cfg.reports_dir,
-        replays_dir=cfg.runtime_dir / "replays",
-        registry_factory=cfg.registry_factory,
-        policy_loader=cfg.policy_loader,
-        source_factory=cfg.source_factory,
-        today=cfg.today,
-        clock=cfg.clock,
-        desk_db_path=cfg.runtime_dir / "desk.db",
-        intelligence_feeds_factory=cfg.intelligence_feeds_factory,
-        gateio_factory=cfg.gateio_factory,
-        crypto_policy_loader=cfg.crypto_policy_loader,
-        gateio_broker_factory=cfg.gateio_preflight_factory,
-        crypto_journal_path=crypto_journal_path,
-        crypto_flag=crypto_flag,
-        global_flag=global_flag,
-        env_path=cfg.env_path,
-        strategy_pauses=pauses,
-        notifier=notifier,
-    )
+
+    def desk_runner() -> DeskJobRunner:
+        return DeskJobRunner(
+            strategies_root=cfg.strategies_root,
+            data_root=cfg.data_root,
+            reports_dir=cfg.reports_dir,
+            replays_dir=cfg.runtime_dir / "replays",
+            registry_factory=cfg.registry_factory,
+            policy_loader=cfg.policy_loader,
+            source_factory=cfg.source_factory,
+            today=cfg.today,
+            clock=cfg.clock,
+            desk_db_path=cfg.runtime_dir / "desk.db",
+            intelligence_feeds_factory=cfg.intelligence_feeds_factory,
+            gateio_factory=cfg.gateio_factory,
+            crypto_policy_loader=cfg.crypto_policy_loader,
+            gateio_broker_factory=cfg.gateio_preflight_factory,
+            crypto_journal_path=crypto_journal_path,
+            crypto_flag=crypto_flag,
+            global_flag=global_flag,
+            env_path=cfg.env_path,
+            strategy_pauses=pauses,
+            notifier=notifier,
+        )
+
+    runner = cfg.job_runner or desk_runner()
+    # The position-stop guard always uses a DeskJobRunner, even when a test injects a job runner.
+    guard = runner if isinstance(runner, DeskJobRunner) else desk_runner()
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
     app.include_router(jobs_router(jobs, write))
@@ -656,6 +662,8 @@ def _install_job_routers(
             preflight=preflight,
             spec_pairs=spec_pairs,
             notifier=notifier,
+            stop_check=guard.open_positions_missing_stop,
+            engage_kill=guard.engage_crypto_kill_switch,
         )
         for desk in AUTOPILOT_DESKS
     }

@@ -6,6 +6,7 @@ from decimal import Decimal
 from desk.operations.application.crypto_executor import CryptoDecisionEntry, CryptoDecisionOutcome
 from desk.risk.domain.crypto_policy import CryptoOpenPosition
 from desk.shared.domain.primitives import Side
+from desk.trading.application.crypto_ports import CryptoOpenPosition as BrokerOpenPosition
 
 MANAGEMENT_PREFIXES = (
     "position_closed:",
@@ -66,6 +67,16 @@ def has_loss_side_stop(side: Side, avg_price: Decimal, stop_loss: Decimal | None
         and avg_price > 0
         and side.sign * (avg_price - stop_loss) > 0
     )
+
+
+def positions_missing_stop(positions: Iterable[BrokerOpenPosition]) -> tuple[str, ...]:
+    """The symbols of the open positions with no stop on their losing side (each once, in
+    order). Covers every position on the account, whichever lane or owner it belongs to."""
+    missing: dict[str, None] = {}
+    for p in positions:
+        if not has_loss_side_stop(p.side, p.avg_price, p.stop_loss):
+            missing[p.symbol] = None
+    return tuple(missing)
 
 
 def strategy_open_risk(

@@ -38,6 +38,7 @@ from desk.trading.application.crypto_ports import (
     CryptoApiPermissions,
     CryptoCategory,
     CryptoOpenPosition,
+    CryptoOrderOutcomeUnknownError,
     CryptoOrderRequest,
     CryptoOrderResult,
     CryptoUnprotectedPositionError,
@@ -111,12 +112,22 @@ class GateBrokerError(RuntimeError):
     """Base error for Gate.io broker communication or payload failures."""
 
 
+class GateTransportError(GateBrokerError):
+    """A request whose outcome is unknown: timeout, connection loss, 5xx or an unreadable reply.
+    A write that fails this way may still have been applied by the exchange."""
+
+
 class GatePermissionError(GateBrokerError):
     """Raised when API key verification fails or unsafe permissions are detected."""
 
 
 class GateOrderRejected(GateBrokerError):
     """Raised when an order is blocked by safety rules or rejected by Gate.io."""
+
+
+class GateOrderOutcomeUnknown(GateBrokerError, CryptoOrderOutcomeUnknownError):
+    """Raised when an entry order may have filled but the reply was lost or unreadable.
+    Deliberately not a GateOrderRejected: nothing may treat it as a clean rejection."""
 
 
 class GateUnprotectedPositionError(GateOrderRejected, CryptoUnprotectedPositionError):
@@ -228,14 +239,19 @@ def _default_http_request(timeout: float) -> HttpRequest:
                 raise GateBrokerError(f"unsupported HTTP method {method!r}")
             if response.is_error:
                 detail = response.text.strip()[:300]
-                raise GateBrokerError(
-                    f"Gate.io HTTP {response.status_code} for {method} {url}: {detail}"
+                error_cls = (
+                    GateTransportError
+                    if response.status_code >= 500 or response.status_code == 408
+                    else GateBrokerError
                 )
+                raise error_cls(f"Gate.io HTTP {response.status_code} for {method} {url}: {detail}")
             return response.json()
         except GateBrokerError:
             raise
         except (httpx.HTTPError, ValueError) as exc:
-            raise GateBrokerError(f"Gate.io HTTP request failed for {method} {url}: {exc}") from exc
+            raise GateTransportError(
+                f"Gate.io HTTP request failed for {method} {url}: {exc}"
+            ) from exc
 
     return _request
 
@@ -748,16 +764,24 @@ class GateBroker:
             "tif": "ioc",
             "text": text,
         }
+        # A failure where the exchange may still have applied the order (timeout, transport
+        # error, 5xx, unreadable reply) is NOT a rejection: the caller must check for a fill.
         try:
             order_resp = self._signed_request("POST", "/futures/usdt/orders", order_body)
+        except GateTransportError as exc:
+            raise GateOrderOutcomeUnknown(f"/futures/usdt/orders failed: {exc}") from exc
         except GateBrokerError as exc:
             raise GateOrderRejected(f"/futures/usdt/orders failed: {exc}") from exc
+        except Exception as exc:
+            raise GateOrderOutcomeUnknown(f"/futures/usdt/orders failed: {exc!r}") from exc
 
-        if not isinstance(order_resp, dict) or "label" in order_resp:
+        if isinstance(order_resp, dict) and "label" in order_resp:
             raise GateOrderRejected(f"/futures/usdt/orders rejected: {order_resp!r}")
+        if not isinstance(order_resp, dict):
+            raise GateOrderOutcomeUnknown(f"/futures/usdt/orders: unreadable reply {order_resp!r}")
         raw_id = order_resp.get("id")
         if raw_id is None or not str(raw_id).strip():
-            raise GateOrderRejected("/futures/usdt/orders: missing or empty 'id'")
+            raise GateOrderOutcomeUnknown("/futures/usdt/orders: missing or empty 'id'")
         order_id = str(raw_id)
 
         # Rule 5: immediately submit mandatory exchange stop-loss trigger order (single-position).

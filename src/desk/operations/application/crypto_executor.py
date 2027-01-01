@@ -28,6 +28,7 @@ from desk.shared.domain.time import UtcDatetime
 from desk.trading.application.crypto_ports import (
     CryptoBrokerPort,
     CryptoOpenPosition,
+    CryptoOrderOutcomeUnknownError,
     CryptoOrderRequest,
     CryptoOrderResult,
     CryptoUnprotectedPositionError,
@@ -41,6 +42,12 @@ _PCT_DIVISOR = Decimal(100)
 
 def _default_utc_now() -> datetime:
     return datetime.now(tz=UTC)
+
+
+def _net_qty(positions: tuple[CryptoOpenPosition, ...], symbol: str) -> Decimal:
+    inst = CRYPTO_INSTRUMENTS[symbol]
+    names = {symbol, f"{inst.base}{inst.quote}", f"{inst.base}_{inst.quote}"}
+    return sum((p.side.sign * p.qty for p in positions if p.symbol in names), Decimal(0))
 
 
 class CryptoSignal(Record):
@@ -223,7 +230,13 @@ class CryptoExecutor:
         full_reason: str,
         order_result: CryptoOrderResult | None,
     ) -> CryptoExecutionOutcome:
-        self._engage_crypto_kill(full_reason, now)
+        # The close is always attempted, even when writing the kill flag fails; the flag error
+        # is journaled and re-raised afterwards so it is never silent.
+        flag_error: Exception | None = None
+        try:
+            self._engage_crypto_kill(full_reason, now)
+        except Exception as flag_exc:
+            flag_error = flag_exc
         try:
             report = self._broker.emergency_cancel_and_close_all()
         except Exception as emg_exc:
@@ -231,6 +244,10 @@ class CryptoExecutor:
                 cancelled_orders=False,
                 closed_positions=(),
                 errors=(f"emergency_cancel_and_close_all raised: {emg_exc}",),
+            )
+        if flag_error is not None:
+            report = report.model_copy(
+                update={"errors": (*report.errors, f"kill flag write failed: {flag_error}")}
             )
         emg_reasons: tuple[str, ...] = (full_reason, *report.errors)
         self._record_decision(
@@ -242,7 +259,7 @@ class CryptoExecutor:
             reasons=emg_reasons,
             kill_switch_triggered=True,
         )
-        return CryptoExecutionOutcome(
+        result = CryptoExecutionOutcome(
             outcome="emergency_closed",
             client_order_id=client_order_id,
             qty=qty,
@@ -250,6 +267,66 @@ class CryptoExecutor:
             order_result=order_result,
             emergency_report=report,
             kill_switch_triggered=True,
+        )
+        if flag_error is not None:
+            raise flag_error
+        return result
+
+    def _net_position_qty(self, signal: CryptoSignal) -> Decimal | None:
+        """Signed open quantity on the signal's symbol, or None when it cannot be read."""
+        try:
+            positions = self._broker.open_positions()
+        except Exception:
+            return None
+        return _net_qty(positions, signal.symbol)
+
+    def _resolve_unknown_entry(
+        self,
+        *,
+        now: datetime,
+        signal: CryptoSignal,
+        client_order_id: str,
+        qty: Decimal,
+        before: Decimal | None,
+        cause: Exception,
+    ) -> CryptoExecutionOutcome:
+        """An entry order's fate is unknown: check the exchange, and fail closed unless it is
+        confirmed that nothing filled."""
+        prefix = f"entry_outcome_unknown: {cause}"
+        try:
+            after: Decimal | None = _net_qty(self._broker.open_positions(), signal.symbol)
+        except Exception as exc:
+            return self._emergency_close(
+                now=now,
+                signal=signal,
+                client_order_id=client_order_id,
+                qty=qty,
+                full_reason=f"{prefix}; position query failed: {exc}",
+                order_result=None,
+            )
+        if after != Decimal(0) if before is None else after != before:
+            return self._emergency_close(
+                now=now,
+                signal=signal,
+                client_order_id=client_order_id,
+                qty=qty,
+                full_reason=f"{prefix}; a position appeared or changed (possible unprotected fill)",
+                order_result=None,
+            )
+        reasons = (f"{prefix}; confirmed no fill on the exchange",)
+        self._record_decision(
+            now=now,
+            signal=signal,
+            client_order_id=client_order_id,
+            outcome="rejected",
+            qty=Decimal(0),
+            reasons=reasons,
+        )
+        return CryptoExecutionOutcome(
+            outcome="rejected",
+            client_order_id=client_order_id,
+            qty=Decimal(0),
+            reasons=reasons,
         )
 
     def execute(
@@ -301,6 +378,7 @@ class CryptoExecutor:
                 kill_switch_triggered=verdict.triggers_kill_switch,
             )
 
+        before = self._net_position_qty(signal)
         try:
             req = CryptoOrderRequest(
                 client_order_id=client_order_id,
@@ -320,6 +398,15 @@ class CryptoExecutor:
                 qty=verdict.qty,
                 full_reason=f"unprotected position after stop-loss/rollback failure: {exc}",
                 order_result=None,
+            )
+        except CryptoOrderOutcomeUnknownError as exc:
+            return self._resolve_unknown_entry(
+                now=now,
+                signal=signal,
+                client_order_id=client_order_id,
+                qty=verdict.qty,
+                before=before,
+                cause=exc,
             )
         except Exception as exc:
             reasons = (f"order submission failed: {exc}",)

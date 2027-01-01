@@ -6,12 +6,14 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import (
     CryptoOpenPosition,
+    CryptoOrderOutcomeUnknownError,
     CryptoOrderRequest,
     CryptoUnprotectedPositionError,
 )
@@ -26,7 +28,9 @@ from desk.trading.infrastructure.gateio_broker import (
     GateCredentials,
     GateOrderRejected,
     GatePermissionError,
+    GateTransportError,
     GateUnprotectedPositionError,
+    _default_http_request,
     sign_gate_v4,
 )
 
@@ -1395,3 +1399,86 @@ def test_a_row_without_price_pnl_cannot_be_checked_and_is_not_flagged() -> None:
 
     assert close.price_pnl_usdt is None
     assert close.price_mapping_suspect is False
+
+
+# ---- entry order whose fate is unknown ----
+
+
+def _entry_fails_with(entry_result: Any) -> tuple[GateBroker, list[str]]:
+    urls: list[str] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        urls.append(url)
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if isinstance(entry_result, Exception):
+            raise entry_result
+        return entry_result
+
+    broker = GateBroker(
+        credentials=_creds(), http_request=fake_http, kill_switch_check=lambda: False
+    )
+    return broker, urls
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        GateTransportError("Gate.io HTTP request failed: read timeout"),
+        GateTransportError("Gate.io HTTP 503 for POST: unavailable"),
+        httpx.ReadTimeout("timed out"),
+        ["garbled", "reply"],
+        {"no": "id"},
+    ],
+)
+def test_an_entry_with_an_unknown_fate_raises_outcome_unknown(failure: Any) -> None:
+    broker, urls = _entry_fails_with(failure)
+    with pytest.raises(CryptoOrderOutcomeUnknownError):
+        broker.place_market_order(_valid_buy_request())
+    assert not any(u.endswith("/price_orders") for u in urls)
+
+
+def test_a_clean_4xx_entry_rejection_stays_a_plain_rejection() -> None:
+    broker, _ = _entry_fails_with(GateBrokerError("Gate.io HTTP 400 for POST: bad size"))
+    with pytest.raises(GateOrderRejected) as exc_info:
+        broker.place_market_order(_valid_buy_request())
+    assert not isinstance(exc_info.value, CryptoOrderOutcomeUnknownError)
+    broker, _ = _entry_fails_with({"label": "INVALID_PARAM", "message": "x"})
+    with pytest.raises(GateOrderRejected) as exc_info2:
+        broker.place_market_order(_valid_buy_request())
+    assert not isinstance(exc_info2.value, CryptoOrderOutcomeUnknownError)
+
+
+class _Resp:
+    def __init__(self, status: int) -> None:
+        self.status_code = status
+        self.is_error = status >= 400
+        self.text = "body"
+
+    def json(self) -> Any:
+        return {"ok": True}
+
+
+@pytest.mark.parametrize(
+    ("status", "unknown"), [(500, True), (503, True), (408, True), (400, False)]
+)
+def test_default_http_classifies_server_errors_as_transport(
+    monkeypatch: pytest.MonkeyPatch, status: int, unknown: bool
+) -> None:
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _Resp(status))
+    request = _default_http_request(1.0)
+    with pytest.raises(GateBrokerError) as exc_info:
+        request("POST", "https://x/y", {}, {})
+    assert isinstance(exc_info.value, GateTransportError) is unknown
+
+
+def test_default_http_classifies_a_timeout_as_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*a: Any, **k: Any) -> Any:
+        raise httpx.ReadTimeout("t")
+
+    monkeypatch.setattr(httpx, "post", boom)
+    with pytest.raises(GateTransportError):
+        _default_http_request(1.0)("POST", "https://x/y", {}, {})

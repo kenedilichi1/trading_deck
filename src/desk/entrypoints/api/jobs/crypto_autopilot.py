@@ -1,9 +1,11 @@
 """The crypto autopilot: one daemon thread that runs the crypto lanes at each closed bar.
 
 It only submits `crypto_fetch` and `crypto_run_step` jobs through the job queue, so it never
-collides with a manual run and every step shows in Activity. It never writes or clears a kill
-flag: it refuses to start while one is engaged and halts (fail-closed) when one appears. State
-lives in memory only, so a fresh app always starts stopped.
+collides with a manual run and every step shows in Activity. It never clears a kill flag: it
+refuses to start while one is engaged and halts (fail-closed) when one appears. The one flag it
+may engage is the crypto kill switch, when an open testnet position has no stop on its losing
+side (it never places a stop itself). State lives in memory only, so a fresh app always starts
+stopped.
 """
 
 import contextlib
@@ -55,6 +57,7 @@ MAX_IDLE_WAIT_SECONDS: Final = 2.0  # re-check the kill flags at least this ofte
 JOB_TIMEOUT_SECONDS: Final = 900.0
 JOIN_TIMEOUT_SECONDS: Final = 10.0
 MAX_NETWORK_OUTAGE: Final = timedelta(hours=6)  # longer than this blind, the owner decides
+STOP_CHECK_INTERVAL_SECONDS: Final = 60.0  # how often every open position's stop is checked
 NETWORK_DOWN_MESSAGE: Final = "network unavailable; will retry at the next bar"
 _ACTIVE: Final = ("starting", "running")
 LaneResult = Literal["ok", "network", "error"]
@@ -107,7 +110,16 @@ class CryptoAutopilot:
         poll_seconds: float = 0.25,
         use_thread: bool = True,
         notifier: Notifier | None = None,
+        stop_check: Callable[[], tuple[str, ...]] | None = None,
+        engage_kill: Callable[[str, datetime], None] | None = None,
     ) -> None:
+        if desk == "testnet" and (stop_check is None or engage_kill is None):
+            raise ValueError(
+                "the testnet autopilot needs a stop_check and an engage_kill "
+                "(every open position's stop is verified; fail closed)"
+            )
+        self._stop_check = stop_check
+        self._engage_kill = engage_kill
         self._desk: AutopilotDesk = desk
         self._jobs = jobs
         self._clock = clock
@@ -143,6 +155,8 @@ class CryptoAutopilot:
         self._degraded_since: datetime | None = None
         self._halt_reason: str | None = None
         self._last_error: str | None = None
+        self._last_stop_check: datetime | None = None
+        self._stop_check_failures = 0
 
     # --- the API used by the routes -----------------------------------------------------------
 
@@ -190,6 +204,7 @@ class CryptoAutopilot:
                     outcome.error or "Gate.io testnet preflight failed.",
                     list(outcome.checks),
                 )
+            self._refuse_if_position_unprotected()
         with self._lock:
             self._refuse_if_busy()
             now = self._clock()
@@ -281,6 +296,26 @@ class CryptoAutopilot:
         if reason is not None:
             raise AutopilotRefused(422, reason)
 
+    def _refuse_if_position_unprotected(self) -> None:
+        """Refuse to start while any open position has no stop on its losing side, or while
+        that cannot be verified. Read-only: it never places a stop or touches a flag."""
+        if self._stop_check is None:
+            raise AutopilotRefused(422, "Open position stops cannot be checked.")
+        try:
+            missing = self._stop_check()
+        except Exception as exc:
+            raise AutopilotRefused(
+                422,
+                f"Could not verify the open positions' stops ({exc}). "
+                "Check the exchange connection, then start again.",
+            ) from exc
+        if missing:
+            raise AutopilotRefused(
+                422,
+                f"Open position(s) without a stop-loss on the losing side: {', '.join(missing)}. "
+                "Use Safety → Flatten, then start again.",
+            )
+
     def _tradable(self, candidates: tuple[AutopilotLane, ...]) -> tuple[AutopilotLane, ...]:
         """Keep the lanes whose strategy file lists the symbol in its pairs."""
         try:
@@ -351,6 +386,8 @@ class CryptoAutopilot:
         if reason is not None:
             self._halt(reason)
             return None
+        if not self._positions_protected():
+            return None
         with self._lock:
             if self._state not in _ACTIVE:  # stopped or halted while the guards ran
                 return None
@@ -375,6 +412,51 @@ class CryptoAutopilot:
             if not self._finish_cycle(results, config):
                 return None
         return self._schedule_next(now, lanes, buffer)
+
+    def _positions_protected(self) -> bool:
+        """Testnet desk: at most once per STOP_CHECK_INTERVAL_SECONDS, check that every open
+        position on the account (covered by a lane or not) has a stop on its losing side. A
+        missing stop engages the crypto kill switch and halts. A failed query never kills: it
+        counts as a failed check and repeated failures halt the autopilot. False: not active."""
+        if self._desk != "testnet" or self._stop_check is None:
+            return True
+        now = self._clock()
+        with self._lock:
+            last = self._last_stop_check
+            if last is not None and (now - last).total_seconds() < STOP_CHECK_INTERVAL_SECONDS:
+                return True
+            self._last_stop_check = now
+            limit = self._config.max_consecutive_errors
+        try:
+            missing = self._stop_check()
+        except Exception as exc:
+            with self._lock:
+                self._stop_check_failures += 1
+                failures = self._stop_check_failures
+                self._last_error = f"position stop check failed: {exc}"
+            if failures >= limit:
+                self._halt(
+                    f"{failures} position stop checks in a row failed ({exc}). "
+                    "Check the exchange connection, then start again."
+                )
+                return False
+            return True
+        with self._lock:
+            self._stop_check_failures = 0
+        if not missing:
+            return True
+        reason = (
+            f"position_stop_missing: {', '.join(missing)} has no stop-loss on its losing side; "
+            "use Safety → Flatten, then Resume Crypto"
+        )
+        try:
+            if self._engage_kill is not None:
+                self._engage_kill(reason, now)
+        except Exception:
+            log.exception("could not engage the crypto kill switch")
+        finally:
+            self._halt(f"{reason}. The crypto kill switch was engaged.")
+        return False
 
     def _schedule_next(self, now: datetime, lanes: tuple[AutopilotLane, ...], buffer: int) -> float:
         upcoming = next_bar_close_utc(now, {lane.timeframe for lane in lanes}, buffer)

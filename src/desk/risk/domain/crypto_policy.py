@@ -60,7 +60,7 @@ class CryptoLossLimits(Record):
 
 
 class CryptoExposure(Record):
-    max_open_positions: int = Field(ge=1, le=2)
+    max_open_positions: int = Field(ge=1, le=8)
     max_group_risk_pct: Decimal = Field(gt=0, le=Decimal("100"), allow_inf_nan=False)
     correlated_groups: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 

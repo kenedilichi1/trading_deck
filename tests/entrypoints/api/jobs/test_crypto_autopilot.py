@@ -2,7 +2,8 @@
 
 import threading
 import time
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from desk.entrypoints.api.jobs.crypto_autopilot import (
     MAX_NETWORK_OUTAGE,
     NETWORK_DOWN_MESSAGE,
+    STOP_CHECK_INTERVAL_SECONDS,
     AutopilotRefused,
     CryptoAutopilot,
 )
@@ -411,6 +413,8 @@ def threaded(tmp_path: Path) -> tuple[CryptoAutopilot, FakeJobs]:
         preflight=passing_preflight,
         spec_pairs=all_pairs,
         poll_seconds=0.001,
+        stop_check=lambda: (),
+        engage_kill=lambda _r, _t: None,
     )
     return autopilot, jobs
 
@@ -1175,3 +1179,156 @@ def test_starting_a_desk_resets_the_notifier_repeat_guard(tmp_path: Path) -> Non
     rig = Rig(tmp_path, notifier=note)
     rig.autopilot.start(TESTNET_ONLY)
     assert note.resets == 1
+
+
+# ---- every open testnet position must have a stop on its losing side ----
+
+
+def _missing(*symbols: str) -> Callable[[], tuple[str, ...]]:
+    return lambda: tuple(symbols)
+
+
+class _LateCheck:
+    """Passes at start; from `arm()` on it reports `missing` or raises `error`."""
+
+    def __init__(self, missing: tuple[str, ...] = (), error: Exception | None = None) -> None:
+        self.armed = False
+        self.missing = missing
+        self.error = error
+
+    def __call__(self) -> tuple[str, ...]:
+        if not self.armed:
+            return ()
+        if self.error is not None:
+            raise self.error
+        return self.missing
+
+
+def _failing_check() -> tuple[str, ...]:
+    raise RuntimeError("positions query 503")
+
+
+def test_a_stopless_position_on_an_uncovered_symbol_kills_and_halts(tmp_path: Path) -> None:
+    late = _LateCheck(("XRPUSDT",))
+    rig = Rig(tmp_path, stop_check=late)
+    started(rig)
+    late.armed = True
+    rig.clock.advance(seconds=STOP_CHECK_INTERVAL_SECONDS + 1)
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert status.state == "halted"
+    assert len(rig.kills) == 1
+    assert "position_stop_missing" in rig.kills[0][0] and "XRPUSDT" in rig.kills[0][0]
+    assert rig.kills[0][1] == rig.clock.now
+    assert status.halt_reason is not None and "XRPUSDT" in status.halt_reason
+    assert rig.jobs.run_steps == []  # no lane ran after the stop was found missing
+
+
+def test_every_stopless_symbol_is_named_in_the_kill_reason(tmp_path: Path) -> None:
+    late = _LateCheck(("XRPUSDT", "DOGEUSDT"))
+    rig = Rig(tmp_path, stop_check=late)
+    started(rig)
+    late.armed = True
+    rig.clock.advance(seconds=STOP_CHECK_INTERVAL_SECONDS + 1)
+    rig.autopilot.tick()
+    assert "XRPUSDT" in rig.kills[0][0] and "DOGEUSDT" in rig.kills[0][0]
+
+
+def test_protected_positions_change_nothing(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, stop_check=_missing())
+    started(rig)
+    rig.autopilot.tick()
+    assert rig.stop_check_calls >= 1
+    assert rig.kills == []
+    assert rig.autopilot.status().state == "running"
+    assert rig.jobs.run_steps
+
+
+def test_start_refuses_when_a_position_has_no_stop(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, stop_check=_missing("SOLUSDT"))
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(TESTNET_ONLY)
+    assert e.value.status_code == 422
+    assert "SOLUSDT" in e.value.message and "Safety → Flatten" in e.value.message
+    assert rig.autopilot.status().state == "stopped"
+    assert rig.kills == []
+
+
+def test_start_refuses_when_the_position_query_fails(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, stop_check=_failing_check)
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(TESTNET_ONLY)
+    assert e.value.status_code == 422 and "positions query 503" in e.value.message
+    assert rig.autopilot.status().state == "stopped"
+    assert rig.kills == []
+
+
+def test_a_failing_position_query_does_not_kill_but_counts_as_a_failed_check(
+    tmp_path: Path,
+) -> None:
+    late = _LateCheck(error=RuntimeError("positions query 503"))
+    check = late
+    rig = Rig(tmp_path, stop_check=check)
+    started(rig)
+    late.armed = True
+    rig.clock.advance(seconds=STOP_CHECK_INTERVAL_SECONDS + 1)
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert rig.kills == []
+    assert status.state == "running"
+    limit = status.config.max_consecutive_errors
+    for _ in range(limit + 1):
+        rig.clock.advance(seconds=STOP_CHECK_INTERVAL_SECONDS + 1)
+        rig.autopilot.tick()
+    final = rig.autopilot.status()
+    assert final.halt_reason is not None and "positions query 503" in final.halt_reason
+    assert final.state == "halted"  # repeated failed checks halt, but never kill
+    assert rig.kills == []
+
+
+def test_the_stop_check_is_throttled_between_ticks(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, stop_check=_missing())
+    started(rig)
+    rig.autopilot.tick()
+    rig.autopilot.tick()
+    calls = rig.stop_check_calls
+    rig.clock.advance(seconds=STOP_CHECK_INTERVAL_SECONDS + 1)
+    rig.autopilot.tick()
+    assert rig.stop_check_calls == calls + 1
+
+
+def test_the_spot_desk_never_checks_exchange_positions(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, desk="spot_paper", stop_check=_missing("XRPUSDT"))
+    started(rig)
+    rig.autopilot.tick()
+    assert rig.stop_check_calls == 0 and rig.kills == []
+    assert rig.autopilot.status().state == "running"
+
+
+def test_the_autopilot_still_halts_when_engaging_the_kill_fails(tmp_path: Path) -> None:
+    late = _LateCheck(("XRPUSDT",))
+    rig = Rig(tmp_path, stop_check=late)
+
+    def boom(_r: str, _t: datetime) -> None:
+        raise OSError("disk full")
+
+    rig.autopilot._engage_kill = boom
+    started(rig)
+    late.armed = True
+    rig.clock.advance(seconds=STOP_CHECK_INTERVAL_SECONDS + 1)
+    rig.autopilot.tick()
+    assert rig.autopilot.status().state == "halted"
+
+
+def test_a_testnet_autopilot_without_a_stop_check_cannot_be_built(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="stop_check"):
+        CryptoAutopilot(
+            desk="testnet",
+            jobs=FakeJobs(),
+            clock=FakeClock(),
+            crypto_flag=tmp_path / "KILL_CRYPTO",
+            global_flag=lambda: tmp_path / "KILL",
+            account_mode=lambda: "testnet",
+            preflight=passing_preflight,
+            spec_pairs=all_pairs,
+        )
