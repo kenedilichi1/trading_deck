@@ -82,3 +82,47 @@ def test_it_needs_no_session(runtime: Runtime, tmp_path: Path) -> None:
 
     wired_client = make_client(runtime, strategies_root=Wired(runtime, tmp_path / "t").strategies)
     assert wired_client.get("/api/strategies").status_code == 200
+
+
+def _store_checks(wired: Wired, runtime: Runtime, status: str, spec_hash: str | None) -> None:
+    from datetime import UTC, datetime
+
+    from desk.strategies.application.ports import StoredChecks
+    from desk.strategies.domain.consistency import ConsistencyCheck
+    from desk.strategies.domain.spec import StrategySpec
+    from desk.strategies.domain.spec import spec_hash as hash_of
+    from desk.strategies.infrastructure.check_results_file import JsonCheckResults
+
+    path = wired.strategies / "baselines" / "ema_crossover.yaml"
+    current = hash_of(StrategySpec.model_validate(yaml.safe_load(path.read_text())))
+    JsonCheckResults(runtime.root / "validation_checks.json").save(
+        "strategies/baselines/ema_crossover.yaml",
+        StoredChecks(
+            spec_hash=spec_hash or current,
+            checks=(
+                ConsistencyCheck("lookahead", status, "Uses future data: 3 of 75 bars"),  # type: ignore[arg-type]
+                ConsistencyCheck("warmup", "pass", "fine"),
+            ),
+            checked_on="EURUSD H4, 3000 bars",
+            checked_at=datetime(2025, 1, 2, tzinfo=UTC),
+        ),
+    )
+
+
+def test_a_stored_failing_check_makes_the_listed_strategy_invalid(
+    wired: Wired, runtime: Runtime
+) -> None:
+    _store_checks(wired, runtime, "fail", None)
+    ema = listing(wired)["strategies/baselines/ema_crossover.yaml"]
+    assert ema["status"] == "invalid" and ema["checks_stale"] is False
+    assert any("lookahead check failed" in e for e in ema["errors"])
+    assert ema["checked_at"].startswith("2025-01-02")
+
+
+def test_a_stale_stored_failure_is_shown_but_no_longer_invalidates(
+    wired: Wired, runtime: Runtime
+) -> None:
+    _store_checks(wired, runtime, "fail", "an-older-hash")
+    ema = listing(wired)["strategies/baselines/ema_crossover.yaml"]
+    assert ema["checks_stale"] is True and ema["status"] == "ok" and ema["errors"] == []
+    assert ema["checks"][0]["status"] == "fail" and ema["checked_on"] == "EURUSD H4, 3000 bars"

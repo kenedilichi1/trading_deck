@@ -1,6 +1,7 @@
 """How a spec file and its validation report look to the dashboard, shared by the strategies
 routes and the strategy-validate job."""
 
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +35,9 @@ class SpecFileView(BaseModel):
     baselines_to_beat: dict[str, list[str]]  # per pair: the baselines on the same timeframe
     checks: list[ConsistencyCheckView] = []  # only when validated against stored bars
     checked_on: str | None = None  # the bars the checks ran on
+    checked_at: datetime | None = None  # when they ran
+    # The shown checks were run on a spec that has since changed (only on the strategies list).
+    checks_stale: bool = False
 
 
 def spec_file_view(report: FileReport, root: Path) -> SpecFileView:
@@ -57,6 +61,7 @@ def spec_file_view(report: FileReport, root: Path) -> SpecFileView:
             for c in report.checks
         ],
         checked_on=report.checked_on,
+        checked_at=report.checked_at,
     )
 
 

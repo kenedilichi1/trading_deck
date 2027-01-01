@@ -9,8 +9,8 @@ import pandas as pd
 from desk.research.application.backtest import BacktestRun
 from desk.research.application.ports import TrialStore
 from desk.research.domain.metrics import TRADING_DAYS_PER_YEAR, daily_returns
-from desk.research.domain.trial import ParamValue, TrialKind, make_trial, spec_hash
-from desk.strategies.domain.spec import StrategySpec
+from desk.research.domain.trial import ParamValue, TrialKind, make_trial
+from desk.strategies.domain.spec import StrategySpec, spec_hash
 
 _LOG = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class TrialRecorder:
             data_hash=run.data_hash,
             start=run.first_bar,
             end=run.last_bar,
-            params={"risk_pct": run.config.risk_pct},
+            settings={"risk_pct": run.config.risk_pct},
         )
 
     def curve(
@@ -47,6 +47,7 @@ class TrialRecorder:
         start: datetime | None = None,
         end: datetime | None = None,
         params: Mapping[str, ParamValue] | None = None,
+        settings: Mapping[str, ParamValue] | None = None,
     ) -> bool:
         """Record one run of `spec` on `symbol`."""
         return self.named(
@@ -61,6 +62,7 @@ class TrialRecorder:
             start=start,
             end=end,
             params=params,
+            settings=settings,
         )
 
     def named(
@@ -77,6 +79,7 @@ class TrialRecorder:
         start: datetime | None = None,
         end: datetime | None = None,
         params: Mapping[str, ParamValue] | None = None,
+        settings: Mapping[str, ParamValue] | None = None,
     ) -> bool:
         """Record a run of something that has no spec file (funding capture). A store that
         fails is logged, not raised: the registry is evidence, and losing a line must not
@@ -93,6 +96,7 @@ class TrialRecorder:
                 start=start,
                 end=end,
                 params=params,
+                settings=settings,
                 returns=returns,
                 periods_per_year=periods_per_year,
             )

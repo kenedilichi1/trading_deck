@@ -8,7 +8,8 @@ from desk.research.application.backtest import BacktestRun, backtest_bars, compa
 from desk.research.application.trials import TrialRecorder
 from desk.research.domain.config import BacktestConfig
 from desk.research.domain.fingerprint import bars_hash
-from desk.research.domain.trial import Trial, spec_hash
+from desk.research.domain.trial import Trial
+from desk.strategies.domain.spec import spec_hash
 from tests.bar_fixtures import random_walk_bars
 from tests.fake_blocks import FAKE_REGISTRY
 from tests.research.application.test_backtest import POLICY, make_spec
@@ -49,7 +50,7 @@ def test_a_forex_backtest_is_recorded_with_its_provenance_and_return_stats() -> 
     run = _run()
     assert TrialRecorder(store, lambda: NOW).backtest(run) is True
     (trial,) = store.all()
-    assert trial.strategy == "candidate" and trial.kind == "backtest"
+    assert trial.strategy == "candidate" and trial.kinds == ("backtest",)
     assert trial.spec_hash == spec_hash(run.spec)
     assert (trial.symbol, trial.timeframe) == ("EURUSD", "H4")
     assert trial.data_hash == bars_hash(BARS)
@@ -58,7 +59,7 @@ def test_a_forex_backtest_is_recorded_with_its_provenance_and_return_stats() -> 
     assert trial.periods_per_year == 252.0
     assert trial.n_obs is not None and trial.n_obs > 30
     assert trial.returns is not None and len(trial.returns) == trial.n_obs
-    assert trial.params["risk_pct"] == BacktestConfig().risk_pct
+    assert trial.settings["risk_pct"] == BacktestConfig().risk_pct and trial.params == {}
 
 
 def test_the_same_run_twice_is_one_trial_and_another_setting_is_another() -> None:
@@ -83,7 +84,7 @@ def test_returns_from_a_given_curve_are_recorded_with_the_calendar_they_use() ->
     TrialRecorder(store, lambda: NOW).curve(
         _run().spec,
         "BTCUSDT",
-        kind="validation",
+        kind="variant",
         returns=returns,
         periods_per_year=365.0,
         data_hash="abc",
@@ -92,7 +93,7 @@ def test_returns_from_a_given_curve_are_recorded_with_the_calendar_they_use() ->
         params={"n_folds": 4},
     )
     (trial,) = store.all()
-    assert trial.kind == "validation" and trial.periods_per_year == 365.0
+    assert trial.kinds == ("variant",) and trial.periods_per_year == 365.0
     assert trial.symbol == "BTCUSDT" and trial.params == {"n_folds": 4}
 
 
@@ -102,7 +103,7 @@ def test_a_trial_without_returns_still_counts() -> None:
         _run().spec, "BTCUSDT", kind="ablation", returns=None, params={"without": "adx"}
     )
     (trial,) = store.all()
-    assert trial.kind == "ablation" and trial.sharpe is None and trial.n_obs is None
+    assert trial.kinds == ("ablation",) and trial.sharpe is None and trial.n_obs is None
 
 
 def test_baseline_runs_inside_a_comparison_are_reported_as_they_happen() -> None:
@@ -123,4 +124,4 @@ def test_baseline_runs_inside_a_comparison_are_reported_as_they_happen() -> None
     assert [r.spec.name for r in seen] == ["a_baseline"]
     store = MemoryStore()
     TrialRecorder(store, lambda: NOW).backtest(seen[0], kind="baseline")
-    assert store.all()[0].kind == "baseline" and store.all()[0].strategy == "a_baseline"
+    assert store.all()[0].kinds == ("baseline",) and store.all()[0].strategy == "a_baseline"

@@ -3528,6 +3528,8 @@ export interface components {
             strategy: string;
             /** Trials */
             trials: number;
+            /** Unscored Runs */
+            unscored_runs: number;
             /** Usable Trials */
             usable_trials: number;
             /** Verdict */
@@ -4858,6 +4860,8 @@ export interface components {
             baselines_to_beat: {
                 [key: string]: string[];
             };
+            /** Checked At */
+            checked_at?: string | null;
             /** Checked On */
             checked_on?: string | null;
             /**
@@ -4865,6 +4869,11 @@ export interface components {
              * @default []
              */
             checks: components["schemas"]["ConsistencyCheckView"][];
+            /**
+             * Checks Stale
+             * @default false
+             */
+            checks_stale: boolean;
             /** Errors */
             errors: string[];
             /** Missing Blocks */
@@ -4906,6 +4915,8 @@ export interface components {
             baselines_to_beat: {
                 [key: string]: string[];
             };
+            /** Checked At */
+            checked_at?: string | null;
             /** Checked On */
             checked_on?: string | null;
             /**
@@ -4913,6 +4924,11 @@ export interface components {
              * @default []
              */
             checks: components["schemas"]["ConsistencyCheckView"][];
+            /**
+             * Checks Stale
+             * @default false
+             */
+            checks_stale: boolean;
             /** Errors */
             errors: string[];
             /**

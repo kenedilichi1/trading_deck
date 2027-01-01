@@ -21,9 +21,10 @@ from pydantic import Field
 
 from desk.shared.domain.record import Record
 from desk.shared.domain.time import UtcDatetime
-from desk.strategies.domain.spec import StrategySpec
 
 MAX_STORED_RETURNS: Final = 5000
+# "walk_forward" is for a walk-forward that tunes (Optuna inside its training windows); the
+# walk-forward the desk runs today tunes nothing and is not recorded.
 TrialKind = Literal[
     "backtest", "baseline", "walk_forward", "validation", "ablation", "variant", "funding_capture"
 ]
@@ -44,11 +45,14 @@ class Trial(Record):
     spec_hash: str
     symbol: str
     timeframe: str
-    kind: TrialKind
+    kinds: tuple[TrialKind, ...]  # how it was produced: a backtest and a baseline run can be one
     data_start: UtcDatetime | None = None
     data_end: UtcDatetime | None = None
     data_hash: str | None = None
+    # What was varied (part of the identity, e.g. the block an ablation removed).
     params: dict[str, ParamValue] = Field(default_factory=dict)
+    # Pure sizing (risk per trade, starting equity): kept for the record, not part of identity.
+    settings: dict[str, ParamValue] = Field(default_factory=dict)
     # Net-of-costs returns per period; None when the run kept no return series.
     n_obs: int | None = None
     sharpe: float | None = None  # per period, not annualised
@@ -56,6 +60,9 @@ class Trial(Record):
     skew: float | None = None
     kurtosis: float | None = None
     returns_key: str | None = None  # a hash of the return dates: equal keys share one index
+    # A hash of the returns divided by their standard deviation: equal for a series and any
+    # scaled copy of it (another starting equity or risk size), so duplicates can be spotted.
+    returns_signature: str | None = None
     returns: tuple[float, ...] | None = None
 
 
@@ -85,11 +92,6 @@ def config_hash(content: Mapping[str, object]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
-def spec_hash(spec: StrategySpec) -> str:
-    """A hash of the parsed spec's content: key order, comments and whitespace don't change it."""
-    return config_hash(spec.model_dump(mode="json"))
-
-
 def make_trial(
     *,
     strategy: str,
@@ -102,35 +104,34 @@ def make_trial(
     start: datetime | None = None,
     end: datetime | None = None,
     params: Mapping[str, ParamValue] | None = None,
+    settings: Mapping[str, ParamValue] | None = None,
     returns: pd.Series | Sequence[float] | None = None,
     periods_per_year: float | None = None,
 ) -> Trial:
     """One trial. `returns` is the per-period net return series of the run (a Series keeps
-    its dates, so variants on the same dates can be compared by PBO); the id is a hash of
-    what was run, never of when, so repeating an identical run is the same trial."""
+    its dates, so variants on the same dates can be compared by PBO).
+
+    The id is a hash of what was varied: the strategy, the spec content, the symbol and
+    timeframe and `params`. Not the time, the data, the kind of run or the sizing `settings`:
+    running the same thing again, on newer data or as a baseline, is the same try and updates
+    it rather than adding one."""
     given = {} if params is None else dict(params)
     identity = json.dumps(
-        [
-            strategy,
-            spec_hash,
-            symbol,
-            timeframe,
-            kind,
-            data_hash,
-            start.isoformat() if start else None,
-            end.isoformat() if end else None,
-            sorted(given.items()),
-        ],
-        separators=(",", ":"),
+        [strategy, spec_hash, symbol, timeframe, sorted(given.items())], separators=(",", ":")
     )
-    stats = None if returns is None else return_stats(np.asarray(returns, dtype=np.float64))
+    values = None if returns is None else np.asarray(returns, dtype=np.float64)
+    observed = values is not None and len(values) >= 2 and bool(np.isfinite(values).all())
+    stats = None if not observed else return_stats(values)  # type: ignore[arg-type]
     keep = None
     key = None
-    if returns is not None and stats is not None and len(returns) <= MAX_STORED_RETURNS:
-        keep = tuple(float(x) for x in np.asarray(returns, dtype=np.float64))
-        if isinstance(returns, pd.Series):
-            labels = ",".join(str(label) for label in returns.index)
-            key = hashlib.sha256(labels.encode()).hexdigest()[:16]
+    signature = None
+    if observed and values is not None:
+        signature = _signature(values)
+        if len(values) <= MAX_STORED_RETURNS:
+            keep = tuple(float(x) for x in values)
+            if isinstance(returns, pd.Series):
+                labels = ",".join(str(label) for label in returns.index)
+                key = hashlib.sha256(labels.encode()).hexdigest()[:16]
     return Trial(
         trial_id=hashlib.sha256(identity.encode()).hexdigest()[:24],
         recorded_at=recorded_at,
@@ -138,19 +139,28 @@ def make_trial(
         spec_hash=spec_hash,
         symbol=symbol,
         timeframe=timeframe,
-        kind=kind,
+        kinds=(kind,),
         data_start=start,
         data_end=end,
         data_hash=data_hash,
         params=given,
-        n_obs=None if stats is None else stats.n_obs,
+        settings={} if settings is None else dict(settings),
+        n_obs=len(values) if observed and values is not None else None,
         sharpe=None if stats is None else stats.sharpe,
-        periods_per_year=periods_per_year if stats is not None else None,
+        periods_per_year=periods_per_year if observed else None,
         skew=None if stats is None else stats.skew,
         kurtosis=None if stats is None else stats.kurtosis,
         returns_key=key,
+        returns_signature=signature,
         returns=keep,
     )
+
+
+def _signature(values: np.ndarray) -> str:
+    std = float(values.std(ddof=1))
+    scaled = np.zeros_like(values) if std == 0 else values / std
+    text = ",".join(f"{x:.5f}" for x in scaled)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def annualised_sharpe(trial: Trial) -> float | None:

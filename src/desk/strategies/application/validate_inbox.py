@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Final
 
@@ -25,6 +26,7 @@ class FileReport:
     # Bar-by-bar look-ahead and warm-up checks on stored bars (with_consistency_checks).
     checks: tuple[ConsistencyCheck, ...] = ()
     checked_on: str | None = None  # the bars they ran on, e.g. "EURUSD H4, 6000 bars"
+    checked_at: datetime | None = None  # when they ran
 
     @property
     def ok(self) -> bool:

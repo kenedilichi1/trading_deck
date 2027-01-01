@@ -58,6 +58,8 @@ def validate_specs(
     strategies_root: Path,
     files: SpecFiles | None = None,
     bars: StoredBars | None = None,
+    now: datetime | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> list[FileReport]:
     """Validate spec files; with no paths, strategies/inbox and strategies/baselines. With
     `bars`, each valid spec also gets the look-ahead and warm-up checks on its stored bars."""
@@ -66,7 +68,10 @@ def validate_specs(
     reports = validate_files(chosen, files or YamlSpecFiles(), registry, baselines)
     if bars is None:
         return reports
-    return [with_consistency_checks(report, bars, registry) for report in reports]
+    return [
+        with_consistency_checks(report, bars, registry, now=now, checkpoint=checkpoint)
+        for report in reports
+    ]
 
 
 @dataclass(frozen=True)

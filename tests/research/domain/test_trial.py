@@ -14,9 +14,8 @@ from desk.research.domain.trial import (
     Trial,
     make_trial,
     return_stats,
-    spec_hash,
 )
-from desk.strategies.domain.spec import StrategySpec
+from desk.strategies.domain.spec import StrategySpec, spec_hash
 
 NOW = datetime(2025, 1, 2, 3, 4, tzinfo=UTC)
 
@@ -80,30 +79,49 @@ def test_return_stats_are_none_when_there_is_nothing_to_estimate(returns: list[f
 
 def test_a_trial_carries_the_run_and_its_stats() -> None:
     trial = _trial()
-    assert trial.strategy == "s" and trial.symbol == "EURUSD" and trial.kind == "backtest"
+    assert trial.strategy == "s" and trial.symbol == "EURUSD" and trial.kinds == ("backtest",)
     assert trial.n_obs == 5
     assert trial.sharpe is not None and trial.periods_per_year == 252.0
     assert trial.returns == (0.01, -0.02, 0.03, 0.0, 0.01)
     assert trial.returns_key
 
 
-def test_the_trial_id_ignores_the_time_but_not_the_run() -> None:
+def test_the_trial_id_is_what_was_varied_not_when_or_on_what_data() -> None:
     a = _trial()
-    assert a.trial_id == _trial(recorded_at=datetime(2026, 1, 1, tzinfo=UTC)).trial_id
-    for change in (
+    for same in (
+        {"recorded_at": datetime(2026, 1, 1, tzinfo=UTC)},
+        {"data_hash": "d2"},
+        {"start": datetime(2024, 1, 1, tzinfo=UTC), "end": datetime(2025, 1, 1, tzinfo=UTC)},
+        {"kind": "baseline"},
+        {"settings": {"start_equity": 50_000.0, "risk_pct": 2.0}},
+    ):
+        assert _trial(**same).trial_id == a.trial_id, same
+    for changed in (
         {"spec_hash": "other"},
         {"symbol": "GBPUSD"},
         {"timeframe": "H4"},
-        {"kind": "ablation"},
-        {"data_hash": "d2"},
+        {"strategy": "t"},
         {"params": {"without": "adx"}},
-        {"start": datetime(2024, 1, 1, tzinfo=UTC)},
     ):
-        assert _trial(**change).trial_id != a.trial_id, change
+        assert _trial(**changed).trial_id != a.trial_id, changed
+
+
+def test_a_trial_keeps_its_sizing_settings_out_of_its_identity() -> None:
+    trial = _trial(settings={"risk_pct": 0.5, "start_equity": 10_000.0})
+    assert trial.settings == {"risk_pct": 0.5, "start_equity": 10_000.0}
+
+
+def test_scaled_returns_have_the_same_signature_and_different_returns_do_not() -> None:
+    dates = pd.date_range("2024-01-01", periods=6)
+    base = pd.Series([0.01, -0.02, 0.03, 0.0, 0.01, -0.01], index=dates)
+    a = _trial(returns=base)
+    assert _trial(returns=base * 5).returns_signature == a.returns_signature
+    assert _trial(returns=base + 0.001).returns_signature != a.returns_signature
+    assert a.returns_signature
 
 
 def test_a_run_without_returns_is_still_a_trial() -> None:
-    trial = _trial(returns=None, params={"return_pct": 3.2})
+    trial = _trial(returns=None)
     assert trial.n_obs is None and trial.sharpe is None and trial.returns is None
     assert trial.returns_key is None
 
@@ -156,3 +174,8 @@ def test_daily_returns_match_the_reported_sharpe() -> None:
     expected = returns.mean() / returns.std(ddof=1) * math.sqrt(252)
     metrics = compute_metrics([], equity, np.zeros(len(equity), dtype=bool))
     assert metrics.sharpe == pytest.approx(expected)
+
+
+def test_a_flat_return_series_is_counted_as_observed_but_has_no_sharpe() -> None:
+    trial = _trial(returns=pd.Series([0.0] * 40, index=pd.date_range("2024-01-01", periods=40)))
+    assert trial.n_obs == 40 and trial.sharpe is None and trial.returns is not None

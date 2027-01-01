@@ -5592,6 +5592,10 @@
             "title": "Trials",
             "type": "integer"
           },
+          "unscored_runs": {
+            "title": "Unscored Runs",
+            "type": "integer"
+          },
           "usable_trials": {
             "title": "Usable Trials",
             "type": "integer"
@@ -5605,6 +5609,7 @@
           "strategy",
           "trials",
           "usable_trials",
+          "unscored_runs",
           "best_sharpe",
           "best_trial",
           "best_n_obs",
@@ -9542,6 +9547,18 @@
             "title": "Baselines To Beat",
             "type": "object"
           },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
           "checked_on": {
             "anyOf": [
               {
@@ -9560,6 +9577,11 @@
             },
             "title": "Checks",
             "type": "array"
+          },
+          "checks_stale": {
+            "default": false,
+            "title": "Checks Stale",
+            "type": "boolean"
           },
           "errors": {
             "items": {
@@ -9705,6 +9727,18 @@
             "title": "Baselines To Beat",
             "type": "object"
           },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
           "checked_on": {
             "anyOf": [
               {
@@ -9723,6 +9757,11 @@
             },
             "title": "Checks",
             "type": "array"
+          },
+          "checks_stale": {
+            "default": false,
+            "title": "Checks Stale",
+            "type": "boolean"
           },
           "errors": {
             "items": {

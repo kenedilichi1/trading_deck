@@ -170,3 +170,22 @@ def test_ablation_study_identifies_crowding_filter_blocking_crash_trade() -> Non
     assert item.without_trades >= 1
     assert item.delta_return_pct > 0.0
     assert item.helped is True
+
+
+def test_ablation_study_hands_each_variants_full_result_to_the_caller() -> None:
+    spec = _load_crypto_spec("spot_momentum_breakout_1h")
+    bars = _synthetic_spot_bars(300, freq="1h", seed=21)
+    seen: list[tuple[str, float, int]] = []
+    report = run_ablation_study(
+        bars,
+        spec,
+        instrument=BTCUSDT_SPOT,
+        on_variant=lambda name, result: seen.append(
+            (name, result.metrics.return_pct, len(result.equity))
+        ),
+    )
+    assert [name for name, _, _ in seen] == [item.block_name for item in report.items]
+    assert [ret for _, ret, _ in seen] == pytest.approx(
+        [item.without_return_pct for item in report.items]
+    )
+    assert all(points > 1 for _, _, points in seen)

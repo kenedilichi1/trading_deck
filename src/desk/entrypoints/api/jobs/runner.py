@@ -52,7 +52,7 @@ from desk.entrypoints.api.jobs.models import (
     StrategyValidateResult,
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
-from desk.entrypoints.api.spec_views import ConsistencyCheckView, spec_file_view
+from desk.entrypoints.api.spec_views import ConsistencyCheckView, display_path, spec_file_view
 from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
@@ -121,7 +121,7 @@ from desk.research.domain.crypto_benchmark import (
 from desk.research.domain.crypto_validation import run_crypto_validation
 from desk.research.domain.fingerprint import bars_hash
 from desk.research.domain.funding_capture import FundingCaptureConfig, run_funding_capture
-from desk.research.domain.trial import config_hash
+from desk.research.domain.trial import ParamValue, TrialKind, config_hash
 from desk.research.infrastructure.trial_store import JsonlTrialStore
 from desk.risk.domain.crypto_policy import (
     CryptoOpenPosition as RiskOpenPosition,
@@ -145,11 +145,13 @@ from desk.shared.domain.primitives import Side
 from desk.shared.infrastructure.database import connect, migrate
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.application.consistency_checks import consistency_on_bars
-from desk.strategies.application.ports import SpecFileError
+from desk.strategies.application.ports import SpecFileError, StoredChecks
+from desk.strategies.application.validate_inbox import FileReport
 from desk.strategies.domain.blocks.base import BlockDefinition, TradeState
 from desk.strategies.domain.session import SessionState, StrategySession
-from desk.strategies.domain.spec import StrategySpec, build_strategy, validate_spec
+from desk.strategies.domain.spec import StrategySpec, build_strategy, spec_hash, validate_spec
 from desk.strategies.domain.structure import build_market_map
+from desk.strategies.infrastructure.check_results_file import JsonCheckResults
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.application.crypto_ports import (
     CryptoBrokerPort,
@@ -224,6 +226,7 @@ class DeskJobRunner:
         self._env_path = env_path
         self._pauses = strategy_pauses
         self._notifier = notifier
+        self._check_results = JsonCheckResults(replays_dir.parent / "validation_checks.json")
         self._trials = TrialRecorder(
             trial_store or JsonlTrialStore(replays_dir.parent / "research_trials.jsonl"), clock
         )
@@ -364,7 +367,10 @@ class DeskJobRunner:
             registry=self._registry_factory(),
             strategies_root=self._strategies,
             bars=ParquetBarStore(self._data_root),
+            now=self._clock(),
+            checkpoint=reporter.checkpoint,
         )
+        self._remember_checks(reports)
         reporter.progress(1.0)
         files = [spec_file_view(r, self._strategies) for r in reports]
         invalid = sum(not f.ok for f in files)
@@ -374,6 +380,22 @@ class DeskJobRunner:
             kind="strategy_validate", files=files, valid=len(files) - invalid, invalid=invalid
         )
         return JobOutcome(result, None)
+
+    def _remember_checks(self, reports: list[FileReport]) -> None:
+        """Keep the checks that really ran (not the skipped ones) for the strategies list."""
+        for report in reports:
+            spec = report.report.spec
+            if spec is None or report.checked_on is None or report.checked_at is None:
+                continue
+            self._check_results.save(
+                display_path(report.path, self._strategies),
+                StoredChecks(
+                    spec_hash=spec_hash(spec),
+                    checks=report.checks,
+                    checked_on=report.checked_on,
+                    checked_at=report.checked_at,
+                ),
+            )
 
     def _backtest(self, request: BacktestJob, reporter: Reporter) -> JobOutcome:
         p = request.params
@@ -402,6 +424,8 @@ class DeskJobRunner:
         return JobOutcome(result, failure)
 
     def _replay(self, request: ReplayJob, reporter: Reporter) -> JobOutcome:
+        # Not recorded as a trial: a replay runs one spec forward on stored bars to inspect its
+        # decisions; it selects between no alternatives, so it adds nothing to the count of tries.
         p = request.params
         outcome = self._replays.run(
             resolve_inside(self._strategies, p.spec),
@@ -658,9 +682,11 @@ class DeskJobRunner:
             perp_instrument=perp_inst,
             config=config,
         )
+        fc_config = config.model_dump(mode="json")
+        sizing = {k: fc_config.pop(k) for k in _FUNDING_SIZING}
         self._trials.named(
             "funding_capture",
-            config_hash(config.model_dump(mode="json")),
+            config_hash({"strategy": "funding_capture"}),
             p.perp_symbol,
             p.timeframe,
             kind="funding_capture",
@@ -669,12 +695,8 @@ class DeskJobRunner:
             data_hash=bars_hash(perp_bars),
             start=perp_bars.index[0].to_pydatetime(),
             end=perp_bars.index[-1].to_pydatetime(),
-            params={
-                "start_equity": config.start_equity,
-                "allocation_pct": config.allocation_pct,
-                "entry_annualized_pct": config.entry_annualized_pct,
-                "exit_annualized_pct": config.exit_annualized_pct,
-            },
+            params=fc_config,
+            settings=sizing,
         )
         m = fc.metrics
         reporter.log(
@@ -770,6 +792,8 @@ class DeskJobRunner:
             seed=42,
             registry=registry,
         )
+        # Each removed-filter variant is a try of its own, with its own returns. Walk-forward
+        # here tunes nothing, so it is not a try; the full-sample run below is the strategy's.
         ablation_report = run_ablation_study(
             bars,
             strategy,
@@ -777,34 +801,27 @@ class DeskJobRunner:
             config=config,
             funding_rates=funding_rates,
             registry=registry,
+            on_variant=lambda name, result: self._record_crypto_backtest(
+                spec, p.symbol, bars, result, config, kind="ablation", params={"without": name}
+            ),
         )
 
         full = run_crypto_backtest(strategy, bars, inst, config, funding_rates=funding_rates)
         self._record_crypto_backtest(spec, p.symbol, bars, full, config)
-        self._trials.curve(
-            spec,
-            p.symbol,
-            kind="walk_forward",
-            data_hash=bars_hash(bars),
-            start=bars.index[0].to_pydatetime(),
-            end=bars.index[-1].to_pydatetime(),
-            params={"n_folds": p.n_folds, **_crypto_config_params(config)},
+        reporter.checkpoint()
+        checks, checked_on = consistency_on_bars(
+            spec, p.symbol, bars, registry, CRYPTO_INSTRUMENTS, reporter.checkpoint
         )
-        for item in ablation_report.items:
-            self._trials.curve(
-                spec,
-                p.symbol,
-                kind="ablation",
-                data_hash=bars_hash(bars),
-                start=bars.index[0].to_pydatetime(),
-                end=bars.index[-1].to_pydatetime(),
-                params={"without": item.block_name, **_crypto_config_params(config)},
-            )
-        checks, checked_on = consistency_on_bars(spec, p.symbol, bars, registry, CRYPTO_INSTRUMENTS)
+        failed_checks = [c for c in checks if c.status == "fail"]
+        gate_reasons = [
+            *validation.gate_reasons,
+            *(f"{c.name} check failed: {c.summary}" for c in failed_checks),
+        ]
+        gate_passed = validation.promotion_gate_passed and not failed_checks
         reporter.log(
             f"{spec.name} on {p.symbol} {tf}: {p.n_folds} folds, "
             f"{validation.walk_forward.total_oos_trades} OOS trades, "
-            f"gate={'PASSED' if validation.promotion_gate_passed else 'FAILED'}, "
+            f"gate={'PASSED' if gate_passed else 'FAILED'}, "
             f"beats_random_median={random_entry.beats_random_median}"
         )
         reporter.progress(1.0)
@@ -819,8 +836,8 @@ class DeskJobRunner:
             stress_scenarios=list(validation.stress_scenarios),
             random_entry=random_entry,
             ablation=list(ablation_report.items),
-            promotion_gate_passed=validation.promotion_gate_passed,
-            gate_reasons=list(validation.gate_reasons),
+            promotion_gate_passed=gate_passed,
+            gate_reasons=gate_reasons,
             consistency=[
                 ConsistencyCheckView(
                     name=c.name, status=c.status, summary=c.summary, details=list(c.details)
@@ -838,17 +855,21 @@ class DeskJobRunner:
         bars: pd.DataFrame,
         result: CryptoBacktestResult,
         config: CryptoBacktestConfig,
+        *,
+        kind: TrialKind = "backtest",
+        params: Mapping[str, ParamValue] | None = None,
     ) -> None:
         self._trials.curve(
             spec,
             symbol,
-            kind="backtest",
+            kind=kind,
             returns=crypto_daily_returns(result.equity),
             periods_per_year=float(CRYPTO_DAYS_PER_YEAR),
             data_hash=bars_hash(bars),
             start=bars.index[0].to_pydatetime(),
             end=bars.index[-1].to_pydatetime(),
-            params=_crypto_config_params(config),
+            params=params,
+            settings=_crypto_config_params(config),
         )
 
     def _make_gate_broker(
@@ -3011,6 +3032,9 @@ def _to_risk_positions(
             )
         )
     return tuple(risk_positions)
+
+
+_FUNDING_SIZING = ("start_equity", "allocation_pct")
 
 
 def _crypto_config_params(config: CryptoBacktestConfig) -> dict[str, float]:

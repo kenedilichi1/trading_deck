@@ -1,10 +1,14 @@
 """The honesty report: what the recorded trials say about how much of a strategy's best
 result could be luck (research.domain.honesty has the formulas).
 
-A trial family is a strategy name. Every recorded trial of the family counts toward N, even
-one without returns: it was still a try. Only trials with enough returns to estimate a
-Sharpe ratio feed the spread of Sharpe ratios and the best-Sharpe pick. This is evidence for
-the owner; nothing here gates a promotion.
+A trial family is a strategy name. A trial is what was varied (spec content, parameters,
+symbol, timeframe), so re-running it or running it as a baseline is the same trial.
+
+What counts as a try (N): every trial of the family that has a return series, however short.
+A run that left no returns (nothing to score) is listed as an `unscored_run` and does not
+count toward N, so it can neither inflate nor hide the deflation. Only trials with at least
+MIN_OBSERVATIONS returns and some variation feed the spread of Sharpe ratios and the
+best-Sharpe pick. This is evidence for the owner; nothing here gates a promotion.
 """
 
 import math
@@ -28,8 +32,9 @@ _NOT_ENOUGH = "Not enough trials or observations to judge yet"
 
 class FamilyHonesty(Record):
     strategy: str
-    trials: int  # every distinct recorded try, judgeable or not
+    trials: int  # N: distinct tries that have returns, judgeable or not
     usable_trials: int  # tries with enough returns to estimate a Sharpe ratio
+    unscored_runs: int  # recorded runs with no returns: not counted in `trials`
     best_sharpe: float | None  # annualised, of the best usable trial
     best_trial: str | None  # where it was run, e.g. "EURUSD H1 (backtest)"
     best_n_obs: int | None
@@ -48,6 +53,10 @@ def family_reports(trials: Sequence[Trial]) -> list[FamilyHonesty]:
     return [_report(name, list(families[name].values())) for name in sorted(families)]
 
 
+def _scored(trial: Trial) -> bool:
+    return trial.n_obs is not None
+
+
 def _usable(trial: Trial) -> bool:
     return (
         trial.n_obs is not None
@@ -59,12 +68,14 @@ def _usable(trial: Trial) -> bool:
     )
 
 
-def _report(strategy: str, trials: list[Trial]) -> FamilyHonesty:
+def _report(strategy: str, every_run: list[Trial]) -> FamilyHonesty:
+    trials = [t for t in every_run if _scored(t)]
     usable = [t for t in trials if _usable(t)]
     pbo, pbo_variants, pbo_note = _pbo(trials)
     base = {
         "strategy": strategy,
         "trials": len(trials),
+        "unscored_runs": len(every_run) - len(trials),
         "usable_trials": len(usable),
         "pbo": pbo,
         "pbo_variants": pbo_variants,
@@ -77,7 +88,7 @@ def _report(strategy: str, trials: list[Trial]) -> FamilyHonesty:
             best_trial=None,
             best_n_obs=None,
             dsr=None,
-            verdict=f"{_NOT_ENOUGH}: {len(trials)} recorded, none has {MIN_OBSERVATIONS}"
+            verdict=f"{_NOT_ENOUGH}: {len(trials)} counted, none has {MIN_OBSERVATIONS}"
             " or more periods of returns.",
         )
     best = max(usable, key=lambda t: annualised_sharpe(t) or -math.inf)
@@ -85,7 +96,7 @@ def _report(strategy: str, trials: list[Trial]) -> FamilyHonesty:
     assert best_sharpe is not None and best.sharpe is not None
     shown = {
         "best_sharpe": best_sharpe,
-        "best_trial": f"{best.symbol} {best.timeframe} ({best.kind})",
+        "best_trial": f"{best.symbol} {best.timeframe} ({', '.join(best.kinds)})",
         "best_n_obs": best.n_obs,
     }
     if len(trials) > 1 and len(usable) < 2:
@@ -144,19 +155,22 @@ def _verdict(
 
 
 def _pbo(trials: list[Trial]) -> tuple[float | None, int | None, str | None]:
-    """PBO over the largest group of trials whose returns share one index of dates."""
-    groups: dict[str, list[Trial]] = defaultdict(list)
+    """PBO over the largest group of distinct trials whose returns share one index of dates.
+    A trial whose returns equal another's (or are a scaled copy of them) is the same variant
+    and counted once."""
+    groups: dict[str, dict[str, Trial]] = defaultdict(dict)
     for trial in trials:
         if trial.returns is not None and trial.returns_key is not None:
-            groups[trial.returns_key].append(trial)
+            groups[trial.returns_key].setdefault(trial.returns_signature or trial.trial_id, trial)
     if not groups:
         return None, None, "PBO needs 2 or more variants with stored returns; none here."
-    group = max(groups.values(), key=len)
+    group = list(max(groups.values(), key=len).values())
     if len(group) < 2:
         return (
             None,
             None,
-            "PBO needs 2 or more variants on the same return dates; no two here share them.",
+            "PBO needs 2 or more distinct variants on the same return dates;"
+            " no two here are distinct and share them.",
         )
     matrix = np.column_stack([np.asarray(t.returns, dtype=np.float64) for t in group])
     if matrix.shape[0] < 2 * DEFAULT_BLOCKS:

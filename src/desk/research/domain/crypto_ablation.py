@@ -6,7 +6,7 @@
   on the provided out-of-sample bar slice, net of costs.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,6 +17,7 @@ from desk.market_data.domain.funding import FundingRate
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, Instrument
 from desk.research.domain.crypto_backtest import (
     CryptoBacktestConfig,
+    CryptoBacktestResult,
     CryptoCostModel,
     run_crypto_backtest,
 )
@@ -232,8 +233,10 @@ def run_ablation_study(
     config: CryptoBacktestConfig | None = None,
     funding_rates: Sequence[FundingRate] = (),
     registry: Mapping[str, BlockDefinition] = BLOCKS,
+    on_variant: Callable[[str, CryptoBacktestResult], None] | None = None,
 ) -> AblationReport:
-    """Evaluate the full strategy vs dropping each filter one at a time, net of costs."""
+    """Evaluate the full strategy vs dropping each filter one at a time, net of costs.
+    `on_variant` is given each reduced strategy's block name and full backtest result."""
     if bars.empty:
         raise ValueError("no bars for ablation study")
     if instrument.market_kind == "fx":
@@ -272,6 +275,8 @@ def run_ablation_study(
         without_res = run_crypto_backtest(
             reduced_strategy, bars, instrument, cfg, funding_rates=funding_rates
         )
+        if on_variant is not None:
+            on_variant(block_name, without_res)
         without_ret = without_res.metrics.return_pct
         without_dd = without_res.metrics.max_drawdown_pct
         without_trades = without_res.metrics.trades

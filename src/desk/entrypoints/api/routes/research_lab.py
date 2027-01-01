@@ -72,13 +72,23 @@ def research_lab_router(
         strategy: Annotated[str | None, Query()] = None,
     ) -> ResearchHonestyResponse:
         trials = [] if trial_store is None else trial_store.all()
-        families = family_reports(trials)
         if strategy is not None:
-            families = [f for f in families if f.strategy == strategy.strip()]
+            name = strategy.strip()
+            shown = [t for t in trials if t.strategy == name]
+        else:
+            name, shown = None, trials
+        families = family_reports(shown)
+        if not trials:
+            note = _NO_TRIALS_NOTE
+        elif not shown:
+            note = (
+                f"No runs recorded for '{name}'. Other strategies have runs; pick one of those"
+                " or run a backtest of this one."
+            )
+        else:
+            note = _HONESTY_NOTE
         return ResearchHonestyResponse(
-            families=tuple(families),
-            trials_recorded=len(trials),
-            note=_HONESTY_NOTE if trials else _NO_TRIALS_NOTE,
+            families=tuple(families), trials_recorded=len(shown), note=note
         )
 
     @router.get("/api/research/stress")

@@ -147,3 +147,26 @@ def test_pbo_needs_two_variants_an_even_block_count_and_enough_rows() -> None:
         probability_of_backtest_overfitting(_noise(100, 3, 0), n_blocks=5)
     with pytest.raises(ValueError, match="rows"):
         probability_of_backtest_overfitting(_noise(10, 3, 0), n_blocks=16)
+
+
+def test_a_rank_exactly_at_the_median_counts_the_le_boundary() -> None:
+    # The <= boundary. Two identical columns: the in-sample best (the first) ties with the
+    # other out of sample,
+    # its rank is 1.5 of 2, w = 1.5 / 3 = 0.5, and w <= 0.5 counts. The paper's convention
+    # makes a tie at the median "not better than the median"; research.application.honesty
+    # therefore drops duplicate variants before calling this.
+    column = _noise(800, 1, seed=9)
+    result = probability_of_backtest_overfitting(np.hstack([column, column]), n_blocks=8)
+    assert result.pbo == 1.0
+
+
+def test_rows_beyond_a_whole_number_of_blocks_are_ignored_from_the_end() -> None:
+    base = _noise(800, 5, seed=2)
+    extra = np.vstack([base, np.full((7, 5), 1e6)])  # 7 trailing rows that would dominate
+    assert probability_of_backtest_overfitting(extra, 8) == probability_of_backtest_overfitting(
+        base, 8
+    )
+    shifted = np.vstack([np.full((7, 5), 1e6), base])  # the same rows at the front do count
+    assert probability_of_backtest_overfitting(shifted, 8) != probability_of_backtest_overfitting(
+        base, 8
+    )

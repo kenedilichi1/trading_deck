@@ -15,6 +15,9 @@ from desk.entrypoints.runners.research import (
     Skipped,
     validate_specs,
 )
+from desk.research.application.honesty import family_reports
+from desk.research.application.trials import TrialRecorder
+from desk.research.domain.trial import Trial
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.policy_file import RiskPolicyError
 from desk.shared.infrastructure.paths import REPO_ROOT
@@ -123,3 +126,60 @@ def test_validate_with_bars_runs_the_consistency_checks_and_a_leak_makes_a_file_
     assert not by_name["leaky"].ok
     assert any("future data" in e for e in by_name["leaky"].errors)
     assert by_name["clean"].ok and len(by_name["clean"].checks) == 2
+
+
+# --- trials recorded through the runner ---------------------------------------------------
+
+
+class _MemoryTrials:
+    def __init__(self) -> None:
+        self.by_id: dict[str, Trial] = {}
+
+    def record(self, trial: Trial) -> bool:
+        previous = self.by_id.get(trial.trial_id)
+        kinds = tuple(dict.fromkeys((*(previous.kinds if previous else ()), *trial.kinds)))
+        self.by_id[trial.trial_id] = trial.model_copy(update={"kinds": kinds})
+        return previous is None
+
+    def all(self) -> list[Trial]:
+        return list(self.by_id.values())
+
+
+def _recording_runner(root: Path, store: _MemoryTrials, reports: str = "reports") -> BacktestRunner:
+    return BacktestRunner(
+        registry_factory=lambda: FAKE_REGISTRY,
+        store_factory=full_store,
+        strategies_root=root / "strategies",
+        reports_dir=root / reports,
+        clock=lambda: NOW,
+        data_source="test",
+        policy_loader=lambda: policy(),
+        trials=TrialRecorder(store, lambda: NOW),
+    )
+
+
+def test_the_baselines_run_for_a_comparison_are_recorded_through_the_runner(root: Path) -> None:
+    store = _MemoryTrials()
+    spec = write_spec(root / "strategies" / "inbox" / "mine.yaml", name="mine")
+    outcome = _recording_runner(root, store).run(spec, baselines=False)
+    assert not outcome.failed
+    by_name = {t.strategy: t for t in store.all()}
+    assert by_name["mine"].kinds == ("backtest",)
+    compared = [t for t in store.all() if t.strategy != "mine"]
+    assert compared, "the comparison baselines were not recorded"
+    assert all(t.kinds == ("baseline",) for t in compared)
+    assert "ema_crossover" in by_name
+
+
+def test_a_baseline_backtested_both_ways_is_one_try_with_no_bogus_pbo(root: Path) -> None:
+    store = _MemoryTrials()
+    baseline = root / "strategies" / "baselines" / "ema_crossover.yaml"
+    first = _recording_runner(root, store, "reports-a")
+    assert not first.run(baseline, baselines=False, pair="EURUSD").failed
+    second = _recording_runner(root, store, "reports-b")
+    assert not second.run(None, baselines=True, pair="EURUSD").failed
+    (report,) = [r for r in family_reports(store.all()) if r.strategy == "ema_crossover"]
+    assert report.trials == 1
+    assert report.pbo is None  # one distinct variant: no 100% from comparing a run with itself
+    (trial,) = [t for t in store.all() if t.strategy == "ema_crossover"]
+    assert set(trial.kinds) == {"backtest", "baseline"}

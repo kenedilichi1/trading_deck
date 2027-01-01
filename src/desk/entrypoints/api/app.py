@@ -120,6 +120,7 @@ from desk.shared.infrastructure.database import connect
 from desk.shared.infrastructure.paths import REPO_ROOT
 from desk.strategies.domain.blocks.base import BlockDefinition
 from desk.strategies.domain.blocks.registry import BLOCKS
+from desk.strategies.infrastructure.check_results_file import JsonCheckResults
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.infrastructure.gateio_broker import GateBroker, GateCredentials
 
@@ -710,7 +711,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     )
     _install_job_routers(app, cfg, write, audit_path)
     app.include_router(
-        strategies_router(cfg.registry_factory, cfg.strategies_root, cfg.reports_dir)
+        strategies_router(
+            cfg.registry_factory,
+            cfg.strategies_root,
+            cfg.reports_dir,
+            JsonCheckResults(cfg.runtime_dir / "validation_checks.json"),
+        )
     )
     app.include_router(preferences_router(cfg.runtime_dir / "preferences.json", write))
     app.include_router(reports_router(cfg.reports_dir))

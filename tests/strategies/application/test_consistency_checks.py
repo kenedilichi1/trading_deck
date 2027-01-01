@@ -2,10 +2,11 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.bars import empty_bars
@@ -104,3 +105,67 @@ def test_check_statuses_reach_the_report_as_errors_and_warnings() -> None:
     assert not failed.ok and failed.errors == ("warmup check failed: too short",)
     skipped = replace(base, checks=(ConsistencyCheck("warmup", "skipped", "no bars"),))
     assert skipped.ok and skipped.errors == () and skipped.warnings == ()
+
+
+def test_a_bar_file_that_cannot_be_read_is_skipped_with_a_hint_and_the_next_pair_is_tried() -> None:
+    bars = random_walk_bars(3000, seed=3, volatility=0.0010, freq="4h")
+
+    class Flaky(Store):
+        def read(
+            self,
+            symbol: str,
+            timeframe: Timeframe,
+            start: datetime | None = None,
+            end: datetime | None = None,
+        ) -> pd.DataFrame:
+            if symbol == "EURUSD":
+                raise OSError("corrupt parquet file")
+            return super().read(symbol, timeframe)
+
+    report = _report("ema_crossover")
+    spec = report.report.spec
+    assert spec is not None
+    two = replace(
+        report,
+        report=replace(report.report, spec=spec.model_copy(update={"pairs": ("EURUSD", "GBPUSD")})),
+    )
+    checked = with_consistency_checks(two, Flaky({("GBPUSD", Timeframe.H4): bars}), BLOCKS)
+    assert checked.checked_on is not None and "GBPUSD H4" in checked.checked_on
+
+    only_bad = with_consistency_checks(report, Flaky({}), BLOCKS)
+    assert [c.status for c in only_bad.checks] == ["skipped", "skipped"]
+    assert "EURUSD" in only_bad.checks[0].summary and "Market data" in only_bad.checks[0].summary
+    assert only_bad.ok
+
+
+def test_the_result_records_when_the_checks_ran_and_passes_the_checkpoint_on() -> None:
+    bars = random_walk_bars(3000, seed=3, volatility=0.0010, freq="4h")
+    when = datetime(2025, 5, 6, tzinfo=UTC)
+    beats = []
+    checked = with_consistency_checks(
+        _report("ema_crossover"),
+        Store({("EURUSD", Timeframe.H4): bars}),
+        BLOCKS,
+        now=when,
+        checkpoint=lambda: beats.append(1),
+    )
+    assert checked.checked_at == when and len(beats) > 20
+    skipped = with_consistency_checks(_report("ema_crossover"), Store({}), BLOCKS, now=when)
+    assert skipped.checked_at is None  # nothing ran
+
+
+def test_a_cancel_raised_by_the_checkpoint_is_not_swallowed_as_a_crashed_strategy() -> None:
+    class Cancel(Exception):
+        pass
+
+    def checkpoint() -> None:
+        raise Cancel
+
+    bars = random_walk_bars(3000, seed=3, volatility=0.0010, freq="4h")
+    with pytest.raises(Cancel):
+        with_consistency_checks(
+            _report("ema_crossover"),
+            Store({("EURUSD", Timeframe.H4): bars}),
+            BLOCKS,
+            checkpoint=checkpoint,
+        )

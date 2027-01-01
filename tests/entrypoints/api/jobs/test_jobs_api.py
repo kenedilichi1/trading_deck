@@ -257,10 +257,56 @@ def test_a_backtest_job_records_a_trial(wired: Wired, runtime: Runtime) -> None:
     assert len(lines) == 1
     trial = json.loads(lines[0])
     assert trial["strategy"] == "london_breakout" and trial["symbol"] == "EURUSD"
-    assert trial["kind"] == "backtest" and trial["data_hash"]
+    assert trial["kinds"] == ["backtest"] and trial["data_hash"]
 
 
 def test_a_backtest_without_data_fails_with_the_problem(wired: Wired) -> None:
     job = wired.run("backtest", {"spec": "strategies/baselines/london_breakout.yaml"})
     assert job["status"] == "failed" and job["result"]["runs"] == []
     assert job["result"]["problems"] and job["error"]
+
+
+def test_the_last_check_results_are_served_by_the_strategies_list_and_go_stale_on_edit(
+    wired: Wired,
+) -> None:
+    def entry() -> dict[str, Any]:
+        strategies = wired.client.get("/api/strategies").json()["strategies"]
+        found: dict[str, Any] = next(s for s in strategies if s["name"] == "ema_crossover")
+        return found
+
+    assert entry()["checks"] == [] and entry()["checked_at"] is None  # nothing run yet
+
+    ParquetBarStore(wired.strategies.parent / "data").write(
+        "EURUSD", Timeframe.H4, random_walk_bars(3000, seed=3, volatility=0.0010, freq="4h")
+    )
+    job = wired.run("strategy_validate", {})
+    (ran,) = [f for f in job["result"]["files"] if f["name"] == "ema_crossover"]
+    assert ran["checked_at"] is not None and [c["name"] for c in ran["checks"]] == [
+        "lookahead",
+        "warmup",
+    ]
+
+    served = entry()  # a GET: it runs nothing, it returns what the job stored
+    assert [c["name"] for c in served["checks"]] == ["lookahead", "warmup"]
+    assert served["checked_on"] == ran["checked_on"] and "EURUSD H4" in served["checked_on"]
+    assert served["checked_at"] == ran["checked_at"] and served["checks_stale"] is False
+
+    spec = wired.strategies / "baselines" / "ema_crossover.yaml"
+    spec.write_text(spec.read_text().replace("Classic EMA", "Edited EMA"))
+    stale = entry()
+    assert stale["checks_stale"] is True and stale["checks"] == served["checks"]
+
+
+def test_a_validate_job_without_bars_keeps_the_last_real_results(wired: Wired) -> None:
+    bars = ParquetBarStore(wired.strategies.parent / "data")
+    bars.write("EURUSD", Timeframe.H4, random_walk_bars(3000, seed=3, volatility=0.001, freq="4h"))
+    wired.run("strategy_validate", {"paths": ["strategies/baselines/ema_crossover.yaml"]})
+    import shutil
+
+    shutil.rmtree(wired.strategies.parent / "data" / "bars")  # the files are gone
+    job = wired.run("strategy_validate", {"paths": ["strategies/baselines/ema_crossover.yaml"]})
+    assert [c["status"] for c in job["result"]["files"][0]["checks"]] == ["skipped", "skipped"]
+    strategies = wired.client.get("/api/strategies").json()["strategies"]
+    kept = next(s for s in strategies if s["name"] == "ema_crossover")
+    assert [c["name"] for c in kept["checks"]] == ["lookahead", "warmup"]
+    assert kept["checks"][0]["status"] in ("pass", "warn")
