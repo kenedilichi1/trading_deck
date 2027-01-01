@@ -57,7 +57,7 @@ from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
-from desk.entrypoints.runners.network import is_network_error
+from desk.entrypoints.runners.network import ExchangeUnreachable, is_network_error
 from desk.entrypoints.runners.progress import Cancelled, NetworkRunFailed, Reporter, RunFailed
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
@@ -93,6 +93,7 @@ from desk.operations.application.position_ownership import (
     has_loss_side_stop,
     ownership_skip_reason,
     position_owner_entry,
+    positions_missing_stop,
 )
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.operations.infrastructure.crypto_risk_book_store import (
@@ -152,6 +153,7 @@ from desk.trading.infrastructure.gateio_broker import (
     GateBroker,
     GateBrokerError,
     GateCredentials,
+    GateTransportError,
 )
 from desk.trading.infrastructure.spot_paper_broker import (
     SpotPaperBroker,
@@ -779,6 +781,66 @@ class DeskJobRunner:
             timeout=15.0,
         )
 
+    def _testnet_secrets(self) -> tuple[str, str]:
+        env = read_dotenv(self._env_path)
+        return (
+            env.get("GATE_TESTNET_API_KEY", "").strip(),
+            env.get("GATE_TESTNET_API_SECRET", "").strip(),
+        )
+
+    def open_positions_missing_stop(self) -> tuple[str, ...]:
+        """Read-only: the symbols of every open testnet futures position with no stop on its
+        losing side, whether or not a lane covers the symbol. Raises when the keys are missing
+        or the query fails (the caller treats that as a failed check, never as all clear)."""
+        api_key, api_secret = self._testnet_secrets()
+        if not api_key or not api_secret:
+            raise RuntimeError(
+                "Set GATE_TESTNET_API_KEY and GATE_TESTNET_API_SECRET in .env "
+                "to check the open testnet positions."
+            )
+        broker = self._make_gate_broker(
+            GateCredentials(api_key=api_key, api_secret=api_secret),
+            lambda: flag_engaged(self._crypto_flag) or flag_engaged(self._global_flag()),
+        )
+        if broker.account_mode == "live":
+            raise RuntimeError("The position stop check refuses live mode")
+        try:
+            return positions_missing_stop(broker.open_positions("linear"))
+        except GateTransportError as exc:
+            raise ExchangeUnreachable(scrub_credentials(str(exc), api_secret, api_key)) from exc
+        except GateBrokerError as exc:
+            raise GateBrokerError(scrub_credentials(str(exc), api_secret, api_key)) from exc
+
+    def engage_crypto_kill_switch(self, reason: str, when: datetime) -> None:
+        """Engage the crypto kill switch (flag file) and alert the owner; a no-op when it is
+        already engaged. The same path the run step uses."""
+        api_key, api_secret = self._testnet_secrets()
+        self._engage_crypto_flag(reason, when, api_secret, api_key)
+
+    def _engage_crypto_flag(
+        self, reason: str, when: datetime, api_secret: str, api_key: str
+    ) -> None:
+        clean = scrub_credentials(reason, api_secret, api_key)
+        try:
+            written = write_flag(self._crypto_flag, clean, when)
+        except Exception as exc:
+            self._announce_kill_failed(clean, scrub_credentials(str(exc), api_secret, api_key))
+            raise
+        if written:  # False: it was already engaged
+            self._announce_kill(clean)
+
+    def _announce_kill_failed(self, reason: str, error: str) -> None:
+        """Tell the owner the kill switch was needed but could NOT be engaged."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.notify(
+                f"The crypto kill switch could not be engaged ({error}); it was needed: "
+                f"{reason}. Check the open positions and use Safety → Flatten now."
+            )
+        except Exception:
+            log.exception("could not send the owner alert")
+
     def _announce_kill(self, reason: str) -> None:
         """Tell the owner the desk engaged the crypto kill switch. Never affects the run."""
         if self._notifier is None:
@@ -883,9 +945,7 @@ class DeskJobRunner:
             return crypto_kill_check() or global_kill_check()
 
         def engage_crypto_kill(reason: str, when: datetime) -> None:
-            clean = scrub_credentials(reason, api_secret, api_key)
-            if write_flag(self._crypto_flag, clean, when):  # False: it was already engaged
-                self._announce_kill(clean)
+            self._engage_crypto_flag(reason, when, api_secret, api_key)
 
         reporter.log(f"loading {p.bars_source} {p.symbol} {tf} bars for {spec.name}")
         reporter.checkpoint()
@@ -1785,6 +1845,9 @@ class DeskJobRunner:
                 reasons=reasons,
                 kill_switch_triggered=(
                     exec_outcome.kill_switch_triggered if exec_outcome is not None else False
+                ),
+                kill_engage_failed=(
+                    exec_outcome is not None and exec_outcome.kill_engage_error is not None
                 ),
             ),
             None,

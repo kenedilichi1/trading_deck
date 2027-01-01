@@ -11,6 +11,7 @@ from desk.operations.application.position_ownership import (
 )
 from desk.risk.domain.crypto_policy import CryptoOpenPosition
 from desk.shared.domain.primitives import Side
+from desk.trading.application.crypto_ports import CryptoOpenPosition as BrokerPosition
 
 T0 = datetime(2026, 3, 20, 8, 0, tzinfo=UTC)
 TESTNET: tuple[CryptoDecisionOutcome, ...] = ("filled",)
@@ -139,3 +140,28 @@ def test_a_position_with_an_unknown_owner_counts_for_nobody() -> None:
     positions = [open_position("BTCUSDT", "30")]
     assert strategy_open_risk(positions, {"BTCUSDT": None}, "a") == Decimal(0)
     assert strategy_open_risk(positions, {}, "a") == Decimal(0)
+
+
+def _pos(symbol: str, side: Side, stop: str | None, avg: str = "100") -> BrokerPosition:
+    return BrokerPosition(
+        symbol=symbol,
+        side=side,
+        qty=Decimal("1"),
+        avg_price=Decimal(avg),
+        stop_loss=None if stop is None else Decimal(stop),
+        unrealised_pnl=Decimal(0),
+    )
+
+
+def test_positions_missing_stop_names_every_unprotected_symbol_once() -> None:
+    from desk.operations.application.position_ownership import positions_missing_stop
+
+    positions = (
+        _pos("BTCUSDT", Side.BUY, "90"),  # protected long
+        _pos("SOLUSDT", Side.BUY, None),  # no stop
+        _pos("XRPUSDT", Side.SELL, "90"),  # a short stop below entry is on the wrong side
+        _pos("ETHUSDT", Side.SELL, "110"),  # protected short
+        _pos("DOGEUSDT", Side.BUY, "100"),  # stop at the entry is not a loss-side stop
+    )
+    assert positions_missing_stop(positions) == ("SOLUSDT", "XRPUSDT", "DOGEUSDT")
+    assert positions_missing_stop(()) == ()

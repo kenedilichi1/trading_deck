@@ -136,6 +136,7 @@ def test_allowed_pairs_rejects_fx_unknown_and_empty(pairs: list[str]) -> None:
 def test_allowed_pairs_accepts_all_known_crypto_instruments() -> None:
     raw = valid_raw_policy()
     raw["allowed_pairs"] = sorted(CRYPTO_INSTRUMENTS)
+    raw["exposure"]["correlated_groups"] = {"all": sorted(CRYPTO_INSTRUMENTS)}
     policy = CryptoRiskPolicy.model_validate(raw)
     assert set(policy.allowed_pairs) == set(CRYPTO_INSTRUMENTS)
 
@@ -159,7 +160,7 @@ def test_allowed_pairs_accepts_all_known_crypto_instruments() -> None:
         ("loss_limits", "max_drawdown_pct", "15.5"),
         ("loss_limits", "daily_loss_pct", "NaN"),
         ("exposure", "max_open_positions", 0),
-        ("exposure", "max_open_positions", 3),
+        ("exposure", "max_open_positions", 9),
         ("exposure", "max_group_risk_pct", "0"),
         ("exposure", "max_group_risk_pct", "-1"),
     ],
@@ -1182,3 +1183,94 @@ def test_a_sleeve_is_judged_after_the_other_risk_rules() -> None:
     policy = _policy_with(strategy_sleeves={"max_open_risk_pct": "0.1"})
     verdict = _eval(policy, strategy_open_risk_usdt=Decimal(0), crypto_killed=True)
     assert verdict.reasons == ("crypto_kill_switch",)
+
+
+# ---- max_open_positions ceiling 8, and the group cap still bounds total risk ----
+
+_SIX = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT")
+
+
+def _wide_policy(max_open: int, group_pct: str = "3.0") -> CryptoRiskPolicy:
+    raw = valid_raw_policy()
+    raw["allowed_pairs"] = list(_SIX)
+    raw["exposure"] = {
+        "max_open_positions": max_open,
+        "max_group_risk_pct": group_pct,
+        "correlated_groups": {"all": list(_SIX)},
+    }
+    return CryptoRiskPolicy.model_validate(raw)
+
+
+def _held(symbols: tuple[str, ...], risk: str) -> tuple[CryptoOpenPosition, ...]:
+    return tuple(
+        CryptoOpenPosition(
+            symbol=sym, side=Side.BUY, qty=Decimal("0.01"), risk_amount=Decimal(risk)
+        )
+        for sym in symbols
+    )
+
+
+def test_max_open_positions_accepts_up_to_eight_and_rejects_nine() -> None:
+    assert _wide_policy(8).exposure.max_open_positions == 8
+    with pytest.raises(ValidationError):
+        _wide_policy(9)
+
+
+def test_a_seventh_position_is_refused_when_six_is_the_limit() -> None:
+    policy = _wide_policy(6)
+    book = make_book(open_positions=_held(_SIX, "10"))  # 6 held, small risk: only the count binds
+    verdict = _eval(policy=policy, book=book, symbol="BTCUSDT")
+    assert verdict.approved is False
+    assert any("max_open_positions (6)" in r for r in verdict.reasons)
+
+
+def test_a_sixth_position_is_approved_when_it_fits_the_count_and_the_group_cap() -> None:
+    policy = _wide_policy(6)
+    book = make_book(open_positions=_held(_SIX[:5], "50"))  # 250 of the 300 cap
+    verdict = _eval(policy=policy, book=book, symbol="ETHUSDT_SPOT")
+    assert verdict.approved is True
+
+
+def test_the_group_cap_refuses_below_the_position_limit() -> None:
+    policy = _wide_policy(6)
+    book = make_book(open_positions=_held(_SIX[:3], "100"))  # 300 = the 3% cap, only 3 held
+    verdict = _eval(policy=policy, book=book, symbol="SOLUSDT_SPOT")
+    assert verdict.approved is False
+    assert any("correlated group risk cap" in r for r in verdict.reasons)
+
+
+def test_total_open_risk_never_exceeds_the_group_cap_when_filling_six_slots() -> None:
+    policy = _wide_policy(6)
+    held: tuple[CryptoOpenPosition, ...] = ()
+    for sym in _SIX:
+        verdict = _eval(policy=policy, book=make_book(open_positions=held), symbol=sym)
+        if not verdict.approved:
+            break
+        held += _held((sym,), "50")
+    total = sum((p.risk_amount for p in held), Decimal(0))
+    assert total <= Decimal("300")
+
+
+# ---- every allowed pair is in a correlated group (the group cap bounds total open risk) ----
+
+
+def test_an_allowed_pair_outside_every_correlated_group_is_rejected() -> None:
+    raw = valid_raw_policy()
+    raw["allowed_pairs"] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]  # SOLUSDT is in no group
+    with pytest.raises(ValidationError, match="SOLUSDT"):
+        CryptoRiskPolicy.model_validate(raw)
+
+
+def test_a_policy_with_no_groups_at_all_is_rejected() -> None:
+    raw = valid_raw_policy()
+    raw["exposure"]["correlated_groups"] = {}
+    with pytest.raises(ValidationError, match="correlated"):
+        CryptoRiskPolicy.model_validate(raw)
+
+
+def test_the_committed_config_still_loads() -> None:
+    from desk.risk.infrastructure.crypto_policy_file import load_crypto_risk_policy
+
+    policy = load_crypto_risk_policy()
+    grouped = {s for g in policy.exposure.correlated_groups.values() for s in g}
+    assert set(policy.allowed_pairs) <= grouped

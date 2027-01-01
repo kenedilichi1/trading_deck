@@ -38,6 +38,7 @@ from desk.trading.application.crypto_ports import (
     CryptoApiPermissions,
     CryptoCategory,
     CryptoOpenPosition,
+    CryptoOrderOutcomeUnknownError,
     CryptoOrderRequest,
     CryptoOrderResult,
     CryptoUnprotectedPositionError,
@@ -111,12 +112,22 @@ class GateBrokerError(RuntimeError):
     """Base error for Gate.io broker communication or payload failures."""
 
 
+class GateTransportError(GateBrokerError):
+    """A request whose outcome is unknown: timeout, connection loss, 5xx or an unreadable reply.
+    A write that fails this way may still have been applied by the exchange."""
+
+
 class GatePermissionError(GateBrokerError):
     """Raised when API key verification fails or unsafe permissions are detected."""
 
 
 class GateOrderRejected(GateBrokerError):
     """Raised when an order is blocked by safety rules or rejected by Gate.io."""
+
+
+class GateOrderOutcomeUnknown(GateBrokerError, CryptoOrderOutcomeUnknownError):
+    """Raised when an entry order may have filled but the reply was lost or unreadable.
+    Deliberately not a GateOrderRejected: nothing may treat it as a clean rejection."""
 
 
 class GateUnprotectedPositionError(GateOrderRejected, CryptoUnprotectedPositionError):
@@ -228,14 +239,19 @@ def _default_http_request(timeout: float) -> HttpRequest:
                 raise GateBrokerError(f"unsupported HTTP method {method!r}")
             if response.is_error:
                 detail = response.text.strip()[:300]
-                raise GateBrokerError(
-                    f"Gate.io HTTP {response.status_code} for {method} {url}: {detail}"
+                error_cls = (
+                    GateTransportError
+                    if response.status_code >= 500 or response.status_code == 408
+                    else GateBrokerError
                 )
+                raise error_cls(f"Gate.io HTTP {response.status_code} for {method} {url}: {detail}")
             return response.json()
         except GateBrokerError:
             raise
         except (httpx.HTTPError, ValueError) as exc:
-            raise GateBrokerError(f"Gate.io HTTP request failed for {method} {url}: {exc}") from exc
+            raise GateTransportError(
+                f"Gate.io HTTP request failed for {method} {url}: {exc}"
+            ) from exc
 
     return _request
 
@@ -367,12 +383,43 @@ def _extract_stop_trigger_prices(payload: Any, contract: str) -> list[Decimal]:
     return prices
 
 
-def _extract_active_stop_losses(payload: Any) -> dict[str, Decimal]:
-    """Parse `GET /futures/usdt/price_orders?status=open` into contract -> stop price."""
+def _loss_side_stop(side: Side, entry: Decimal, prices: list[Decimal]) -> Decimal | None:
+    """The trigger on the position's losing side (the tightest, nearest the entry). With none on
+    that side the first trigger is returned as is, so the wrong-side check downstream fails
+    closed."""
+    if not prices:
+        return None
+    loss_side = [p for p in prices if side.sign * (entry - p) > 0]
+    if not loss_side:
+        return prices[0]
+    return max(loss_side) if side is Side.BUY else min(loss_side)
+
+
+def _rollback_problem(resp: Any) -> str | None:
+    """Why a reduce-only close reply does not prove the position is closed, else None."""
+    if not isinstance(resp, dict):
+        return f"unreadable reply {resp!r}"
+    if "label" in resp:
+        return f"rejected {resp!r}"
+    raw_id = resp.get("id")
+    if raw_id is None or not str(raw_id).strip():
+        return f"no order id in {resp!r}"
+    try:
+        left = Decimal(str(resp.get("left")))
+    except InvalidOperation:
+        return f"no 'left' in {resp!r}"
+    if not left.is_finite() or left != 0:
+        return f"left={resp.get('left')!r}, not fully closed"
+    return None
+
+
+def _extract_active_stop_losses(payload: Any) -> dict[str, list[Decimal]]:
+    """Parse `GET /futures/usdt/price_orders?status=open` into contract -> every trigger price
+    (take-profits included; the caller picks the one on the position's loss side)."""
     if not isinstance(payload, list):
         raise GateBrokerError("/futures/usdt/price_orders: payload must be a JSON list")
 
-    stops: dict[str, Decimal] = {}
+    stops: dict[str, list[Decimal]] = {}
     for item in payload:
         if not isinstance(item, dict):
             raise GateBrokerError(f"/futures/usdt/price_orders: malformed order entry {item!r}")
@@ -390,7 +437,7 @@ def _extract_active_stop_losses(payload: Any) -> dict[str, Decimal]:
             continue
         price = _parse_decimal(raw_price, "trigger.price")
         if price > 0:
-            stops.setdefault(contract, price)
+            stops.setdefault(contract, []).append(price)
     return stops
 
 
@@ -587,7 +634,9 @@ class GateBroker:
                 Decimal(0) if raw_pnl in ("", None) else _parse_decimal(raw_pnl, "unrealised_pnl")
             )
 
-            stop_loss: Decimal | None = active_stops.get(raw_contract)
+            stop_loss: Decimal | None = _loss_side_stop(
+                side, avg_price, active_stops.get(raw_contract, [])
+            )
             if stop_loss is None:
                 raw_sl = item.get("stop_loss", item.get("stop_loss_price"))
                 if raw_sl not in ("", None):
@@ -748,16 +797,24 @@ class GateBroker:
             "tif": "ioc",
             "text": text,
         }
+        # A failure where the exchange may still have applied the order (timeout, transport
+        # error, 5xx, unreadable reply) is NOT a rejection: the caller must check for a fill.
         try:
             order_resp = self._signed_request("POST", "/futures/usdt/orders", order_body)
+        except GateTransportError as exc:
+            raise GateOrderOutcomeUnknown(f"/futures/usdt/orders failed: {exc}") from exc
         except GateBrokerError as exc:
             raise GateOrderRejected(f"/futures/usdt/orders failed: {exc}") from exc
+        except Exception as exc:
+            raise GateOrderOutcomeUnknown(f"/futures/usdt/orders failed: {exc!r}") from exc
 
-        if not isinstance(order_resp, dict) or "label" in order_resp:
+        if isinstance(order_resp, dict) and "label" in order_resp:
             raise GateOrderRejected(f"/futures/usdt/orders rejected: {order_resp!r}")
+        if not isinstance(order_resp, dict):
+            raise GateOrderOutcomeUnknown(f"/futures/usdt/orders: unreadable reply {order_resp!r}")
         raw_id = order_resp.get("id")
         if raw_id is None or not str(raw_id).strip():
-            raise GateOrderRejected("/futures/usdt/orders: missing or empty 'id'")
+            raise GateOrderOutcomeUnknown("/futures/usdt/orders: missing or empty 'id'")
         order_id = str(raw_id)
 
         # Rule 5: immediately submit mandatory exchange stop-loss trigger order (single-position).
@@ -799,23 +856,27 @@ class GateBroker:
                 "close": True,
                 "reduce_only": True,
             }
-            rollback_succeeded = True
-            rollback_status = "succeeded"
+            rollback_succeeded = False
+            rollback_status = "unverified"
             try:
                 rb_resp = self._signed_request("POST", "/futures/usdt/orders", close_body)
-                if isinstance(rb_resp, dict) and "label" in rb_resp:
-                    rollback_succeeded = False
-                    rollback_status = f"rejected ({rb_resp!r})"
+                problem = _rollback_problem(rb_resp)
+                if problem is None:
+                    rollback_succeeded = True
+                    rollback_status = "succeeded"
+                else:
+                    rollback_status = f"unverified ({problem})"
             except Exception as rb_exc:
-                rollback_succeeded = False
-                rollback_status = f"FAILED ({rb_exc})"
+                rollback_status = f"unverified (FAILED: {rb_exc})"
             err_msg = (
                 f"mandatory stop-loss trigger order failed for {contract} "
                 f"(entry order_id={order_id}): {sl_exc}; rollback={rollback_status}"
             )
             if not rollback_succeeded:
                 raise GateUnprotectedPositionError(err_msg) from sl_exc
-            raise GateOrderRejected(err_msg) from sl_exc
+            # The fill is confirmed and the close looks good: the caller must still re-check
+            # that the net position is back to where it was.
+            raise GateOrderOutcomeUnknown(err_msg) from sl_exc
 
         return CryptoOrderResult(
             order_id=order_id,

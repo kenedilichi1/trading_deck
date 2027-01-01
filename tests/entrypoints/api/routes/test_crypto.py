@@ -2958,6 +2958,24 @@ def test_crypto_run_step_testnet_executes_verifies_stop_and_journals_filled(
 def test_crypto_run_step_persists_risk_book_drawdown_and_engages_kill_switch(
     tmp_path: Path,
 ) -> None:
+    res2 = _drawdown_run_step(tmp_path)
+    assert res2["kill_engage_failed"] is False
+    assert (tmp_path / "runtime" / "KILL_CRYPTO").is_file()
+
+
+def test_a_kill_flag_write_failure_is_reported_on_the_run_step_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cannot_write(path: Path, reason: str, now: datetime) -> bool:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("desk.entrypoints.api.jobs.runner.write_flag", cannot_write)
+    res2 = _drawdown_run_step(tmp_path)
+    assert res2["kill_engage_failed"] is True and res2["kill_switch_triggered"] is True
+    assert not (tmp_path / "runtime" / "KILL_CRYPTO").exists()
+
+
+def _drawdown_run_step(tmp_path: Path) -> dict[str, Any]:
     """Blocking #1: peak equity persists across runs; 10,000 -> 8,000 breaches 15% max drawdown,
     blocks order, and engages runtime/KILL_CRYPTO."""
     strat_root = _write_breakout_strategy(tmp_path)
@@ -3046,7 +3064,8 @@ def test_crypto_run_step_persists_risk_book_drawdown_and_engages_kill_switch(
     assert res2["kill_switch_triggered"] is True
     assert any("max_drawdown" in r for r in res2["reasons"])
     assert orders_placed == []
-    assert (tmp_path / "runtime" / "KILL_CRYPTO").is_file()
+    result: dict[str, Any] = res2
+    return result
 
 
 def test_crypto_run_step_blocks_new_entry_when_same_symbol_position_already_open(
@@ -4918,7 +4937,16 @@ def _spot_policy(
         exposure=CryptoExposure(
             max_open_positions=2,
             max_group_risk_pct=Decimal("1.5"),
-            correlated_groups={"btc": ("BTCUSDT", "BTCUSDT_SPOT")},
+            correlated_groups={
+                "all": (
+                    "BTCUSDT",
+                    "ETHUSDT",
+                    "SOLUSDT",
+                    "BTCUSDT_SPOT",
+                    "ETHUSDT_SPOT",
+                    "SOLUSDT_SPOT",
+                )
+            },
         ),
         kill_switch=CryptoKillSwitch(
             flag_file=Path("runtime/KILL_CRYPTO"),

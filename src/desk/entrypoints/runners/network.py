@@ -66,3 +66,8 @@ def is_network_error(exc: BaseException) -> bool:
             return True
         current = current.__cause__
     return False
+
+
+class ExchangeUnreachable(RuntimeError):
+    """A read-only private-API query could not reach the exchange (transport failure or 5xx).
+    Unlike an order, nothing is left unverified by it, so callers may count it as an outage."""

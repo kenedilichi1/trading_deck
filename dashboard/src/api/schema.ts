@@ -2725,6 +2725,11 @@ export interface components {
             /** Halted */
             halted: boolean;
             /**
+             * Kill Engage Failed
+             * @default false
+             */
+            kill_engage_failed: boolean;
+            /**
              * Kill Switch Triggered
              * @default false
              */

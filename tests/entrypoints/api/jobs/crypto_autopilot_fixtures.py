@@ -45,6 +45,7 @@ def run_step_result(
     outcome: str | None = None,
     halted: bool = False,
     kill: bool = False,
+    kill_engage_failed: bool = False,
     halt_reason: str | None = None,
     reasons: list[str] | None = None,
     warming_up: bool = False,
@@ -68,6 +69,7 @@ def run_step_result(
         signal_found=outcome is not None,
         outcome=outcome,
         kill_switch_triggered=kill,
+        kill_engage_failed=kill_engage_failed,
     )
 
 
@@ -115,6 +117,9 @@ class FakeJobs:
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
+
+    def recent(self, limit: int = 50) -> list[Job]:
+        return list(self._jobs.values())[-limit:]
 
     def cancel(self, job_id: str) -> Job | None:
         self.cancelled.append(job_id)
@@ -200,8 +205,12 @@ class Rig:
         notifier: Notifier | None = None,
         job_timeout_seconds: float = 900.0,
         join_timeout_seconds: float = 10.0,
+        stop_check: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self.notifier = notifier
+        self.kills: list[tuple[str, datetime]] = []
+        self.stop_check_calls = 0
+        self._stop_check = stop_check or (lambda: ())
         self.desk: AutopilotDesk = desk
         self.clock = FakeClock()
         self.jobs = jobs or FakeJobs(handler)
@@ -240,7 +249,13 @@ class Rig:
             poll_seconds=0.001,
             use_thread=False,
             notifier=self.notifier,
+            stop_check=self._counted_stop_check,
+            engage_kill=lambda reason, when: self.kills.append((reason, when)),
         )
+
+    def _counted_stop_check(self) -> tuple[str, ...]:
+        self.stop_check_calls += 1
+        return self._stop_check()
 
     def _counted_preflight(self) -> PreflightOutcome:
         self.preflight_calls += 1

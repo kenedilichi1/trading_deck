@@ -60,7 +60,7 @@ class CryptoLossLimits(Record):
 
 
 class CryptoExposure(Record):
-    max_open_positions: int = Field(ge=1, le=2)
+    max_open_positions: int = Field(ge=1, le=8)
     max_group_risk_pct: Decimal = Field(gt=0, le=Decimal("100"), allow_inf_nan=False)
     correlated_groups: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
@@ -206,6 +206,19 @@ class CryptoRiskPolicy(Record):
         unknown = sorted(set(self.allowed_pairs) - set(CRYPTO_INSTRUMENTS))
         if unknown:
             raise ValueError(f"unknown or non-crypto pairs in allowed_pairs: {unknown}")
+        return self
+
+    @model_validator(mode="after")
+    def _every_pair_is_in_a_correlated_group(self) -> Self:
+        """The group risk cap only counts grouped symbols, so an ungrouped pair would escape
+        the cap that bounds total open risk."""
+        grouped = {s for members in self.exposure.correlated_groups.values() for s in members}
+        ungrouped = sorted(set(self.allowed_pairs) - grouped)
+        if ungrouped:
+            raise ValueError(
+                f"allowed_pairs not in any correlated_groups entry (the group risk cap would "
+                f"not bound them): {ungrouped}"
+            )
         return self
 
 

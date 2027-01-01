@@ -670,6 +670,7 @@ export const cryptoRunStepDryRunResult: CryptoRunStepResult = {
   client_order_id: "dry-btc-1",
   reasons: ["within crypto risk limits"],
   kill_switch_triggered: false,
+  kill_engage_failed: false,
 };
 
 export const cryptoRunStepFilledResult: CryptoRunStepResult = {

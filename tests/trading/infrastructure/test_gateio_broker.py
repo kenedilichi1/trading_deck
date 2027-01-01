@@ -6,12 +6,14 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import (
     CryptoOpenPosition,
+    CryptoOrderOutcomeUnknownError,
     CryptoOrderRequest,
     CryptoUnprotectedPositionError,
 )
@@ -24,9 +26,12 @@ from desk.trading.infrastructure.gateio_broker import (
     GateBroker,
     GateBrokerError,
     GateCredentials,
+    GateOrderOutcomeUnknown,
     GateOrderRejected,
     GatePermissionError,
+    GateTransportError,
     GateUnprotectedPositionError,
+    _default_http_request,
     sign_gate_v4,
 )
 
@@ -574,7 +579,7 @@ def test_place_market_order_raises_plain_rejected_when_sl_fails_but_rollback_suc
         if url.endswith("/futures/usdt/price_orders"):
             raise GateBrokerError("price_orders failed")
         if url.endswith("/futures/usdt/orders") and len(calls) == 4:
-            return {"id": "close-456", "status": "finished"}
+            return {"id": "close-456", "status": "finished", "left": 0}
         raise AssertionError(f"unexpected call: {method} {url}")
 
     broker = GateBroker(
@@ -582,8 +587,10 @@ def test_place_market_order_raises_plain_rejected_when_sl_fails_but_rollback_suc
         http_request=fake_http,
         kill_switch_check=lambda: False,
     )
-    with pytest.raises(GateOrderRejected, match="rollback=succeeded") as exc_info:
+    # the fill is confirmed, so the caller must re-check the net position (never a plain reject)
+    with pytest.raises(GateOrderOutcomeUnknown, match="rollback=succeeded") as exc_info:
         broker.place_market_order(_valid_buy_request())
+    assert isinstance(exc_info.value, CryptoOrderOutcomeUnknownError)
     assert not isinstance(exc_info.value, GateUnprotectedPositionError)
 
 
@@ -1395,3 +1402,216 @@ def test_a_row_without_price_pnl_cannot_be_checked_and_is_not_flagged() -> None:
 
     assert close.price_pnl_usdt is None
     assert close.price_mapping_suspect is False
+
+
+# ---- entry order whose fate is unknown ----
+
+
+def _entry_fails_with(entry_result: Any) -> tuple[GateBroker, list[str]]:
+    urls: list[str] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del method, headers, data
+        urls.append(url)
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if isinstance(entry_result, Exception):
+            raise entry_result
+        return entry_result
+
+    broker = GateBroker(
+        credentials=_creds(), http_request=fake_http, kill_switch_check=lambda: False
+    )
+    return broker, urls
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        GateTransportError("Gate.io HTTP request failed: read timeout"),
+        GateTransportError("Gate.io HTTP 503 for POST: unavailable"),
+        httpx.ReadTimeout("timed out"),
+        ["garbled", "reply"],
+        {"no": "id"},
+    ],
+)
+def test_an_entry_with_an_unknown_fate_raises_outcome_unknown(failure: Any) -> None:
+    broker, urls = _entry_fails_with(failure)
+    with pytest.raises(CryptoOrderOutcomeUnknownError):
+        broker.place_market_order(_valid_buy_request())
+    assert not any(u.endswith("/price_orders") for u in urls)
+
+
+def test_a_clean_4xx_entry_rejection_stays_a_plain_rejection() -> None:
+    broker, _ = _entry_fails_with(GateBrokerError("Gate.io HTTP 400 for POST: bad size"))
+    with pytest.raises(GateOrderRejected) as exc_info:
+        broker.place_market_order(_valid_buy_request())
+    assert not isinstance(exc_info.value, CryptoOrderOutcomeUnknownError)
+    broker, _ = _entry_fails_with({"label": "INVALID_PARAM", "message": "x"})
+    with pytest.raises(GateOrderRejected) as exc_info2:
+        broker.place_market_order(_valid_buy_request())
+    assert not isinstance(exc_info2.value, CryptoOrderOutcomeUnknownError)
+
+
+class _Resp:
+    def __init__(self, status: int) -> None:
+        self.status_code = status
+        self.is_error = status >= 400
+        self.text = "body"
+
+    def json(self) -> Any:
+        return {"ok": True}
+
+
+@pytest.mark.parametrize(
+    ("status", "unknown"), [(500, True), (503, True), (408, True), (400, False)]
+)
+def test_default_http_classifies_server_errors_as_transport(
+    monkeypatch: pytest.MonkeyPatch, status: int, unknown: bool
+) -> None:
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _Resp(status))
+    request = _default_http_request(1.0)
+    with pytest.raises(GateBrokerError) as exc_info:
+        request("POST", "https://x/y", {}, {})
+    assert isinstance(exc_info.value, GateTransportError) is unknown
+
+
+def test_default_http_classifies_a_timeout_as_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*a: Any, **k: Any) -> Any:
+        raise httpx.ReadTimeout("t")
+
+    monkeypatch.setattr(httpx, "post", boom)
+    with pytest.raises(GateTransportError):
+        _default_http_request(1.0)("POST", "https://x/y", {}, {})
+
+
+# ---- the rollback close is verified (H1) ----
+
+
+def _stop_fails_then_rollback(rollback: Any, stop_error: Exception | None = None) -> GateBroker:
+    calls: list[str] = []
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        del headers, data
+        calls.append(url)
+        if url.endswith("/futures/usdt/accounts"):
+            return _valid_account_payload()
+        if url.endswith("/futures/usdt/price_orders"):
+            raise stop_error or GateTransportError("read timeout")
+        if url.endswith("/futures/usdt/orders"):
+            orders = [c for c in calls if c.endswith("/futures/usdt/orders")]
+            if len(orders) == 1:
+                return {"id": 111, "left": 0}
+            return rollback
+        raise AssertionError(url)
+
+    return GateBroker(credentials=_creds(), http_request=fake_http, kill_switch_check=lambda: False)
+
+
+@pytest.mark.parametrize(
+    "rollback",
+    [
+        {"id": 222, "left": 1},  # partial IOC: part of the position is still open
+        {"id": 222},  # no left: not proven closed
+        {"id": 222, "left": "0.5"},
+        None,  # JSON null
+        [],
+        {"left": 0},  # no order id
+        {"id": "", "left": 0},
+    ],
+)
+def test_an_unverified_rollback_close_is_an_unprotected_position(rollback: Any) -> None:
+    broker = _stop_fails_then_rollback(rollback)
+    with pytest.raises(GateUnprotectedPositionError, match="rollback=unverified"):
+        broker.place_market_order(_valid_buy_request())
+
+
+def test_a_verified_rollback_after_a_stop_timeout_is_still_an_unknown_outcome() -> None:
+    broker = _stop_fails_then_rollback({"id": 222, "left": 0})
+    with pytest.raises(GateOrderOutcomeUnknown, match="rollback=succeeded") as exc_info:
+        broker.place_market_order(_valid_buy_request())
+    assert "111" in str(exc_info.value)
+
+
+# ---- the default client on odd 200 bodies ----
+
+
+class _BodyResp:
+    status_code = 200
+    is_error = False
+    text = ""
+
+    def __init__(self, body: Any) -> None:
+        self._body = body
+
+    def json(self) -> Any:
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+@pytest.mark.parametrize("body", [ValueError("Expecting value"), ValueError("empty body")])
+def test_default_client_non_json_200_is_a_transport_error(
+    monkeypatch: pytest.MonkeyPatch, body: Exception
+) -> None:
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _BodyResp(body))
+    with pytest.raises(GateTransportError):
+        _default_http_request(1.0)("POST", "https://x/y", {}, {})
+
+
+def test_an_entry_reply_of_json_null_is_an_unknown_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def post(url: str, **kwargs: Any) -> Any:
+        return _BodyResp(None)
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _BodyResp(_valid_account_payload()))
+    broker = GateBroker(credentials=_creds(), kill_switch_check=lambda: False)
+    with pytest.raises(CryptoOrderOutcomeUnknownError):
+        broker.place_market_order(_valid_buy_request())
+
+
+# ---- the stop is picked on the position's loss side (L3) ----
+
+
+def test_a_take_profit_listed_first_does_not_hide_the_real_stop() -> None:
+    def order(oid: int, contract: str, price: str, rule: int) -> dict[str, Any]:
+        return {
+            "id": oid,
+            "initial": {"contract": contract, "reduce_only": True, "close": True},
+            "trigger": {"price": price, "rule": rule},
+        }
+
+    def fake_http(
+        method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
+    ) -> Any:
+        if url.endswith("/futures/usdt/positions"):
+            return [
+                {
+                    "contract": "BTC_USDT",
+                    "size": 100,
+                    "entry_price": "60000",
+                    "unrealised_pnl": "0",
+                },
+                {"contract": "ETH_USDT", "size": -10, "entry_price": "3000", "unrealised_pnl": "0"},
+            ]
+        if url.endswith("/futures/usdt/price_orders"):
+            return [
+                order(1, "BTC_USDT", "62000", 1),  # long take-profit first
+                order(2, "BTC_USDT", "59000", 2),  # the real stop
+                order(3, "ETH_USDT", "2800", 2),  # short take-profit first
+                order(4, "ETH_USDT", "3100", 1),  # the real stop
+            ]
+        raise AssertionError(url)
+
+    broker = GateBroker(
+        credentials=_creds(), http_request=fake_http, kill_switch_check=lambda: False
+    )
+    btc, eth = broker.open_positions("linear")
+    assert btc.stop_loss == Decimal("59000")
+    assert eth.stop_loss == Decimal("3100")

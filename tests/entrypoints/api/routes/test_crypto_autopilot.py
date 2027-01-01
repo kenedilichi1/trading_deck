@@ -82,7 +82,9 @@ def crypto_policy(mode: Literal["paper", "testnet", "live"] = "testnet") -> Cryp
     )
 
 
-def ok_http(method: str, url: str, headers: dict[str, str], data: Any) -> dict[str, Any]:
+def ok_http(method: str, url: str, headers: dict[str, str], data: Any) -> Any:
+    if url.endswith(("/futures/usdt/positions", "/futures/usdt/price_orders")):
+        return []  # no open positions
     return {
         "user": 1,
         "currency": "USDT",
