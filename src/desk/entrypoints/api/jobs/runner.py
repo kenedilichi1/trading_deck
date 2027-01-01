@@ -45,6 +45,8 @@ from desk.entrypoints.api.jobs.models import (
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.spec_views import spec_file_view
+from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
+from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
@@ -82,12 +84,14 @@ from desk.operations.application.position_ownership import (
     has_loss_side_stop,
     ownership_skip_reason,
     position_owner_entry,
+    strategy_open_risk,
 )
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.operations.infrastructure.crypto_risk_book_store import (
     CryptoRiskBookStoreError,
     JsonCryptoRiskBookStore,
 )
+from desk.operations.infrastructure.strategy_pause_store import JsonStrategyPauseStore
 from desk.research.domain.crypto_ablation import (
     run_ablation_study,
     run_random_entry_benchmark,
@@ -177,6 +181,7 @@ class DeskJobRunner:
         crypto_flag: Path | None = None,
         global_flag: Callable[[], Path] | None = None,
         env_path: Path = REPO_ROOT / ".env",
+        strategy_pauses: StrategyPauseService | None = None,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -195,6 +200,9 @@ class DeskJobRunner:
         self._crypto_flag = crypto_flag or (replays_dir.parent / "KILL_CRYPTO")
         self._global_flag = global_flag or (lambda: replays_dir.parent / "KILL")
         self._env_path = env_path
+        self._pauses = strategy_pauses or self._default_pauses(
+            clock=clock, policy_loader=crypto_policy_loader
+        )
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -210,6 +218,43 @@ class DeskJobRunner:
             replays_dir=replays_dir,
             policy_loader=policy_loader,
         )
+
+    def _default_pauses(
+        self, *, clock: Callable[[], datetime], policy_loader: Callable[[], CryptoRiskPolicy]
+    ) -> StrategyPauseService:
+        runtime_dir = self._crypto_journal_path.parent
+        ledger = CryptoLedgerService(
+            crypto_journal_path=self._crypto_journal_path,
+            runtime_dir=runtime_dir,
+            audit_path=runtime_dir / "audit.log",
+            clock=clock,
+            crypto_policy_loader=policy_loader,
+            gateio_factory=self._gateio_factory,
+            gateio_preflight_factory=self._gateio_broker_factory,
+            env_path=self._env_path,
+        )
+        return StrategyPauseService(
+            trades=ledger,
+            store=JsonStrategyPauseStore(runtime_dir / "crypto_strategy_pauses.json"),
+            clock=clock,
+            audit_path=runtime_dir / "audit.log",
+        )
+
+    def _pause_reason(
+        self,
+        desk: Literal["testnet", "spot_paper"],
+        strategy: str,
+        policy: CryptoRiskPolicy,
+        reporter: Reporter,
+        *secrets: str,
+    ) -> str | None:
+        """Why `strategy` may not open new positions on `desk` now (auto-pause), else None.
+        Evaluated once at the start of the run step; warnings (an incomplete ledger) are logged
+        and leave the last state standing."""
+        check = self._pauses.check(desk, strategy, policy)
+        for warning in check.warnings:
+            reporter.log(scrub_credentials(f"warning: {warning}", *secrets))
+        return (check.reason or "paused") if check.paused else None
 
     def check(self, request: JobRequest) -> None:
         """Every spec path must resolve inside strategies/ (SpecPathError is a ValueError)."""
@@ -831,6 +876,13 @@ class DeskJobRunner:
             raise RunFailed("Spot paper execution is for *_SPOT symbols only.")
         tf = spec.timeframe
         session = StrategySession(strategy, inst, tf, registry=registry)
+        # Auto-pause (reduce-only): a paused strategy still manages its open position but may
+        # not open a new one. A dry run places nothing, so it is not a desk and is not paused.
+        pause_reason: str | None = None
+        if p.execution_mode != "dry_run":
+            pause_reason = self._pause_reason(
+                p.execution_mode, spec.name, policy, reporter, api_secret, api_key
+            )
 
         def crypto_kill_check() -> bool:
             return flag_engaged(self._crypto_flag)
@@ -889,6 +941,7 @@ class DeskJobRunner:
                 engage_crypto_kill=engage_crypto_kill,
                 api_key=api_key,
                 api_secret=api_secret,
+                pause_reason=pause_reason,
             )
 
         broker_positions: tuple[BrokerOpenPosition, ...] = ()
@@ -966,6 +1019,21 @@ class DeskJobRunner:
         scrubbing_journal = _ScrubbingCryptoJournal(
             raw_journal, api_secret, api_key, execution_mode=p.execution_mode
         )
+        sleeve_open_risk: Decimal | None = None
+        if policy.strategy_sleeves is not None:
+            # The open risk of the positions this strategy owns (the newest opening fill names
+            # the owner); a position with no known owner counts for no strategy.
+            sleeve_outcomes: tuple[CryptoDecisionOutcome, ...] = (
+                ("filled",) if p.execution_mode == "testnet" else ("dry_run", "filled")
+            )
+            journal_rows = raw_journal.read_all()
+            owners: dict[str, str | None] = {}
+            for held in broker_positions:
+                opener = position_owner_entry(
+                    journal_rows, symbol=held.symbol, side=held.side, outcomes=sleeve_outcomes
+                )
+                owners[held.symbol] = opener.strategy if opener is not None else None
+            sleeve_open_risk = strategy_open_risk(risk_positions, owners, spec.name)
         executor = CryptoExecutor(
             policy=policy,
             broker=broker,
@@ -974,6 +1042,7 @@ class DeskJobRunner:
             engage_crypto_kill=engage_crypto_kill,
             journal=scrubbing_journal,
             clock=self._clock,
+            strategy_open_risk_usdt=sleeve_open_risk,
         )
         live_runner = CryptoLiveRunner(
             policy=policy,
@@ -1629,6 +1698,28 @@ class DeskJobRunner:
                     None,
                 )
 
+        if pause_reason is not None:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            return _paused_entry_outcome(
+                reporter=reporter,
+                journal=scrubbing_journal,
+                params=p,
+                spec_name=spec.name,
+                timeframe=tf,
+                closed_bars=closed_bars,
+                last_closed_bar_time=last_closed_bar_time,
+                equity_usdt=equity_dec,
+                now=now,
+                client_order_id=deterministic_cid,
+                side=decision.entry.side,
+                entry=entry_dec,
+                stop=stop_dec,
+                target=planned_target,
+                pause_reason=pause_reason,
+                halted=step_res.halted,
+                halt_reason=step_res.halt_reason,
+            )
+
         signal = CryptoSignal(
             strategy=spec.name,
             symbol=p.symbol,
@@ -1744,6 +1835,7 @@ class DeskJobRunner:
         engage_crypto_kill: Callable[[str, datetime], None],
         api_key: str,
         api_secret: str,
+        pause_reason: str | None = None,
     ) -> JobOutcome:
         p = request.params
         inst = CRYPTO_INSTRUMENTS[p.symbol]
@@ -2310,6 +2402,27 @@ class DeskJobRunner:
                 None,
             )
 
+        if pause_reason is not None:
+            return _paused_entry_outcome(
+                reporter=reporter,
+                journal=scrubbing_journal,
+                params=p,
+                spec_name=spec_name,
+                timeframe=tf,
+                closed_bars=closed_bars,
+                last_closed_bar_time=last_closed_bar_time,
+                equity_usdt=equity_dec,
+                now=now,
+                client_order_id=deterministic_cid,
+                side=Side.BUY,
+                entry=entry_dec,
+                stop=stop_dec,
+                target=target_dec,
+                pause_reason=pause_reason,
+                halted=False,
+                halt_reason=None,
+            )
+
         # Rule 3: Risk manager runs last and has final say
         limits = effective_crypto_limits(policy, book)
         verdict = evaluate_crypto_risk(
@@ -2327,6 +2440,11 @@ class DeskJobRunner:
             exit_fee_rate=per_side_fee,
             cash_cap_usdt=paper_snap.cash_usdt,
             min_quote_amount=min_quote_amount,
+            strategy_open_risk_usdt=strategy_open_risk(
+                risk_positions,
+                {pos.symbol: pos.strategy for pos in paper_snap.positions},
+                spec_name,
+            ),
         )
         if verdict.triggers_kill_switch:
             engage_crypto_kill("; ".join(verdict.reasons) or "crypto risk limit hit", now)
@@ -2645,6 +2763,87 @@ def _skip_behind_position_owner(
             signal_found=False,
             reasons=reasons,
             kill_switch_triggered=kill_engaged,
+        ),
+        None,
+    )
+
+
+def _paused_entry_outcome(
+    *,
+    reporter: Reporter,
+    journal: _ScrubbingCryptoJournal,
+    params: CryptoRunStepParams,
+    spec_name: str,
+    timeframe: Timeframe,
+    closed_bars: pd.DataFrame,
+    last_closed_bar_time: datetime,
+    equity_usdt: Decimal,
+    now: datetime,
+    client_order_id: str,
+    side: Side,
+    entry: Decimal,
+    stop: Decimal,
+    target: Decimal | None,
+    pause_reason: str,
+    halted: bool,
+    halt_reason: str | None,
+) -> JobOutcome:
+    """A paused strategy's entry signal: nothing is placed. Rule 10: one `rejected` row carries
+    the proposed entry and stop (and the planned target) so the shadow ledger can score what the
+    pause cost or saved. The journal writes one row per bar, so a re-run adds none."""
+    reasons = [f"strategy_paused: {pause_reason}"]
+    if halt_reason:
+        reasons.insert(0, halt_reason)
+    journal.record(
+        CryptoDecisionEntry(
+            time=now,
+            strategy=spec_name,
+            symbol=params.symbol,
+            side=side,
+            client_order_id=client_order_id,
+            outcome="rejected",
+            qty=Decimal(0),
+            entry_price=entry,
+            stop_loss=stop,
+            bull_case=(
+                f"{spec_name} {side.value} signal on {params.symbol} {timeframe} "
+                f"bar close {last_closed_bar_time.isoformat()}"
+            ),
+            take_profit=target,
+            bear_case=(
+                f"No entry placed: {spec_name} is auto-paused ({pause_reason}); only the "
+                "owner resumes it, from the dashboard"
+            ),
+            reasons=tuple(reasons),
+            kill_switch_triggered=halted,
+        )
+    )
+    reporter.log(
+        f"{spec_name} on {params.symbol} {timeframe} ({params.execution_mode}): "
+        f"auto-paused ({pause_reason}); no entry"
+    )
+    reporter.progress(1.0)
+    return JobOutcome(
+        CryptoRunStepResult(
+            strategy=spec_name,
+            symbol=params.symbol,
+            timeframe=str(timeframe),
+            execution_mode=params.execution_mode,
+            bars_source=params.bars_source,
+            bars_evaluated=len(closed_bars),
+            last_closed_bar_time=last_closed_bar_time,
+            equity_usdt=str(equity_usdt),
+            halted=halted,
+            halt_reason=halt_reason,
+            warming_up=False,
+            signal_found=True,
+            signal_side="buy" if side is Side.BUY else "sell",
+            outcome="rejected",
+            qty="0",
+            entry_price=str(entry),
+            stop_loss=str(stop),
+            client_order_id=client_order_id,
+            reasons=reasons,
         ),
         None,
     )

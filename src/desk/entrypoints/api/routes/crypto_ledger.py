@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
+from desk.entrypoints.runners.crypto_pauses import UNREADABLE, StrategyPauseService
 from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
 from desk.operations.domain.crypto_autopilot import AutopilotDesk
 from desk.operations.domain.reality_view import (
@@ -24,6 +25,7 @@ from desk.operations.domain.reality_view import (
     curve_model_text,
 )
 from desk.operations.domain.scorecard import StrategyScorecard, build_scorecards
+from desk.operations.domain.strategy_pause import StrategyPauseEntry
 from desk.operations.domain.trade_ledger import LedgerTrade, OpenTrade
 from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.shared.domain.primitives import Side
@@ -139,6 +141,9 @@ class ScorecardRowView(BaseModel):
     curve_trades_skipped: int
     curve_skipped: CurveSkippedView
     curve_stopped_at: datetime | None
+    paused: bool  # auto-paused: it manages its open position but opens nothing new
+    pause_reason: str | None
+    paused_at: datetime | None
 
 
 class ScorecardResponse(BaseModel):
@@ -218,9 +223,20 @@ def _skips_view(skips: CurveSkips) -> CurveSkippedView:
     return CurveSkippedView(**skips.model_dump())
 
 
-def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
+def _scorecard_view(
+    card: StrategyScorecard, states: dict[tuple[AutopilotDesk, str], StrategyPauseEntry] | None
+) -> ScorecardRowView:
     research = card.research_stats
     promotion = card.promotion_stats
+    reason: str | None
+    paused_at: datetime | None
+    if states is None:  # unreadable state: shown paused, as the run step treats it
+        paused, reason, paused_at = True, UNREADABLE, None
+    else:
+        entry = states.get((card.desk, card.strategy))
+        paused = entry is not None and entry.paused
+        reason = entry.reason if entry is not None and paused else None
+        paused_at = entry.paused_at if entry is not None and paused else None
     return ScorecardRowView(
         desk=card.desk,
         strategy=card.strategy,
@@ -255,6 +271,9 @@ def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
         curve_trades_skipped=card.curve.trades_skipped,
         curve_skipped=_skips_view(card.curve.skips),
         curve_stopped_at=card.curve.stopped_at,
+        paused=paused,
+        pause_reason=reason,
+        paused_at=paused_at,
     )
 
 
@@ -268,9 +287,11 @@ def crypto_ledger_router(
     gateio_factory: Callable[[], GatePublicMarketData],
     gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None,
     env_path: Path,
+    service: CryptoLedgerService | None = None,
+    pauses: StrategyPauseService | None = None,
 ) -> APIRouter:
     router = APIRouter()
-    service = CryptoLedgerService(
+    service = service or CryptoLedgerService(
         crypto_journal_path=crypto_journal_path,
         runtime_dir=runtime_dir,
         audit_path=audit_path,
@@ -324,13 +345,16 @@ def crypto_ledger_router(
         build = service.load(policy, warnings)
         trades = [t for t in build.trades if desk is None or t.desk == desk]
         cards = build_scorecards(service.price(trades, policy, rules, warnings), rules)
+        states = pauses.persisted() if pauses is not None else {}
+        if states is None:
+            warnings.append(f"Strategy pause state: {UNREADABLE}.")
         return ScorecardResponse(
             capital_usdt=float(rules.capital_usdt),
             promotion_fee_multiple=float(rules.min_fee_multiple),
             curve_model=curve_model_text(rules),
             unresolved=build.unresolved if desk in (None, "testnet") else 0,
             unpriced_trades=sum(c.unpriced_trades for c in cards),
-            rows=[_scorecard_view(c) for c in cards],
+            rows=[_scorecard_view(c, states) for c in cards],
             warnings=unique(warnings),
         )
 

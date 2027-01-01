@@ -37,6 +37,7 @@ from desk.entrypoints.api.routes.crypto import (
 )
 from desk.entrypoints.api.routes.crypto_autopilot import crypto_autopilot_router
 from desk.entrypoints.api.routes.crypto_ledger import crypto_ledger_router
+from desk.entrypoints.api.routes.crypto_pauses import crypto_pauses_router
 from desk.entrypoints.api.routes.crypto_shadow import crypto_shadow_router
 from desk.entrypoints.api.routes.day_review import day_review_router
 from desk.entrypoints.api.routes.intelligence import intelligence_router
@@ -55,6 +56,8 @@ from desk.entrypoints.api.security import (
     own_origins,
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
+from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
+from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import dukascopy_source
 from desk.journal.domain.decision import Outcome
 from desk.journal.infrastructure.read_models import (
@@ -77,7 +80,7 @@ from desk.market_data.infrastructure.read_models import (
     data_status,
     read_bars,
 )
-from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk
+from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk, desk_strategies
 from desk.operations.infrastructure.read_models import (
     EquityCurve,
     Overview,
@@ -88,6 +91,7 @@ from desk.operations.infrastructure.read_models import (
     overview,
     system_view,
 )
+from desk.operations.infrastructure.strategy_pause_store import JsonStrategyPauseStore
 from desk.research.domain.split import ResearchSplit
 from desk.research.infrastructure.report import REPORTS_DIR
 from desk.research.infrastructure.split_file import (
@@ -494,6 +498,26 @@ def _install_job_routers(
     global_flag: Callable[[], Path] = cfg.desk_flag or (lambda: cfg.runtime_dir / "KILL")
     crypto_flag = cfg.runtime_dir / "KILL_CRYPTO"
     crypto_journal_path = cfg.crypto_journal_path or (cfg.runtime_dir / "crypto_journal.jsonl")
+    gate_public = cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0))
+    ledger = CryptoLedgerService(
+        crypto_journal_path=crypto_journal_path,
+        runtime_dir=cfg.runtime_dir,
+        audit_path=audit_path,
+        clock=cfg.clock,
+        crypto_policy_loader=cfg.crypto_policy_loader,
+        gateio_factory=gate_public,
+        gateio_preflight_factory=cfg.gateio_preflight_factory,
+        env_path=cfg.env_path,
+    )
+    pauses = StrategyPauseService(
+        trades=ledger,
+        store=JsonStrategyPauseStore(cfg.runtime_dir / "crypto_strategy_pauses.json"),
+        clock=cfg.clock,
+        audit_path=audit_path,
+        known_strategies=lambda desk: tuple(
+            s.spec.removesuffix(".yaml") for s in desk_strategies(desk)
+        ),
+    )
     runner = cfg.job_runner or DeskJobRunner(
         strategies_root=cfg.strategies_root,
         data_root=cfg.data_root,
@@ -513,6 +537,7 @@ def _install_job_routers(
         crypto_flag=crypto_flag,
         global_flag=global_flag,
         env_path=cfg.env_path,
+        strategy_pauses=pauses,
     )
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
@@ -557,6 +582,17 @@ def _install_job_routers(
             gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
             gateio_preflight_factory=cfg.gateio_preflight_factory,
             env_path=cfg.env_path,
+            service=ledger,
+            pauses=pauses,
+        )
+    )
+    app.include_router(
+        crypto_pauses_router(
+            pauses=pauses,
+            crypto_policy_loader=cfg.crypto_policy_loader,
+            write=write,
+            audit_path=audit_path,
+            clock=cfg.clock,
         )
     )
 

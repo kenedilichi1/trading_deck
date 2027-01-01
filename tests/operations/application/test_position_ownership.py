@@ -7,7 +7,9 @@ from desk.operations.application.position_ownership import (
     latest_opening_entry,
     ownership_skip_reason,
     position_owner_entry,
+    strategy_open_risk,
 )
+from desk.risk.domain.crypto_policy import CryptoOpenPosition
 from desk.shared.domain.primitives import Side
 
 T0 = datetime(2026, 3, 20, 8, 0, tzinfo=UTC)
@@ -113,3 +115,27 @@ def test_has_loss_side_stop_needs_a_stop_on_the_losing_side_of_the_entry() -> No
     assert not has_loss_side_stop(Side.SELL, entry, Decimal("68000"))
     assert not has_loss_side_stop(Side.BUY, entry, Decimal("0"))
     assert not has_loss_side_stop(Side.BUY, entry, entry)
+
+
+def open_position(symbol: str, risk: str) -> CryptoOpenPosition:
+    return CryptoOpenPosition(
+        symbol=symbol, side=Side.BUY, qty=Decimal("0.1"), risk_amount=Decimal(risk)
+    )
+
+
+def test_strategy_open_risk_sums_only_the_positions_the_strategy_owns() -> None:
+    positions = [
+        open_position("BTCUSDT", "30"),
+        open_position("ETHUSDT", "12.5"),
+        open_position("SOLUSDT", "7"),
+    ]
+    owners = {"BTCUSDT": "a", "ETHUSDT": "a", "SOLUSDT": "b"}
+    assert strategy_open_risk(positions, owners, "a") == Decimal("42.5")
+    assert strategy_open_risk(positions, owners, "b") == Decimal("7")
+    assert strategy_open_risk(positions, owners, "c") == Decimal(0)
+
+
+def test_a_position_with_an_unknown_owner_counts_for_nobody() -> None:
+    positions = [open_position("BTCUSDT", "30")]
+    assert strategy_open_risk(positions, {"BTCUSDT": None}, "a") == Decimal(0)
+    assert strategy_open_risk(positions, {}, "a") == Decimal(0)

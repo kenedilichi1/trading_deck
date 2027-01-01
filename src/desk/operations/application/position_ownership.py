@@ -1,9 +1,10 @@
 """One owner per open position: who opened it, and what everyone else must do (pure)."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 
 from desk.operations.application.crypto_executor import CryptoDecisionEntry, CryptoDecisionOutcome
+from desk.risk.domain.crypto_policy import CryptoOpenPosition
 from desk.shared.domain.primitives import Side
 
 MANAGEMENT_PREFIXES = (
@@ -65,3 +66,14 @@ def has_loss_side_stop(side: Side, avg_price: Decimal, stop_loss: Decimal | None
         and avg_price > 0
         and side.sign * (avg_price - stop_loss) > 0
     )
+
+
+def strategy_open_risk(
+    positions: Iterable[CryptoOpenPosition],
+    owners: Mapping[str, str | None],
+    strategy: str,
+) -> Decimal:
+    """The combined open risk (in the account currency) of the positions `strategy` owns.
+    `owners` maps a symbol to the strategy that opened its position; a position with an
+    unknown owner counts for nobody (the desk-wide limits still count it)."""
+    return sum((p.risk_amount for p in positions if owners.get(p.symbol) == strategy), Decimal(0))

@@ -819,3 +819,75 @@ def test_unprotected_position_error_engages_kill_switch_emergency_closes_and_jou
     assert journal.entries[0].outcome == "emergency_closed"
     assert journal.entries[0].kill_switch_triggered is True
     assert any("SL failed and rollback timed out" in r for r in journal.entries[0].reasons)
+
+
+# ---- per-strategy sleeve (Phase 3, slice 2) ----
+
+
+def _sleeve_executor(
+    *, cap: str | None, open_risk: str | None
+) -> tuple[CryptoExecutor, FakeCryptoBroker, FakeJournal]:
+    base = _policy()
+    policy = (
+        base
+        if cap is None
+        else CryptoRiskPolicy.model_validate(
+            {**base.model_dump(mode="json"), "strategy_sleeves": {"max_open_risk_pct": cap}}
+        )
+    )
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(
+        positions=(
+            CryptoOpenPosition(
+                symbol="BTCUSDT",
+                side=Side.BUY,
+                qty=Decimal("0.01"),
+                avg_price=Decimal("60000"),
+                stop_loss=Decimal("59000"),
+                unrealised_pnl=Decimal(0),
+            ),
+        )
+    )
+    executor = CryptoExecutor(
+        policy=policy,
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=lambda _r, _t: None,
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+        strategy_open_risk_usdt=None if open_risk is None else Decimal(open_risk),
+    )
+    return executor, broker, journal
+
+
+def test_a_sleeve_breach_is_rejected_journaled_and_never_reaches_the_broker() -> None:
+    executor, broker, journal = _sleeve_executor(cap="0.6", open_risk="20")
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-sleeve")
+    assert outcome.outcome == "rejected"
+    assert outcome.kill_switch_triggered is False
+    assert outcome.reasons[0].startswith("strategy_sleeve: open risk 0.20% + new ")
+    assert broker.placed_requests == []
+    assert [e.outcome for e in journal.entries] == ["rejected"]
+    assert journal.entries[0].reasons[0].startswith("strategy_sleeve:")
+
+
+def test_a_trade_inside_the_sleeve_is_placed() -> None:
+    executor, broker, _ = _sleeve_executor(cap="1.0", open_risk="20")
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-fits")
+    assert outcome.outcome == "filled"
+    assert len(broker.placed_requests) == 1
+
+
+def test_a_sleeve_with_no_open_risk_figure_fails_closed() -> None:
+    executor, broker, _ = _sleeve_executor(cap="1.0", open_risk=None)
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-unknown")
+    assert outcome.outcome == "rejected"
+    assert outcome.reasons[0].startswith("strategy_sleeve:")
+    assert broker.placed_requests == []
+
+
+def test_without_a_sleeve_the_open_risk_figure_changes_nothing() -> None:
+    executor, broker, _ = _sleeve_executor(cap=None, open_risk="999999")
+    assert executor.execute(_signal(), _book(), client_order_id="cid-no-cap").outcome == "filled"
+    assert len(broker.placed_requests) == 1

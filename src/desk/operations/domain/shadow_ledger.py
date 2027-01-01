@@ -73,6 +73,8 @@ def reason_key(first_reason: str | None) -> str:
         return "kill_switch"
     if text.startswith(("max_drawdown", "weekly_loss", "daily_loss", "crypto max drawdown")):
         return "loss_limit"
+    if text.startswith("strategy_paused"):
+        return "paused"
     if text.startswith("reward_risk"):
         return "reward_risk"
     if text.startswith(("position_held_by", "position_owner_unknown")):
@@ -235,6 +237,8 @@ def reason_label(key: str) -> str:
         return "The reward:risk gate"
     if key == "held_by_owner":
         return "The one-owner rule"
+    if key == "paused":
+        return "Auto-pause"
     return f"Risk rule: {key.replace('_', ' ')}"
 
 
