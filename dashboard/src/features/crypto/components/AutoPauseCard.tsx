@@ -143,6 +143,16 @@ export function AutoPauseCard({
               <Text size="sm" c="dimmed">
                 {pauseRuleText(data.max_drawdown_r, data.min_trades_for_expectancy)}
               </Text>
+              {data.attention && (
+                <Alert
+                  color="orange"
+                  variant="light"
+                  role="alert"
+                  data-testid="auto-pause-attention"
+                >
+                  {data.attention}
+                </Alert>
+              )}
               {(data.warnings ?? []).length > 0 && (
                 <Alert color="yellow" variant="light" role="status">
                   {(data.warnings ?? []).map((w) => (
@@ -187,7 +197,7 @@ export function AutoPauseCard({
                                 {fmtR(r.cumulative_r)}
                               </Text>
                             </Table.Td>
-                            <Table.Td>{drawdownText(r)}</Table.Td>
+                            <Table.Td>{drawdownText(r, data.max_drawdown_r)}</Table.Td>
                             <Table.Td>{expectancyText(r, data.min_trades_for_expectancy)}</Table.Td>
                           </>
                         ) : (
@@ -198,7 +208,7 @@ export function AutoPauseCard({
                           </Table.Td>
                         )}
                         <Table.Td>
-                          {r.paused && (
+                          {r.paused && r.resumable && (
                             <Button
                               size="xs"
                               color="red"

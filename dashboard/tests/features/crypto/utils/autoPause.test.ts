@@ -16,7 +16,8 @@ describe("autoPause utils", () => {
   });
 
   it("shows the drawdown against the limit", () => {
-    expect(drawdownText(pauseRow({ drawdown_r: 3.2, max_drawdown_r: 10 }))).toBe("3.2R of 10R");
+    // The row's max_drawdown_r is its deepest fall so far; the limit comes from the rule.
+    expect(drawdownText(pauseRow({ drawdown_r: 3.2, max_drawdown_r: 4.5 }), 10)).toBe("3.2R of 10R");
   });
 
   it("shows expectancy with how many trades are still needed", () => {

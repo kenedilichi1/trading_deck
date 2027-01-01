@@ -49,7 +49,7 @@ describe("ScorecardCard", () => {
                 desk: "spot_paper",
                 strategy: "crypto_meanrev_4h",
                 paused: true,
-                pause_reason: "drawdown 10.4R from peak reached the 10R limit",
+                pause_reason: "fell 10.4R below its peak (limit 10R)",
                 paused_at: "2024-02-01T10:00:00Z",
               }),
             ],
@@ -62,7 +62,7 @@ describe("ScorecardCard", () => {
     const badge = within(paused).getByTestId("scorecard-paused");
     expect(badge).toHaveTextContent("Paused");
     expect(badge.getAttribute("style")).toContain("red");
-    expect(within(paused).getByText(/drawdown 10.4R from peak/)).toBeInTheDocument();
+    expect(within(paused).getByText("fell 10.4R below its peak (limit 10R)")).toBeInTheDocument();
     const active = screen.getByTestId("scorecard-row-testnet-crypto_trend_4h");
     expect(within(active).queryByText("Paused")).toBeNull();
   });

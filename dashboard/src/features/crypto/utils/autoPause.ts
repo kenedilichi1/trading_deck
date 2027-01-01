@@ -8,10 +8,13 @@ export function pauseRuleText(maxDrawdownR: number, minTrades: number): string {
   return `A strategy is paused if it falls ${String(maxDrawdownR)}R below its peak, or its average is still negative after ${String(minTrades)} trades. A paused strategy can still close its open trade but opens no new ones.`;
 }
 
-/** The current drawdown against the limit, e.g. "3.2R of 10R". */
-export function drawdownText(row: CryptoStrategyPauseRow): string {
+/**
+ * The current drawdown against the rule's limit, e.g. "3.2R of 10R". The limit is the response's
+ * `max_drawdown_r`; a row's own `max_drawdown_r` is its deepest fall so far, not the limit.
+ */
+export function drawdownText(row: CryptoStrategyPauseRow, limitR: number): string {
   if (row.drawdown_r === null) return "—";
-  return `${String(Number(row.drawdown_r.toFixed(1)))}R of ${String(row.max_drawdown_r ?? "?")}R`;
+  return `${String(Number(row.drawdown_r.toFixed(1)))}R of ${String(limitR)}R`;
 }
 
 /** Expectancy, with how many more trades the rule waits for before it judges it. */

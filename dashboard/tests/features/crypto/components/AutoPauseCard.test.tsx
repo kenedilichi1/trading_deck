@@ -28,7 +28,7 @@ describe("AutoPauseCard", () => {
     expect(within(active).queryByRole("button", { name: /resume/i })).toBeNull();
     const paused = within(card).getByTestId("auto-pause-row-spot_paper-crypto_meanrev_4h");
     expect(within(paused).getByText("Paused")).toBeInTheDocument();
-    expect(within(paused).getByText(/drawdown 10.4R from peak/)).toBeInTheDocument();
+    expect(within(paused).getByText("fell 10.4R below its peak (limit 10R)")).toBeInTheDocument();
     expect(within(paused).getByRole("button", { name: /resume/i })).toBeEnabled();
   });
 
@@ -149,5 +149,31 @@ describe("AutoPauseCard", () => {
     await waitFor(() => {
       expect(calls.filter((c) => c.method === "GET").length).toBe(2);
     });
+  });
+
+  it("hides Resume on a paused row that can't be resumed (unreadable pause records)", async () => {
+    const held = fx.pauseRow({
+      paused: true,
+      resumable: false,
+      reason: "Pause records can't be read; every strategy is held for safety until a developer repairs them",
+    });
+    mockApi({ [PAUSES]: { body: { ...fx.cryptoStrategyPauses, rows: [held] } } });
+    renderAt(<AutoPauseCard hasSession />, "/crypto");
+    const row = await screen.findByTestId("auto-pause-row-testnet-crypto_trend_4h");
+    expect(within(row).getByText("Paused")).toBeInTheDocument();
+    expect(within(row).getByText(/until a developer repairs them/)).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /resume/i })).toBeNull();
+  });
+
+  it("warns prominently when strategies can't be judged", async () => {
+    const attention =
+      "Auto-pause can't judge 1 strategy because the trade history is incomplete; it keeps trading unjudged.";
+    mockApi({
+      [PAUSES]: { body: { ...fx.cryptoStrategyPauses, unevaluated: 1, attention } },
+    });
+    renderAt(<AutoPauseCard hasSession />, "/crypto");
+    const card = await screen.findByTestId("auto-pause-card");
+    const banner = await within(card).findByTestId("auto-pause-attention");
+    expect(banner).toHaveTextContent(attention);
   });
 });
