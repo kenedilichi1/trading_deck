@@ -800,3 +800,68 @@ def test_a_failed_reset_save_alone_is_a_warning_and_the_strategy_trades(
     result = service.check("testnet", STRAT, policy())
     assert result.paused is False
     assert any("could not be reset" in w for w in result.warnings)
+
+
+# --- owner alerts ---------------------------------------------------------------------------
+
+
+def with_notifier(service: StrategyPauseService, notifier: object) -> StrategyPauseService:
+    return StrategyPauseService(
+        trades=service._trades,
+        store=service._store,
+        clock=service._clock,
+        audit_path=service._audit_path,
+        known_strategies=service._known,
+        notifier=notifier,  # type: ignore[arg-type]
+    )
+
+
+def test_an_auto_pause_sends_one_alert_naming_desk_strategy_and_reason(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    base, _, _, _ = make(tmp_path, losing(10))
+    note = RecordingNotifier()
+    service = with_notifier(base, note)
+    service.check("testnet", STRAT, policy())
+    service.check("testnet", STRAT, policy())  # already paused: nothing new to say
+    (message,) = note.messages
+    assert "testnet" in message.lower() and STRAT in message and "paused" in message
+    assert "10.0R below its peak" in message
+
+
+def test_a_data_hold_starting_and_lifting_each_send_one_alert(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    base, ledger, _, clock = make(tmp_path, None)
+    note = RecordingNotifier()
+    service = with_notifier(base, note)
+    fail_checks(service, clock, 8)
+    assert len(note.messages) == 1
+    assert "data hold" in note.messages[0].lower() and STRAT in note.messages[0]
+    ledger.trades = [trade(1, "1")]
+    service.check("testnet", STRAT, policy())
+    assert len(note.messages) == 2
+    assert "lifted" in note.messages[1].lower() and STRAT in note.messages[1]
+
+
+def test_a_healthy_check_and_an_unjudged_one_below_the_threshold_send_nothing(
+    tmp_path: Path,
+) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    base, _, _, clock = make(tmp_path, None)
+    note = RecordingNotifier()
+    fail_checks(with_notifier(base, note), clock, 5)
+    assert note.messages == []
+
+
+def test_a_broken_notifier_changes_nothing_about_the_pause(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import BrokenNotifier
+
+    base, _, store, _ = make(tmp_path, losing(10))
+    note = BrokenNotifier()
+    result = with_notifier(base, note).check("testnet", STRAT, policy())
+    assert result.paused is True and "10.0R below its peak" in (result.reason or "")
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.paused is True
+    assert note.calls == 1

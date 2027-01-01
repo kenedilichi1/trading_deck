@@ -29,6 +29,7 @@ from desk.entrypoints.api.jobs.crypto_autopilot import (
 )
 from desk.entrypoints.api.jobs.manager import JobManager, JobRunner
 from desk.entrypoints.api.jobs.runner import DeskJobRunner, IntelligenceFeedsFactory
+from desk.entrypoints.api.routes.alerts import alerts_router
 from desk.entrypoints.api.routes.charts import charts_router
 from desk.entrypoints.api.routes.crypto import (
     CryptoTickStreamFactory,
@@ -56,9 +57,11 @@ from desk.entrypoints.api.security import (
     own_origins,
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
+from desk.entrypoints.runners.alerts import build_notifier
 from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
 from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import dukascopy_source
+from desk.intelligence.application.ports import TextAlertSink
 from desk.journal.domain.decision import Outcome
 from desk.journal.infrastructure.read_models import (
     BadCursor,
@@ -80,6 +83,7 @@ from desk.market_data.infrastructure.read_models import (
     data_status,
     read_bars,
 )
+from desk.operations.application.notifier import AlertNotifier
 from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk, desk_strategies
 from desk.operations.infrastructure.read_models import (
     EquityCurve,
@@ -204,6 +208,7 @@ class AppConfig:
     crypto_journal_path: Path | None = None
     env_path: Path = REPO_ROOT / ".env"
     require_sign_in: bool = False
+    alert_sink: TextAlertSink | None = None  # None: Telegram from the env file, else no alerts
 
 
 def _run_resolver(catalog: RunCatalog) -> Callable[[str], ResolvedRun]:
@@ -531,7 +536,11 @@ def _install_job_routers(
         gateio_preflight_factory=cfg.gateio_preflight_factory,
         env_path=cfg.env_path,
     )
+    notifier = build_notifier(sink=cfg.alert_sink, env_path=cfg.env_path, clock=cfg.clock)
+    app.state.notifier = notifier
+    app.include_router(alerts_router(notifier, write))
     pauses = StrategyPauseService(
+        notifier=notifier,
         trades=ledger,
         store=JsonStrategyPauseStore(cfg.runtime_dir / "crypto_strategy_pauses.json"),
         clock=cfg.clock,
@@ -560,6 +569,7 @@ def _install_job_routers(
         global_flag=global_flag,
         env_path=cfg.env_path,
         strategy_pauses=pauses,
+        notifier=notifier,
     )
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
@@ -645,6 +655,7 @@ def _install_job_routers(
             account_mode=lambda: cfg.crypto_policy_loader().account_mode,
             preflight=preflight,
             spec_pairs=spec_pairs,
+            notifier=notifier,
         )
         for desk in AUTOPILOT_DESKS
     }
@@ -664,6 +675,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     jobs: JobManager | None = getattr(app.state, "jobs", None)
     if jobs is not None:
         jobs.close()
+    notifier: AlertNotifier | None = getattr(app.state, "notifier", None)
+    if notifier is not None:
+        notifier.close()
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:

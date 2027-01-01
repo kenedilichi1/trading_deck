@@ -4,6 +4,43 @@
  */
 
 export interface paths {
+    "/api/alerts/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_alerts_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alerts/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test
+         * @description Owner-only: send one test message. Without Telegram nothing is sent.
+         */
+        post: operations["send_test_api_alerts_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bars": {
         parameters: {
             query?: never;
@@ -1344,6 +1381,17 @@ export interface components {
             /** Without Trades */
             without_trades: number;
         };
+        /** AlertStatusResponse */
+        AlertStatusResponse: {
+            /** Channel */
+            channel: "telegram" | null;
+            /** Configured */
+            configured: boolean;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Sent At */
+            last_sent_at: string | null;
+        };
         /** AuditEntry */
         AuditEntry: {
             /** Backup */
@@ -1750,6 +1798,8 @@ export interface components {
              * @default 0
              */
             cycles_completed: number;
+            /** Degraded Since */
+            degraded_since?: string | null;
             /** Halt Reason */
             halt_reason?: string | null;
             /**
@@ -1761,6 +1811,11 @@ export interface components {
             last_cycle_at?: string | null;
             /** Last Error */
             last_error?: string | null;
+            /**
+             * Network Failures
+             * @default 0
+             */
+            network_failures: number;
             /** Next Run At */
             next_run_at?: string | null;
             /** Started At */
@@ -3536,6 +3591,8 @@ export interface components {
             created_at: string;
             /** Error */
             error?: string | null;
+            /** Failure Kind */
+            failure_kind?: ("network" | "error") | null;
             /** Finished At */
             finished_at?: string | null;
             /** Id */
@@ -5066,6 +5123,59 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    status_api_alerts_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertStatusResponse"];
+                };
+            };
+        };
+    };
+    send_test_api_alerts_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_bars_api_bars_get: {
         parameters: {
             query: {

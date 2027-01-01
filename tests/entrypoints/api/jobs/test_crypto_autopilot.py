@@ -2,15 +2,22 @@
 
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from desk.entrypoints.api.jobs.crypto_autopilot import AutopilotRefused, CryptoAutopilot
+from desk.entrypoints.api.jobs.crypto_autopilot import (
+    MAX_NETWORK_OUTAGE,
+    NETWORK_DOWN_MESSAGE,
+    AutopilotRefused,
+    CryptoAutopilot,
+)
 from desk.entrypoints.api.jobs.manager import NotCancellable
 from desk.entrypoints.api.jobs.models import CryptoRunStepJob, Job, JobRequest, JobResult
 from desk.operations.domain.crypto_autopilot import AutopilotConfig, AutopilotDesk
 from tests.entrypoints.api.jobs.crypto_autopilot_fixtures import (
+    T0,
     FakeClock,
     FakeJobs,
     Rig,
@@ -860,3 +867,260 @@ def test_a_failed_lane_job_shows_error_as_its_reason(tmp_path: Path) -> None:
     rig.autopilot.start(TESTNET_ONLY)
     rig.autopilot.tick()
     assert {ls.last_reason for ls in rig.autopilot.status().lanes} == {"error"}
+
+
+# --- network outages ------------------------------------------------------------------------
+
+OFFLINE = "Live Gate.io bars unavailable: Gate.io request failed: [Errno 51] Network is unreachable"
+
+
+def offline_handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+    if r.kind == "crypto_run_step":
+        return "failed", None, OFFLINE
+    return ok_handler(r)
+
+
+def network_rig(tmp_path: Path) -> Rig:
+    rig = Rig(tmp_path, handler=offline_handler)
+    rig.jobs.network_failure = lambda request: request.kind == "crypto_run_step"
+    return rig
+
+
+def hourly(rig: Rig, n: int) -> None:
+    for _ in range(n):
+        rig.clock.advance(hours=1)
+        rig.autopilot.tick()
+
+
+def test_network_failed_cycles_never_halt_and_are_counted_separately(tmp_path: Path) -> None:
+    rig = network_rig(tmp_path)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 4)  # five cycles, well past max_consecutive_errors
+    status = rig.autopilot.status()
+    assert status.state == "running" and status.halt_reason is None
+    assert status.consecutive_errors == 0
+    assert status.network_failures == 5
+    assert status.degraded_since == T0
+    assert status.last_error == NETWORK_DOWN_MESSAGE
+    assert status.cycles_completed == 5
+    assert status.next_run_at is not None  # still scheduled
+
+
+def test_a_run_step_that_could_not_reach_the_exchange_places_nothing_and_asks_nothing_more(
+    tmp_path: Path,
+) -> None:
+    rig = network_rig(tmp_path)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert all(r.params.bars_source == "live" for r in rig.jobs.run_steps)
+    assert [s.last_outcome for s in rig.autopilot.status().lanes] == ["error"] * len(
+        rig.autopilot.status().lanes
+    )
+    assert rig.autopilot.status().trades_filled == 0
+
+
+def test_a_real_failure_in_a_network_cycle_counts_and_three_halt(tmp_path: Path) -> None:
+    rig = network_rig(tmp_path)
+    rig.jobs.network_failure = lambda r: (
+        r.kind == "crypto_run_step" and r.params.symbol == "BTCUSDT"
+    )
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert rig.autopilot.status().consecutive_errors == 1
+    hourly(rig, 1)
+    assert rig.autopilot.status().consecutive_errors == 2
+    hourly(rig, 1)
+    status = rig.autopilot.status()
+    assert status.state == "halted" and status.halt_reason and "3" in status.halt_reason
+
+
+def test_network_cycles_neither_count_nor_reset_real_failures(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, handler=offline_handler)
+    network = False
+    rig.jobs.network_failure = lambda r: network
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()  # real
+    hourly(rig, 1)  # real
+    assert rig.autopilot.status().consecutive_errors == 2
+    network = True
+    hourly(rig, 3)
+    status = rig.autopilot.status()
+    assert status.state == "running" and status.consecutive_errors == 2
+    network = False
+    hourly(rig, 1)  # the third real failure
+    assert rig.autopilot.status().state == "halted"
+
+
+def test_the_backstop_halts_after_six_hours_of_network_failures(tmp_path: Path) -> None:
+    rig = network_rig(tmp_path)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 6)  # exactly six hours in: not yet longer than the limit
+    assert rig.autopilot.status().state == "running"
+    hourly(rig, 1)
+    status = rig.autopilot.status()
+    assert timedelta(hours=6) == MAX_NETWORK_OUTAGE
+    assert status.state == "halted"
+    assert status.halt_reason is not None
+    assert "network" in status.halt_reason and "6 hours" in status.halt_reason
+    assert "start again" in status.halt_reason
+
+
+def test_recovery_resets_the_outage_and_the_backstop_clock(tmp_path: Path) -> None:
+    rig = network_rig(tmp_path)
+    online = False
+
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        return ok_handler(r) if online else offline_handler(r)
+
+    rig.jobs.handler = handler
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 4)
+    assert rig.autopilot.status().network_failures == 5
+    online = True
+    hourly(rig, 1)
+    status = rig.autopilot.status()
+    assert status.network_failures == 0 and status.degraded_since is None
+    assert status.last_error is None and status.consecutive_errors == 0
+    online = False
+    hourly(rig, 5)  # a fresh outage: 5 hours old, the old one would be 10
+    status = rig.autopilot.status()
+    assert status.state == "running" and status.network_failures == 5
+
+
+def test_the_kill_switch_still_halts_at_once_during_an_outage(tmp_path: Path) -> None:
+    rig = network_rig(tmp_path)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    rig.crypto_flag.write_text("")
+    hourly(rig, 1)
+    status = rig.autopilot.status()
+    assert status.state == "halted" and "kill switch" in (status.halt_reason or "")
+    assert rig.crypto_flag.exists()
+
+
+def test_the_mode_check_still_halts_during_an_outage(tmp_path: Path) -> None:
+    rig = network_rig(tmp_path)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    rig.account_mode = "live"
+    hourly(rig, 1)
+    assert rig.autopilot.status().state == "halted"
+
+
+def test_the_typed_kind_beats_the_error_text(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, handler=offline_handler)  # network-looking text, typed as an ordinary error
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert (status.network_failures, status.consecutive_errors) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("error", "is_network"),
+    [
+        (OFFLINE, True),
+        ("Live Gate.io bars unavailable: nodename nor servname provided, or not known", True),
+        ("Crypto cycle failed: The read operation timed out", True),
+        ("Crypto cycle failed: peer closed connection without sending complete message", True),
+        ("Invalid crypto strategy spec 'x'", False),
+        ("timed out after running 900s", False),
+        ("boom", False),
+    ],
+)
+def test_without_a_typed_kind_the_documented_text_fallback_decides(
+    tmp_path: Path, error: str, is_network: bool
+) -> None:
+    rig = Rig(
+        tmp_path,
+        handler=lambda r: ("failed", None, error) if r.kind == "crypto_run_step" else ok_handler(r),
+    )
+    rig.jobs.typed = False
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    status = rig.autopilot.status()
+    assert (status.network_failures, status.consecutive_errors) == (
+        (1, 0) if is_network else (0, 1)
+    )
+
+
+# --- owner alerts ---------------------------------------------------------------------------
+
+
+def test_a_kill_switch_halt_sends_one_alert_with_the_desk_and_reason(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    note = RecordingNotifier()
+    rig = Rig(tmp_path, notifier=note)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.crypto_flag.write_text("")
+    rig.autopilot.tick()
+    rig.autopilot.tick()  # already halted: nothing more
+    (message,) = note.messages
+    assert "Gate.io Testnet" in message and "halted" in message and "kill switch" in message
+
+
+def test_failed_cycles_halting_the_desk_send_one_alert_only_at_the_halt(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    note = RecordingNotifier()
+    rig = Rig(
+        tmp_path,
+        handler=lambda r: (
+            ("failed", None, "boom") if r.kind == "crypto_run_step" else ok_handler(r)
+        ),
+        notifier=note,
+    )
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 1)
+    assert note.messages == []
+    hourly(rig, 1)
+    (message,) = note.messages
+    assert "3 cycles in a row" in message
+
+
+def test_the_network_backstop_halt_sends_one_alert_and_the_outage_itself_sends_none(
+    tmp_path: Path,
+) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    note = RecordingNotifier()
+    rig = network_rig(tmp_path)
+    rig.notifier = note
+    rig.autopilot = rig.desks["testnet"] = rig.build("testnet", 900.0, 10.0, all_pairs)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    hourly(rig, 6)
+    assert note.messages == []
+    hourly(rig, 1)
+    (message,) = note.messages
+    assert "unreachable" in message and "6 hours" in message
+
+
+def test_an_owner_stop_sends_no_alert(tmp_path: Path) -> None:
+    from tests.entrypoints.alert_fakes import RecordingNotifier
+
+    note = RecordingNotifier()
+    rig = Rig(tmp_path, notifier=note)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    rig.autopilot.stop()
+    assert note.messages == []
+
+
+def test_a_broken_notifier_does_not_stop_the_autopilot_from_halting_cleanly(
+    tmp_path: Path,
+) -> None:
+    from tests.entrypoints.alert_fakes import BrokenNotifier
+
+    note = BrokenNotifier()
+    rig = Rig(tmp_path, notifier=note)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.global_flag.write_text("")
+    assert rig.autopilot.tick() is None
+    status = rig.autopilot.status()
+    assert status.state == "halted" and status.halt_reason
+    assert note.calls == 1

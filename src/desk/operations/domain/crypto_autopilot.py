@@ -59,6 +59,10 @@ class AutopilotStatus(Record):
     trades_filled: int = 0
     trades_rejected: int = 0
     consecutive_errors: int = 0
+    # Cycles in the current outage in which every failed lane could not reach the exchange.
+    # They do not count toward `consecutive_errors`; the outage ends with the next clean cycle.
+    network_failures: int = 0
+    degraded_since: UtcDatetime | None = None
     halt_reason: str | None = None
     last_error: str | None = None
     lanes: tuple[AutopilotLaneStatus, ...] = ()

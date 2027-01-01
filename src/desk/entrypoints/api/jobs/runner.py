@@ -2,6 +2,7 @@
 stores, the risk policy and the report folders."""
 
 import hashlib
+import logging
 import math
 import shutil
 from collections.abc import Callable, Mapping, Sequence
@@ -56,7 +57,8 @@ from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
-from desk.entrypoints.runners.progress import Cancelled, Reporter, RunFailed
+from desk.entrypoints.runners.network import is_network_error
+from desk.entrypoints.runners.progress import Cancelled, NetworkRunFailed, Reporter, RunFailed
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
     BacktestEntry,
@@ -86,6 +88,7 @@ from desk.operations.application.crypto_executor import (
     CryptoSignal,
 )
 from desk.operations.application.crypto_runner import CryptoLiveRunner
+from desk.operations.application.ports import Notifier
 from desk.operations.application.position_ownership import (
     has_loss_side_stop,
     ownership_skip_reason,
@@ -156,6 +159,8 @@ from desk.trading.infrastructure.spot_paper_broker import (
     SpotPaperPosition,
 )
 
+log = logging.getLogger(__name__)
+
 FETCH_CHUNK_DAYS = 7  # a fetch is checked for cancelling, and reports progress, every week
 
 IntelligenceFeedsFactory = Callable[
@@ -186,6 +191,7 @@ class DeskJobRunner:
         global_flag: Callable[[], Path] | None = None,
         env_path: Path = REPO_ROOT / ".env",
         strategy_pauses: StrategyPauseService,
+        notifier: Notifier | None = None,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -205,6 +211,7 @@ class DeskJobRunner:
         self._global_flag = global_flag or (lambda: replays_dir.parent / "KILL")
         self._env_path = env_path
         self._pauses = strategy_pauses
+        self._notifier = notifier
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -772,6 +779,18 @@ class DeskJobRunner:
             timeout=15.0,
         )
 
+    def _announce_kill(self, reason: str) -> None:
+        """Tell the owner the desk engaged the crypto kill switch. Never affects the run."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.notify(
+                f"The crypto kill switch was engaged by the desk: {reason}. "
+                "Use Safety → Resume Crypto once you have checked."
+            )
+        except Exception:
+            log.exception("could not send the owner alert")
+
     def _crypto_run_step(self, request: CryptoRunStepJob, reporter: Reporter) -> JobOutcome:
         api_key = ""
         api_secret = ""
@@ -787,10 +806,13 @@ class DeskJobRunner:
             )
         except Cancelled:
             raise
+        except NetworkRunFailed as exc:
+            raise NetworkRunFailed(scrub_credentials(str(exc), api_secret, api_key)) from exc
         except RunFailed as exc:
             raise RunFailed(scrub_credentials(str(exc), api_secret, api_key)) from exc
         except Exception as exc:
-            raise RunFailed(
+            failed = NetworkRunFailed if is_network_error(exc) else RunFailed
+            raise failed(
                 scrub_credentials(f"Crypto cycle failed: {exc}", api_secret, api_key)
             ) from exc
 
@@ -861,7 +883,9 @@ class DeskJobRunner:
             return crypto_kill_check() or global_kill_check()
 
         def engage_crypto_kill(reason: str, when: datetime) -> None:
-            write_flag(self._crypto_flag, scrub_credentials(reason, api_secret, api_key), when)
+            clean = scrub_credentials(reason, api_secret, api_key)
+            write_flag(self._crypto_flag, clean, when)
+            self._announce_kill(clean)
 
         reporter.log(f"loading {p.bars_source} {p.symbol} {tf} bars for {spec.name}")
         reporter.checkpoint()
@@ -873,7 +897,8 @@ class DeskJobRunner:
                     p.symbol, tf, limit=fetch_limit, category=bar_category
                 )
             except GateMarketDataError as exc:
-                raise RunFailed(f"Live Gate.io bars unavailable: {exc}") from exc
+                failed = NetworkRunFailed if is_network_error(exc) else RunFailed
+                raise failed(f"Live Gate.io bars unavailable: {exc}") from exc
         else:
             bars = ParquetBarStore(self._data_root).read(p.symbol, tf)
             if bars.empty:

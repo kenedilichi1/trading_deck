@@ -114,6 +114,7 @@ def _make_client(
     require_sign_in: bool = False,
     session_token: str | None = None,
     clock: Any = None,
+    alert_sink: Any = None,
 ) -> TestClient:
     kwargs: dict[str, Any] = {
         "runtime_dir": tmp_path / "runtime",
@@ -135,6 +136,8 @@ def _make_client(
         kwargs["gateio_preflight_factory"] = gateio_preflight_factory
     if env_path is not None:
         kwargs["env_path"] = env_path
+    if alert_sink is not None:
+        kwargs["alert_sink"] = alert_sink
     app = create_app(AppConfig(**kwargs))
     return TestClient(app, base_url="http://127.0.0.1:8765")
 

@@ -44,3 +44,10 @@ class EventLog(EventRecorder, Protocol):
     def counts(self, account_id: str) -> Mapping[str, int]:
         """How many events of each kind the account has."""
         ...
+
+
+class Notifier(Protocol):
+    """Tells the owner about a desk event in a few plain words. It never raises and never
+    blocks: an alert that cannot be delivered is the notifier's problem, not the caller's."""
+
+    def notify(self, message: str) -> None: ...

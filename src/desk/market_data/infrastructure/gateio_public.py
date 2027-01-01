@@ -50,6 +50,10 @@ class GateMarketDataError(RuntimeError):
     """Raised when Gate.io returns an error response or malformed market-data payload."""
 
 
+class GateNetworkError(GateMarketDataError):
+    """Gate.io could not be reached (DNS, connection, timeout) or answered 5xx or 429."""
+
+
 @dataclass(frozen=True)
 class CryptoTick:
     """Single real-time crypto ticker snapshot (UTC time, Decimal prices)."""
@@ -283,6 +287,12 @@ def _default_http_get(timeout: float) -> HttpGet:
             response = httpx.get(url, params=params, timeout=timeout)
             response.raise_for_status()
             return response.json()
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            kind = GateNetworkError if code == 429 or code >= 500 else GateMarketDataError
+            raise kind(f"Gate.io request failed for {url}: {exc}") from exc
+        except httpx.TransportError as exc:
+            raise GateNetworkError(f"Gate.io request failed for {url}: {exc}") from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise GateMarketDataError(f"Gate.io request failed for {url}: {exc}") from exc
 

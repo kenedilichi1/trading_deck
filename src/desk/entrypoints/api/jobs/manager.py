@@ -14,8 +14,8 @@ from typing import Any, Final, Protocol
 
 from pydantic import ValidationError
 
-from desk.entrypoints.api.jobs.models import Job, JobOutcome, JobRequest, JobStatus
-from desk.entrypoints.runners.progress import Cancelled, Reporter, RunFailed
+from desk.entrypoints.api.jobs.models import FailureKind, Job, JobOutcome, JobRequest, JobStatus
+from desk.entrypoints.runners.progress import Cancelled, NetworkRunFailed, Reporter, RunFailed
 
 LOG_LINES: Final = 200
 INTERRUPTED: Final = "interrupted: the dashboard stopped while this job was queued or running"
@@ -161,16 +161,24 @@ class JobManager:
             outcome = self._runner.run(request, reporter)
         except Cancelled:
             self._finish(job_id, "cancelled")
+        except NetworkRunFailed as e:
+            self._finish(job_id, "failed", error="; ".join(e.lines), failure_kind="network")
         except RunFailed as e:
-            self._finish(job_id, "failed", error="; ".join(e.lines))
+            self._finish(job_id, "failed", error="; ".join(e.lines), failure_kind="error")
         except Exception as e:
-            self._finish(job_id, "failed", error=f"unexpected error: {type(e).__name__}: {e}")
+            self._finish(
+                job_id,
+                "failed",
+                error=f"unexpected error: {type(e).__name__}: {e}",
+                failure_kind="error",
+            )
         else:
             self._finish(
                 job_id,
                 "failed" if outcome.failure else "done",
                 result=outcome.result,
                 error=outcome.failure,
+                failure_kind="error" if outcome.failure else None,
             )
 
     def _finish(
@@ -180,10 +188,12 @@ class JobManager:
         *,
         result: Any = None,
         error: str | None = None,
+        failure_kind: FailureKind | None = None,
     ) -> None:
         with self._lock:
             job = self._jobs[job_id]
             job.status, job.result, job.error = status, result, error
+            job.failure_kind = failure_kind
             job.finished_at = self._clock()
             if status == "done":
                 job.progress = 1.0
