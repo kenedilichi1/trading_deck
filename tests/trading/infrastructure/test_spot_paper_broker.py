@@ -370,3 +370,39 @@ def test_apply_cashflow_deposit_withdrawal_and_insufficient_cash(tmp_path: Path)
     assert SpotPaperBroker(state_path, kill_switch_check=lambda: False).snapshot().cash_usdt == (
         Decimal("25.00")
     )
+
+
+def test_read_snapshot_never_writes_the_state_file_even_when_a_new_peak_is_seen(
+    tmp_path: Path,
+) -> None:
+    state_path = tmp_path / "spot_paper.json"
+    broker = SpotPaperBroker(state_path, kill_switch_check=lambda: False)
+    broker.open_long(
+        symbol="SOLUSDT_SPOT",
+        strategy="spot_trend_4h",
+        qty=Decimal("0.1"),
+        price=Decimal("100"),
+        stop_loss=Decimal("95"),
+        take_profit=Decimal("112"),
+        fee_rate=Decimal("0.002"),
+        slippage_bps=Decimal("5"),
+        min_quote_amount=Decimal("3"),
+        min_base_amount=Decimal("0.001"),
+        is_explore=False,
+        now=T0,
+    )
+    before = state_path.read_bytes()
+    marks = {"SOLUSDT_SPOT": Decimal("150")}
+
+    snap = broker.read_snapshot(marks)
+
+    assert state_path.read_bytes() == before
+    assert snap.peak_equity_usdt > Decimal("20")  # the new peak is reported, not stored
+    assert [p.symbol for p in snap.positions] == ["SOLUSDT_SPOT"]
+
+
+def test_read_snapshot_of_a_missing_file_does_not_create_it(tmp_path: Path) -> None:
+    state_path = tmp_path / "none" / "spot_paper.json"
+    snap = SpotPaperBroker(state_path, kill_switch_check=lambda: False).read_snapshot()
+    assert snap.positions == ()
+    assert not state_path.exists()

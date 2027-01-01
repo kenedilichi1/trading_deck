@@ -1,6 +1,6 @@
 """Crypto autopilot: lanes, status and the bar-close scheduling rules (pure, no I/O)."""
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
 
@@ -45,6 +45,7 @@ class AutopilotLaneStatus(Record):
     last_bar_time: UtcDatetime | None = None
     last_run_at: UtcDatetime | None = None
     last_outcome: str | None = None
+    last_reason: str | None = None
     last_error: str | None = None
 
 
@@ -74,6 +75,49 @@ _SPOT_SPECS: Final = (
     ("spot_range_reversion_1h.yaml", Timeframe.H1),
     ("spot_momentum_breakout_1h.yaml", Timeframe.H1),
 )
+
+
+def lane_reason(
+    *,
+    error: str | None,
+    halted: bool,
+    halt_reason: str | None,
+    warming_up: bool,
+    signal_found: bool,
+    outcome: str | None,
+    position_action: str,
+    reasons: Sequence[str],
+) -> str:
+    """A short, owner-readable line for why a lane did what it did on its last bar.
+
+    It reads only what the run step reports: a filter that blocked an entry shows up as the first
+    skip reason when the step recorded one, otherwise the lane just reads "no signal"."""
+    if error is not None:
+        return "error"
+    if halted:
+        return f"halted: {halt_reason}" if halt_reason else "halted"
+    if warming_up:
+        return "warming up"
+    for reason in reasons:
+        if reason.startswith("position_held_by:"):
+            return f"held by {reason.removeprefix('position_held_by:')}"
+        if reason == "position_owner_unknown":
+            return "owner unknown"
+    first = reasons[0] if reasons else None
+    if outcome == "rejected":
+        return f"rejected: {first}" if first else "rejected"
+    if position_action != "none":
+        return f"managing: {position_action}"
+    if signal_found:
+        if outcome == "filled":
+            return "entered"
+        if outcome == "dry_run":
+            return "entered (dry run)"
+        if outcome == "emergency_closed":
+            return "emergency closed"
+    if first == "bar_already_processed":
+        return "bar already processed"
+    return f"no signal: {first}" if first else "no signal"
 
 
 def lane_key(lane: AutopilotLane) -> str:

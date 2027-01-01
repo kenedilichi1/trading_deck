@@ -296,3 +296,9 @@ export type CryptoAutopilotCatalogueStrategy =
 export type AutopilotDesk = components["schemas"]["AutopilotConfig"]["desk"];
 export type AutopilotLaneStatus = components["schemas"]["AutopilotLaneStatus"];
 export type AutopilotState = CryptoAutopilotStatus["state"];
+
+export type CryptoScorecardResponse = components["schemas"]["ScorecardResponse"];
+export type CryptoScorecardRow = components["schemas"]["ScorecardRowView"];
+export type CryptoLedgerResponse = components["schemas"]["LedgerResponse"];
+export type CryptoLedgerTrade = components["schemas"]["LedgerTradeView"];
+export type ScorecardDesk = AutopilotDesk | "all";

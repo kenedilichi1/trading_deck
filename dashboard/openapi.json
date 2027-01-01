@@ -214,6 +214,17 @@
             ],
             "title": "Last Outcome"
           },
+          "last_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reason"
+          },
           "last_run_at": {
             "anyOf": [
               {
@@ -4475,6 +4486,63 @@
         "title": "CryptoZoneView",
         "type": "object"
       },
+      "CurvePointView": {
+        "properties": {
+          "equity_usdt": {
+            "title": "Equity Usdt",
+            "type": "number"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "equity_usdt"
+        ],
+        "title": "CurvePointView",
+        "type": "object"
+      },
+      "CurveSkippedView": {
+        "properties": {
+          "after_daily_stop": {
+            "title": "After Daily Stop",
+            "type": "integer"
+          },
+          "after_drawdown_stop": {
+            "title": "After Drawdown Stop",
+            "type": "integer"
+          },
+          "after_weekly_stop": {
+            "title": "After Weekly Stop",
+            "type": "integer"
+          },
+          "fee_gate": {
+            "title": "Fee Gate",
+            "type": "integer"
+          },
+          "unplaceable": {
+            "title": "Unplaceable",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unplaceable",
+          "fee_gate",
+          "unpriced",
+          "after_daily_stop",
+          "after_weekly_stop",
+          "after_drawdown_stop"
+        ],
+        "title": "CurveSkippedView",
+        "type": "object"
+      },
       "DashboardPreferences": {
         "properties": {
           "account_balance": {
@@ -5838,6 +5906,227 @@
         "title": "LatestBacktest",
         "type": "object"
       },
+      "LedgerResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "open_trades": {
+            "items": {
+              "$ref": "#/components/schemas/OpenTradeView"
+            },
+            "title": "Open Trades",
+            "type": "array"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerTradeView"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "trades",
+          "open_trades",
+          "unresolved",
+          "warnings"
+        ],
+        "title": "LedgerResponse",
+        "type": "object"
+      },
+      "LedgerTradeView": {
+        "properties": {
+          "close_records": {
+            "title": "Close Records",
+            "type": "integer"
+          },
+          "closed_at": {
+            "format": "date-time",
+            "title": "Closed At",
+            "type": "string"
+          },
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "exit_reason": {
+            "title": "Exit Reason",
+            "type": "string"
+          },
+          "fees_usdt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fees Usdt"
+          },
+          "initial_stop": {
+            "title": "Initial Stop",
+            "type": "string"
+          },
+          "mae_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae R"
+          },
+          "mfe_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe R"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "pnl_usdt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Usdt"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "string"
+          },
+          "r_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Multiple"
+          },
+          "reality": {
+            "$ref": "#/components/schemas/TradeRealityView"
+          },
+          "regime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trade_id": {
+            "title": "Trade Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trade_id",
+          "desk",
+          "strategy",
+          "symbol",
+          "side",
+          "opened_at",
+          "closed_at",
+          "entry_price",
+          "initial_stop",
+          "exit_price",
+          "exit_reason",
+          "qty",
+          "fees_usdt",
+          "pnl_usdt",
+          "r_multiple",
+          "mfe_r",
+          "mae_r",
+          "regime",
+          "source",
+          "close_records",
+          "warnings",
+          "reality"
+        ],
+        "title": "LedgerTradeView",
+        "type": "object"
+      },
       "LimitGauge": {
         "additionalProperties": false,
         "description": "How much of one loss limit is used. All strings; None when not known.",
@@ -6239,6 +6528,63 @@
           "items"
         ],
         "title": "NewsListResponse",
+        "type": "object"
+      },
+      "OpenTradeView": {
+        "properties": {
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "initial_stop": {
+            "title": "Initial Stop",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "desk",
+          "strategy",
+          "symbol",
+          "side",
+          "opened_at",
+          "entry_price",
+          "initial_stop",
+          "qty"
+        ],
+        "title": "OpenTradeView",
         "type": "object"
       },
       "OverlayPoint": {
@@ -7739,6 +8085,297 @@
         "title": "RunInfo",
         "type": "object"
       },
+      "ScorecardResponse": {
+        "properties": {
+          "capital_usdt": {
+            "title": "Capital Usdt",
+            "type": "number"
+          },
+          "curve_model": {
+            "title": "Curve Model",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRowView"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "unpriced_trades": {
+            "title": "Unpriced Trades",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "capital_usdt",
+          "curve_model",
+          "unresolved",
+          "unpriced_trades",
+          "rows"
+        ],
+        "title": "ScorecardResponse",
+        "type": "object"
+      },
+      "ScorecardRowView": {
+        "properties": {
+          "avg_loss_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Loss R"
+          },
+          "avg_win_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Win R"
+          },
+          "best_mfe_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Mfe R"
+          },
+          "curve": {
+            "items": {
+              "$ref": "#/components/schemas/CurvePointView"
+            },
+            "title": "Curve",
+            "type": "array"
+          },
+          "curve_skipped": {
+            "$ref": "#/components/schemas/CurveSkippedView"
+          },
+          "curve_start_usdt": {
+            "title": "Curve Start Usdt",
+            "type": "number"
+          },
+          "curve_stopped_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curve Stopped At"
+          },
+          "curve_trades_skipped": {
+            "title": "Curve Trades Skipped",
+            "type": "integer"
+          },
+          "curve_trades_taken": {
+            "title": "Curve Trades Taken",
+            "type": "integer"
+          },
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "estimated_trades": {
+            "title": "Estimated Trades",
+            "type": "integer"
+          },
+          "expectancy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy R"
+          },
+          "fee_share_of_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Share Of R"
+          },
+          "longest_losing_streak": {
+            "title": "Longest Losing Streak",
+            "type": "integer"
+          },
+          "max_drawdown_r": {
+            "title": "Max Drawdown R",
+            "type": "number"
+          },
+          "min_track_record_trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Track Record Trades"
+          },
+          "placeable_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placeable Rate"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          },
+          "psr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psr"
+          },
+          "reality_expectancy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reality Expectancy R"
+          },
+          "reality_trades": {
+            "title": "Reality Trades",
+            "type": "integer"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "trades_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trades Needed"
+          },
+          "unpriced_trades": {
+            "title": "Unpriced Trades",
+            "type": "integer"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          },
+          "worst_mae_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Mae R"
+          }
+        },
+        "required": [
+          "desk",
+          "strategy",
+          "trades",
+          "unpriced_trades",
+          "estimated_trades",
+          "expectancy_r",
+          "win_rate",
+          "avg_win_r",
+          "avg_loss_r",
+          "profit_factor",
+          "longest_losing_streak",
+          "max_drawdown_r",
+          "fee_share_of_r",
+          "best_mfe_r",
+          "worst_mae_r",
+          "placeable_rate",
+          "reality_trades",
+          "reality_expectancy_r",
+          "psr",
+          "min_track_record_trades",
+          "trades_needed",
+          "curve_start_usdt",
+          "curve",
+          "curve_trades_taken",
+          "curve_trades_skipped",
+          "curve_skipped",
+          "curve_stopped_at"
+        ],
+        "title": "ScorecardRowView",
+        "type": "object"
+      },
       "SessionRequest": {
         "properties": {
           "token": {
@@ -8592,6 +9229,108 @@
           "last_time"
         ],
         "title": "TimeframeStatus",
+        "type": "object"
+      },
+      "TradeRealityView": {
+        "properties": {
+          "capital_usdt": {
+            "title": "Capital Usdt",
+            "type": "number"
+          },
+          "effective_risk_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Risk Pct"
+          },
+          "fee_gate_passes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Gate Passes"
+          },
+          "fee_share_of_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Share Of R"
+          },
+          "placeable": {
+            "title": "Placeable",
+            "type": "boolean"
+          },
+          "pnl_usdt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Usdt"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qty"
+          },
+          "r_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Multiple"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "capital_usdt",
+          "placeable",
+          "reason",
+          "qty",
+          "effective_risk_pct",
+          "fee_share_of_r",
+          "fee_gate_passes",
+          "pnl_usdt",
+          "r_multiple"
+        ],
+        "title": "TradeRealityView",
         "type": "object"
       },
       "TradeView": {
@@ -10085,6 +10824,85 @@
         "summary": "Clear Crypto Kill Switch"
       }
     },
+    "/api/crypto/ledger": {
+      "get": {
+        "description": "Round-trip trades of both desks, newest first, each re-priced on the reference\ncapital (the $20 reality view). Open positions are listed apart, not as trades.",
+        "operationId": "get_crypto_ledger_api_crypto_ledger_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "desk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "testnet",
+                    "spot_paper"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crypto Ledger"
+      }
+    },
     "/api/crypto/market-map": {
       "get": {
         "description": "Compute causal MarketMap (swings, BOS/CHoCH, zones, volume, positioning, momentum).",
@@ -10553,6 +11371,57 @@
           }
         },
         "summary": "Start Crypto Run Step"
+      }
+    },
+    "/api/crypto/scorecard": {
+      "get": {
+        "description": "One row per (desk, strategy): the statistics in R, the fee share, the share of\ntrades placeable on the reference capital, and the curve of that small account.",
+        "operationId": "get_crypto_scorecard_api_crypto_scorecard_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "desk",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "testnet",
+                    "spot_paper"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crypto Scorecard"
       }
     },
     "/api/crypto/spot-rules": {

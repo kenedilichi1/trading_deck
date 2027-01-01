@@ -969,3 +969,18 @@ def test_spot_enforces_1x_leverage_ceiling_and_fee_slippage_aware_cash_cap() -> 
     gross_cost = verdict_capped.qty * fill_price * (Decimal(1) + fee_rate)
     assert gross_cost <= Decimal("20")
     assert verdict_capped.qty == Decimal("0.199")
+
+
+def test_reality_view_capital_defaults_to_20_and_can_be_set() -> None:
+    assert make_policy().reality_view.capital_usdt == Decimal("20")
+    raw = valid_raw_policy()
+    raw["reality_view"] = {"capital_usdt": "50"}
+    assert CryptoRiskPolicy.model_validate(raw).reality_view.capital_usdt == Decimal("50")
+
+
+@pytest.mark.parametrize("capital", ["0", "-5"])
+def test_reality_view_capital_must_be_positive(capital: str) -> None:
+    raw = valid_raw_policy()
+    raw["reality_view"] = {"capital_usdt": capital}
+    with pytest.raises(ValidationError):
+        CryptoRiskPolicy.model_validate(raw)

@@ -124,6 +124,13 @@ class CryptoMicroMode(Record):
         return self
 
 
+class CryptoRealityView(Record):
+    """Analytics only: the account size the ledger re-prices every trade at. It never feeds a
+    trading decision, an order size or a risk check."""
+
+    capital_usdt: Decimal = Field(default=Decimal("20"), gt=0, allow_inf_nan=False)
+
+
 class EffectiveCryptoLimits(Record):
     is_micro_active: bool
     anti_martingale_halved: bool
@@ -144,6 +151,7 @@ class CryptoRiskPolicy(Record):
     exposure: CryptoExposure
     kill_switch: CryptoKillSwitch
     micro_mode: CryptoMicroMode = Field(default_factory=CryptoMicroMode)
+    reality_view: CryptoRealityView = Field(default_factory=CryptoRealityView)
 
     @model_validator(mode="after")
     def _pairs_are_known_crypto(self) -> Self:

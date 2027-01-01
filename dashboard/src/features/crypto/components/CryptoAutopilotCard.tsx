@@ -25,6 +25,7 @@ import {
   deskTitle,
   laneStrategyName,
 } from "@/features/crypto/utils/autopilot";
+import { laneReasonLabel } from "@/features/crypto/utils/scorecard";
 import { api } from "@/api/client";
 import type {
   AutopilotDesk,
@@ -153,6 +154,7 @@ function DeskPanel({
               <Table.Th>TF</Table.Th>
               <Table.Th>Last bar</Table.Th>
               <Table.Th>Outcome</Table.Th>
+              <Table.Th>Why</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -163,6 +165,7 @@ function DeskPanel({
                 <Table.Td>{l.lane.timeframe}</Table.Td>
                 <Table.Td>{l.last_bar_time ? utcLabel(l.last_bar_time) : "—"}</Table.Td>
                 <Table.Td>{l.last_error ?? l.last_outcome ?? "—"}</Table.Td>
+                <Table.Td>{laneReasonLabel(l.last_reason)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>

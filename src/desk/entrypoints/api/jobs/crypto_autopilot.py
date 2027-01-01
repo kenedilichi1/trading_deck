@@ -36,6 +36,7 @@ from desk.operations.domain.crypto_autopilot import (
     default_autopilot_lanes,
     due_lanes,
     lane_key,
+    lane_reason,
     latest_closed_bar_utc,
     next_bar_close_utc,
     strategy_selection_error,
@@ -404,10 +405,21 @@ class CryptoAutopilot:
             return True
         shown_bar = bar - lane.timeframe.duration  # the desk labels bars by open time
         outcome: str | None = None
+        reason: str | None = "error" if error is not None else None
         halt: str | None = None
         result = None if job is None else job.result
         if error is None and result is not None and result.kind == "crypto_run_step":
             outcome = result.outcome
+            reason = lane_reason(
+                error=None,
+                halted=result.halted,
+                halt_reason=result.halt_reason,
+                warming_up=result.warming_up,
+                signal_found=result.signal_found,
+                outcome=result.outcome,
+                position_action=result.position_action,
+                reasons=result.reasons,
+            )
             shown_bar = result.last_closed_bar_time or shown_bar
             detail = result.halt_reason or "the run step reported a halt"
             if result.kill_switch_triggered:
@@ -429,6 +441,7 @@ class CryptoAutopilot:
                     "last_bar_time": shown_bar,
                     "last_run_at": self._clock(),
                     "last_outcome": outcome if error is None else "error",
+                    "last_reason": reason,
                     "last_error": error,
                 }
             )

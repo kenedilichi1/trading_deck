@@ -831,3 +831,32 @@ def test_the_spot_desk_needs_neither_testnet_mode_nor_a_preflight(tmp_path: Path
     assert rig.preflight_calls == 0
     assert rig.autopilot.status().state == "running"
     assert len(rig.jobs.run_steps) == 12
+
+
+def test_each_lane_shows_why_it_did_what_it_did(tmp_path: Path) -> None:
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        if not isinstance(r, CryptoRunStepJob):
+            return "done", None, None
+        if r.params.symbol == "BTCUSDT":
+            return "done", run_step_result(r, reasons=["position_held_by:crypto_range_1h"]), None
+        if r.params.symbol == "ETHUSDT":
+            return "done", run_step_result(r, outcome="rejected", reasons=["fee_gate_failed"]), None
+        return "done", run_step_result(r), None
+
+    rig = Rig(tmp_path, handler=handler)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    reasons = {ls.lane.symbol: ls.last_reason for ls in rig.autopilot.status().lanes}
+    assert reasons["BTCUSDT"] == "held by crypto_range_1h"
+    assert reasons["ETHUSDT"] == "rejected: fee_gate_failed"
+    assert reasons["SOLUSDT"] == "no signal"
+
+
+def test_a_failed_lane_job_shows_error_as_its_reason(tmp_path: Path) -> None:
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        return ("failed", None, "boom") if isinstance(r, CryptoRunStepJob) else ok_handler(r)
+
+    rig = Rig(tmp_path, handler=handler)
+    rig.autopilot.start(TESTNET_ONLY)
+    rig.autopilot.tick()
+    assert {ls.last_reason for ls in rig.autopilot.status().lanes} == {"error"}

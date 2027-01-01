@@ -335,6 +335,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Ledger
+         * @description Round-trip trades of both desks, newest first, each re-priced on the reference
+         *     capital (the $20 reality view). Open positions are listed apart, not as trades.
+         */
+        get: operations["get_crypto_ledger_api_crypto_ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/market-map": {
         parameters: {
             query?: never;
@@ -469,6 +490,27 @@ export interface paths {
          * @description Queue one deterministic dry-run or testnet crypto execution cycle.
          */
         post: operations["start_crypto_run_step_api_crypto_run_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Scorecard
+         * @description One row per (desk, strategy): the statistics in R, the fee share, the share of
+         *     trades placeable on the reference capital, and the curve of that small account.
+         */
+        get: operations["get_crypto_scorecard_api_crypto_scorecard_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1275,6 +1317,8 @@ export interface components {
             last_error?: string | null;
             /** Last Outcome */
             last_outcome?: string | null;
+            /** Last Reason */
+            last_reason?: string | null;
             /** Last Run At */
             last_run_at?: string | null;
         };
@@ -2908,6 +2952,31 @@ export interface components {
             /** Touches */
             touches: number;
         };
+        /** CurvePointView */
+        CurvePointView: {
+            /** Equity Usdt */
+            equity_usdt: number;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+        };
+        /** CurveSkippedView */
+        CurveSkippedView: {
+            /** After Daily Stop */
+            after_daily_stop: number;
+            /** After Drawdown Stop */
+            after_drawdown_stop: number;
+            /** After Weekly Stop */
+            after_weekly_stop: number;
+            /** Fee Gate */
+            fee_gate: number;
+            /** Unplaceable */
+            unplaceable: number;
+            /** Unpriced */
+            unpriced: number;
+        };
         /** DashboardPreferences */
         DashboardPreferences: {
             /**
@@ -3440,6 +3509,77 @@ export interface components {
             /** Verdict */
             verdict: string | null;
         };
+        /** LedgerResponse */
+        LedgerResponse: {
+            /** Count */
+            count: number;
+            /** Open Trades */
+            open_trades: components["schemas"]["OpenTradeView"][];
+            /** Trades */
+            trades: components["schemas"]["LedgerTradeView"][];
+            /** Unresolved */
+            unresolved: number;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** LedgerTradeView */
+        LedgerTradeView: {
+            /** Close Records */
+            close_records: number;
+            /**
+             * Closed At
+             * Format: date-time
+             */
+            closed_at: string;
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Entry Price */
+            entry_price: string;
+            /** Exit Price */
+            exit_price: string | null;
+            /** Exit Reason */
+            exit_reason: string;
+            /** Fees Usdt */
+            fees_usdt: string | null;
+            /** Initial Stop */
+            initial_stop: string;
+            /** Mae R */
+            mae_r: number | null;
+            /** Mfe R */
+            mfe_r: number | null;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Pnl Usdt */
+            pnl_usdt: string | null;
+            /** Qty */
+            qty: string;
+            /** R Multiple */
+            r_multiple: number | null;
+            reality: components["schemas"]["TradeRealityView"];
+            /** Regime */
+            regime: string | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Source */
+            source: string;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Trade Id */
+            trade_id: string;
+            /** Warnings */
+            warnings: string[];
+        };
         /**
          * LimitGauge
          * @description How much of one loss limit is used. All strings; None when not known.
@@ -3579,6 +3719,34 @@ export interface components {
         NewsListResponse: {
             /** Items */
             items: components["schemas"]["NewsItemView"][];
+        };
+        /** OpenTradeView */
+        OpenTradeView: {
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Entry Price */
+            entry_price: string;
+            /** Initial Stop */
+            initial_stop: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Qty */
+            qty: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
         };
         /** OverlayPoint */
         OverlayPoint: {
@@ -4091,6 +4259,80 @@ export interface components {
             /** Trades */
             trades: number;
         };
+        /** ScorecardResponse */
+        ScorecardResponse: {
+            /** Capital Usdt */
+            capital_usdt: number;
+            /** Curve Model */
+            curve_model: string;
+            /** Rows */
+            rows: components["schemas"]["ScorecardRowView"][];
+            /** Unpriced Trades */
+            unpriced_trades: number;
+            /** Unresolved */
+            unresolved: number;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** ScorecardRowView */
+        ScorecardRowView: {
+            /** Avg Loss R */
+            avg_loss_r: number | null;
+            /** Avg Win R */
+            avg_win_r: number | null;
+            /** Best Mfe R */
+            best_mfe_r: number | null;
+            /** Curve */
+            curve: components["schemas"]["CurvePointView"][];
+            curve_skipped: components["schemas"]["CurveSkippedView"];
+            /** Curve Start Usdt */
+            curve_start_usdt: number;
+            /** Curve Stopped At */
+            curve_stopped_at: string | null;
+            /** Curve Trades Skipped */
+            curve_trades_skipped: number;
+            /** Curve Trades Taken */
+            curve_trades_taken: number;
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Estimated Trades */
+            estimated_trades: number;
+            /** Expectancy R */
+            expectancy_r: number | null;
+            /** Fee Share Of R */
+            fee_share_of_r: number | null;
+            /** Longest Losing Streak */
+            longest_losing_streak: number;
+            /** Max Drawdown R */
+            max_drawdown_r: number;
+            /** Min Track Record Trades */
+            min_track_record_trades: number | null;
+            /** Placeable Rate */
+            placeable_rate: number | null;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Psr */
+            psr: number | null;
+            /** Reality Expectancy R */
+            reality_expectancy_r: number | null;
+            /** Reality Trades */
+            reality_trades: number;
+            /** Strategy */
+            strategy: string;
+            /** Trades */
+            trades: number;
+            /** Trades Needed */
+            trades_needed: number | null;
+            /** Unpriced Trades */
+            unpriced_trades: number;
+            /** Win Rate */
+            win_rate: number | null;
+            /** Worst Mae R */
+            worst_mae_r: number | null;
+        };
         /** SessionRequest */
         SessionRequest: {
             /** Token */
@@ -4370,6 +4612,27 @@ export interface components {
             last_time: string | null;
             /** Timeframe */
             timeframe: string;
+        };
+        /** TradeRealityView */
+        TradeRealityView: {
+            /** Capital Usdt */
+            capital_usdt: number;
+            /** Effective Risk Pct */
+            effective_risk_pct: number | null;
+            /** Fee Gate Passes */
+            fee_gate_passes: boolean | null;
+            /** Fee Share Of R */
+            fee_share_of_r: number | null;
+            /** Placeable */
+            placeable: boolean;
+            /** Pnl Usdt */
+            pnl_usdt: number | null;
+            /** Qty */
+            qty: string | null;
+            /** R Multiple */
+            r_multiple: number | null;
+            /** Reason */
+            reason: string | null;
         };
         /** TradeView */
         TradeView: {
@@ -5098,6 +5361,39 @@ export interface operations {
             };
         };
     };
+    get_crypto_ledger_api_crypto_ledger_get: {
+        parameters: {
+            query?: {
+                desk?: ("testnet" | "spot_paper") | null;
+                strategy?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_crypto_market_map_api_crypto_market_map_get: {
         parameters: {
             query?: {
@@ -5315,6 +5611,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_scorecard_api_crypto_scorecard_get: {
+        parameters: {
+            query?: {
+                desk?: ("testnet" | "spot_paper") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScorecardResponse"];
                 };
             };
             /** @description Validation Error */

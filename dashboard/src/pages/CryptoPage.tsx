@@ -14,6 +14,7 @@ import { CryptoRiskPreflightCard } from "@/features/crypto/components/CryptoRisk
 import { CryptoRunStepCard } from "@/features/crypto/components/CryptoRunStepCard";
 import { CryptoStatusCard } from "@/features/crypto/components/CryptoStatusCard";
 import { CryptoStrategiesCard } from "@/features/crypto/components/CryptoStrategiesCard";
+import { ScorecardCard } from "@/features/crypto/components/ScorecardCard";
 import { FundingPanel } from "@/features/crypto/components/FundingPanel";
 import { useApi } from "@/hooks/useApi";
 import { SessionNotice, useSession } from "@/providers/session";
@@ -76,6 +77,8 @@ export function CryptoPage() {
         effectiveKilled={shellCryptoStatus?.effective_killed === true}
         onCycle={handleCycleCompleted}
       />
+
+      <ScorecardCard refreshKey={cycleRefreshKey} />
 
       <Loaded state={statusApi.state}>
         {(status) => {
