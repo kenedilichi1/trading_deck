@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from desk.operations.application.crypto_executor import CryptoDecisionEntry, CryptoDecisionOutcome
 from desk.operations.application.position_ownership import (
+    has_loss_side_stop,
     latest_opening_entry,
     ownership_skip_reason,
     position_owner_entry,
@@ -101,3 +102,14 @@ def test_skip_reason_is_none_for_the_owner_and_names_the_holder_otherwise() -> N
     )
     assert ownership_skip_reason(None, "crypto_range_1h") == "position_owner_unknown"
     assert ownership_skip_reason("", "crypto_range_1h") == "position_owner_unknown"
+
+
+def test_has_loss_side_stop_needs_a_stop_on_the_losing_side_of_the_entry() -> None:
+    entry = Decimal("70000")
+    assert has_loss_side_stop(Side.BUY, entry, Decimal("68000"))
+    assert has_loss_side_stop(Side.SELL, entry, Decimal("72000"))
+    assert not has_loss_side_stop(Side.BUY, entry, None)
+    assert not has_loss_side_stop(Side.BUY, entry, Decimal("72000"))  # wrong side
+    assert not has_loss_side_stop(Side.SELL, entry, Decimal("68000"))
+    assert not has_loss_side_stop(Side.BUY, entry, Decimal("0"))
+    assert not has_loss_side_stop(Side.BUY, entry, entry)

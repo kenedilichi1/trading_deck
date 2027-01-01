@@ -111,6 +111,7 @@ Two strategies on the same coin used to act on one shared position: strategy B's
 - While a coin has an open position, other strategies on that coin **skip new entries**. Each skip is journaled with the reason (`position_held_by:<strategy>`).
 - Once the position closes, any strategy on that coin may enter again.
 - **An open position with no known owner** (opened outside the desk, or its journal entry is missing) is left alone: no strategy manages it, no strategy enters, and its exchange or paper stop-loss stays in place. The skip reason says so.
+- **A skipped position without a stop-loss on its losing side** (for example, the app died between the fill and placing the stop) would sit unprotected, because no strategy there may manage it. The run step fails closed: it engages `KILL_CRYPTO` (reason `position_stop_missing`), places no order, and both autopilots halt. The owner flattens the position from Safety, then resumes.
 - **Finding the owner:** spot paper positions already carry `strategy`. A testnet futures position's owner is the strategy of the most recent opening fill for that symbol in the crypto journal.
 
 **Why not the other two options**

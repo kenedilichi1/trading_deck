@@ -1,6 +1,7 @@
 """One owner per open position: who opened it, and what everyone else must do (pure)."""
 
 from collections.abc import Iterable
+from decimal import Decimal
 
 from desk.operations.application.crypto_executor import CryptoDecisionEntry, CryptoDecisionOutcome
 from desk.shared.domain.primitives import Side
@@ -54,3 +55,13 @@ def ownership_skip_reason(owner: str | None, strategy: str) -> str | None:
     if owner != strategy:
         return f"position_held_by:{owner}"
     return None
+
+
+def has_loss_side_stop(side: Side, avg_price: Decimal, stop_loss: Decimal | None) -> bool:
+    """True when the position has a positive stop on its losing side of the entry price."""
+    return (
+        stop_loss is not None
+        and stop_loss > 0
+        and avg_price > 0
+        and side.sign * (avg_price - stop_loss) > 0
+    )

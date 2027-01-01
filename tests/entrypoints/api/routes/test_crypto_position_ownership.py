@@ -64,8 +64,9 @@ def seed(
 class Exchange:
     """A fake Gate.io testnet with one open BTC long and its stop order; records the writes."""
 
-    def __init__(self, *, open_long: bool = True) -> None:
+    def __init__(self, *, open_long: bool = True, with_stop: bool = True) -> None:
         self.open_long = open_long
+        self.with_stop = with_stop
         self.writes: list[tuple[str, str]] = []
 
     def __call__(
@@ -87,6 +88,8 @@ class Exchange:
                 return []
             return [{"contract": "BTC_USDT", "size": 100, "entry_price": "70000.0"}]
         if method == "GET" and url.endswith("/futures/usdt/price_orders"):
+            if not self.with_stop:
+                return []
             return [
                 {
                     "id": 501,
@@ -222,6 +225,45 @@ def test_testnet_unknown_owner_is_left_alone_with_its_stop_in_place(tmp_path: Pa
     assert exchange.writes == []
     skip = journal(client)[0]
     assert skip["outcome"] == "rejected" and skip["reasons"] == ["position_owner_unknown"]
+
+
+def test_testnet_unowned_position_without_a_stop_engages_the_crypto_kill_switch(
+    tmp_path: Path,
+) -> None:
+    exchange = Exchange(with_stop=False)  # e.g. the app died between the fill and the stop
+    client = tn_client(tmp_path, exchange)
+    res = run_step(client)
+    assert res["halted"] is True and res["kill_switch_triggered"] is True
+    assert res["position_action"] == "none"
+    assert "position_stop_missing" in res["reasons"]
+    assert exchange.writes == []  # it never trades; the owner flattens from Safety
+    flag = tmp_path / "runtime" / "KILL_CRYPTO"
+    assert flag.exists()
+    assert "stop-loss" in flag.read_text(encoding="utf-8")
+
+
+def test_testnet_non_owner_seeing_a_position_without_a_stop_engages_the_kill_switch(
+    tmp_path: Path,
+) -> None:
+    exchange = Exchange(with_stop=False)
+    client = tn_client(tmp_path, exchange)
+    seed(tmp_path / "runtime", OTHER, 20)  # owned by a strategy that may not be running
+    res = run_step(client)
+    assert res["kill_switch_triggered"] is True
+    assert (tmp_path / "runtime" / "KILL_CRYPTO").exists()
+    assert exchange.writes == []
+
+
+def test_testnet_a_kill_engaged_before_the_skip_still_wins(tmp_path: Path) -> None:
+    exchange = Exchange()
+    client = tn_client(tmp_path, exchange)
+    seed(tmp_path / "runtime", OTHER, 20)
+    (tmp_path / "runtime").mkdir(exist_ok=True)
+    (tmp_path / "runtime" / "KILL_CRYPTO").write_text("owner stop", encoding="utf-8")
+    res = run_step(client)
+    assert res["halted"] is True
+    assert res["reasons"][-1] == f"position_held_by:{OTHER}"
+    assert exchange.writes == []
 
 
 def test_testnet_a_rejected_entry_does_not_make_an_owner(tmp_path: Path) -> None:

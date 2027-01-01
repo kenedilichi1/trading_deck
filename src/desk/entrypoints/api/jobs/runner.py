@@ -77,6 +77,7 @@ from desk.operations.application.crypto_executor import (
 )
 from desk.operations.application.crypto_runner import CryptoLiveRunner
 from desk.operations.application.position_ownership import (
+    has_loss_side_stop,
     ownership_skip_reason,
     position_owner_entry,
 )
@@ -1007,8 +1008,21 @@ class DeskJobRunner:
                 entry_record.strategy if entry_record is not None else None, spec.name
             )
             if skip_reason is not None:
-                step_res = live_runner.step((), book, run_prefix=run_prefix)
+                # Nobody here may manage this position, so one without a stop-loss on its
+                # losing side would sit unprotected: fail closed (the owner flattens it from
+                # Safety, then resumes).
                 reasons = [skip_reason]
+                stop_missing = not has_loss_side_stop(
+                    existing_pos.side, existing_pos.avg_price, existing_pos.stop_loss
+                )
+                if stop_missing:
+                    engage_crypto_kill(
+                        f"{p.symbol} position has no verified stop-loss and no strategy here may "
+                        "manage it; use Safety → Flatten, then Resume Crypto",
+                        now,
+                    )
+                    reasons.insert(0, "position_stop_missing")
+                step_res = live_runner.step((), book, run_prefix=run_prefix)
                 if step_res.halt_reason:
                     reasons.insert(0, step_res.halt_reason)
                 _journal_position_skip(
@@ -1022,7 +1036,7 @@ class DeskJobRunner:
                     timeframe=str(tf),
                     skip_reason=skip_reason,
                     reasons=tuple(reasons),
-                    kill_switch_triggered=step_res.halted,
+                    kill_switch_triggered=stop_missing or step_res.halted,
                 )
                 reporter.log(f"{spec.name} on {p.symbol} {tf}: {skip_reason}; skipping")
                 reporter.progress(1.0)
@@ -1042,6 +1056,7 @@ class DeskJobRunner:
                         position_action="none",
                         signal_found=False,
                         reasons=reasons,
+                        kill_switch_triggered=stop_missing,
                     ),
                     None,
                 )
