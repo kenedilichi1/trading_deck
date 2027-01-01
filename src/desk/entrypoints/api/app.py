@@ -75,6 +75,7 @@ from desk.market_data.infrastructure.read_models import (
     data_status,
     read_bars,
 )
+from desk.operations.domain.crypto_autopilot import AutopilotDesk
 from desk.operations.infrastructure.read_models import (
     EquityCurve,
     Overview,
@@ -559,33 +560,44 @@ def _install_job_routers(
             ],
         )
 
-    def spec_pairs(spec: str) -> frozenset[str]:
-        """The `pairs` a crypto strategy file lists (the runner refuses any other symbol)."""
+    def spec_summary(spec: str) -> tuple[str, tuple[str, ...]]:
+        """A crypto strategy file's display name and the `pairs` it lists (the runner refuses
+        any other symbol)."""
         raw = load_spec_file(resolve_inside(cfg.strategies_root / "crypto", f"crypto/{spec}"))
-        pairs = raw.get("pairs") if isinstance(raw, dict) else None
+        if not isinstance(raw, dict):
+            raise ValueError(f"{spec} is not a strategy file")
+        pairs = raw.get("pairs")
         if not isinstance(pairs, list) or not all(isinstance(p, str) for p in pairs):
             raise ValueError(f"{spec} has no pairs list")
-        return frozenset(pairs)
+        name = raw.get("name")
+        return (name if isinstance(name, str) else spec.removesuffix(".yaml")), tuple(pairs)
 
-    autopilot = CryptoAutopilot(
-        jobs=jobs,
-        clock=cfg.clock,
-        crypto_flag=crypto_flag,
-        global_flag=global_flag,
-        account_mode=lambda: cfg.crypto_policy_loader().account_mode,
-        preflight=preflight,
-        spec_pairs=spec_pairs,
-    )
-    app.state.autopilot = autopilot
-    app.include_router(crypto_autopilot_router(autopilot, write))
+    def spec_pairs(spec: str) -> frozenset[str]:
+        return frozenset(spec_summary(spec)[1])
+
+    autopilots: dict[AutopilotDesk, CryptoAutopilot] = {
+        desk: CryptoAutopilot(
+            desk=desk,
+            jobs=jobs,
+            clock=cfg.clock,
+            crypto_flag=crypto_flag,
+            global_flag=global_flag,
+            account_mode=lambda: cfg.crypto_policy_loader().account_mode,
+            preflight=preflight,
+            spec_pairs=spec_pairs,
+        )
+        for desk in ("testnet", "spot_paper")
+    }
+    app.state.autopilots = autopilots
+    app.include_router(crypto_autopilot_router(autopilots, write, spec_summary))
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """On shutdown, stop the crypto autopilot thread and the job worker (never touches flags)."""
     yield
-    autopilot: CryptoAutopilot | None = getattr(app.state, "autopilot", None)
-    if autopilot is not None:
+    autopilots: dict[AutopilotDesk, CryptoAutopilot] = getattr(app.state, "autopilots", {})
+    for autopilot in autopilots.values():
         autopilot.close()
     jobs: JobManager | None = getattr(app.state, "jobs", None)
     if jobs is not None:

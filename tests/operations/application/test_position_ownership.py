@@ -1,0 +1,103 @@
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from desk.operations.application.crypto_executor import CryptoDecisionEntry, CryptoDecisionOutcome
+from desk.operations.application.position_ownership import (
+    latest_opening_entry,
+    ownership_skip_reason,
+    position_owner_entry,
+)
+from desk.shared.domain.primitives import Side
+
+T0 = datetime(2026, 3, 20, 8, 0, tzinfo=UTC)
+TESTNET: tuple[CryptoDecisionOutcome, ...] = ("filled",)
+DRY: tuple[CryptoDecisionOutcome, ...] = ("dry_run", "filled")
+
+
+def entry(
+    strategy: str,
+    minutes: int,
+    *,
+    symbol: str = "BTCUSDT",
+    side: Side = Side.BUY,
+    outcome: CryptoDecisionOutcome = "filled",
+    reasons: tuple[str, ...] = (),
+) -> CryptoDecisionEntry:
+    return CryptoDecisionEntry(
+        time=T0 + timedelta(minutes=minutes),
+        strategy=strategy,
+        symbol=symbol,
+        side=side,
+        client_order_id=f"{strategy}-{minutes}",
+        outcome=outcome,
+        qty=Decimal("0.01"),
+        entry_price=Decimal("70000"),
+        stop_loss=Decimal("68000"),
+        bull_case="bull",
+        bear_case="bear",
+        reasons=reasons,
+    )
+
+
+def test_the_latest_opening_fill_wins_over_an_older_one() -> None:
+    entries = [entry("a", 0), entry("b", 60)]
+    found = latest_opening_entry(entries, symbol="BTCUSDT", outcomes=TESTNET)
+    assert found is not None and found.strategy == "b"
+
+
+def test_latest_is_by_time_not_by_file_order() -> None:
+    entries = [entry("b", 60), entry("a", 0)]
+    found = latest_opening_entry(entries, symbol="BTCUSDT", outcomes=TESTNET)
+    assert found is not None and found.strategy == "b"
+
+
+def test_on_equal_times_the_first_listed_entry_wins_as_the_journal_lists_newest_first() -> None:
+    entries = [entry("newer_line", 60), entry("older_line", 60)]
+    found = latest_opening_entry(entries, symbol="BTCUSDT", outcomes=TESTNET)
+    assert found is not None and found.strategy == "newer_line"
+
+
+def test_management_rejected_and_other_symbol_entries_are_not_opening_fills() -> None:
+    entries = [
+        entry("a", 0),
+        entry("b", 10, reasons=("position_closed: strategy_exit",)),
+        entry("c", 20, reasons=("stop_tightened: 1 -> 2",)),
+        entry("d", 30, outcome="rejected", reasons=("invalid_entry_price",)),
+        entry("e", 40, outcome="emergency_closed"),
+        entry("f", 50, symbol="ETHUSDT"),
+        entry("g", 60, outcome="dry_run"),
+    ]
+    found = latest_opening_entry(entries, symbol="BTCUSDT", outcomes=TESTNET)
+    assert found is not None and found.strategy == "a"
+
+
+def test_dry_run_outcomes_count_only_when_asked() -> None:
+    entries = [entry("a", 0), entry("g", 60, outcome="dry_run")]
+    found = latest_opening_entry(entries, symbol="BTCUSDT", outcomes=DRY)
+    assert found is not None and found.strategy == "g"
+    dry_close = [entry("a", 0), entry("g", 60, outcome="dry_run", reasons=("dry_run_close: x",))]
+    closed = latest_opening_entry(dry_close, symbol="BTCUSDT", outcomes=DRY)
+    assert closed is not None and closed.strategy == "a"
+
+
+def test_no_opening_fill_means_no_entry() -> None:
+    assert latest_opening_entry([], symbol="BTCUSDT", outcomes=TESTNET) is None
+    only_rejected = [entry("a", 0, outcome="rejected")]
+    assert latest_opening_entry(only_rejected, symbol="BTCUSDT", outcomes=TESTNET) is None
+
+
+def test_owner_entry_needs_the_latest_fill_to_match_the_position_side() -> None:
+    entries = [entry("a", 0, side=Side.BUY), entry("b", 60, side=Side.SELL)]
+    sell = position_owner_entry(entries, symbol="BTCUSDT", side=Side.SELL, outcomes=TESTNET)
+    assert sell is not None and sell.strategy == "b"
+    # a long is open but the newest fill was a short: the long's opener is not known
+    assert position_owner_entry(entries, symbol="BTCUSDT", side=Side.BUY, outcomes=TESTNET) is None
+
+
+def test_skip_reason_is_none_for_the_owner_and_names_the_holder_otherwise() -> None:
+    assert ownership_skip_reason("crypto_trend_4h", "crypto_trend_4h") is None
+    assert ownership_skip_reason("crypto_trend_4h", "crypto_range_1h") == (
+        "position_held_by:crypto_trend_4h"
+    )
+    assert ownership_skip_reason(None, "crypto_range_1h") == "position_owner_unknown"
+    assert ownership_skip_reason("", "crypto_range_1h") == "position_owner_unknown"

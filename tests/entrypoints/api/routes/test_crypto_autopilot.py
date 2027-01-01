@@ -124,36 +124,86 @@ def make(
     return TestClient(app, base_url="http://127.0.0.1:8765"), runner
 
 
-def wait_cycles(client: TestClient, n: int = 1) -> dict[str, Any]:
+BASE = "/api/crypto/autopilot"
+TESTNET_SPECS = ["crypto_trend_4h.yaml", "crypto_range_1h.yaml"]
+SPOT_SPECS = [
+    "spot_trend_continuation_4h.yaml",
+    "spot_pullback_zone_1h.yaml",
+    "spot_range_reversion_1h.yaml",
+    "spot_momentum_breakout_1h.yaml",
+]
+
+
+def desk_status(client: TestClient, desk: str) -> dict[str, Any]:
+    body: dict[str, Any] = client.get(BASE).json()[desk]
+    return body
+
+
+def wait_cycles(client: TestClient, desk: str, n: int = 1) -> dict[str, Any]:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        body: dict[str, Any] = client.get("/api/crypto/autopilot").json()
+        body = desk_status(client, desk)
         if body["cycles_completed"] >= n:
             return body
         time.sleep(0.01)
     raise AssertionError("no cycle completed")
 
 
-def test_a_fresh_app_is_stopped(tmp_path: Path) -> None:
+def stop_both(client: TestClient) -> None:
+    for desk in ("testnet", "spot_paper"):
+        client.post(f"{BASE}/{desk}/stop")
+
+
+def test_a_fresh_app_has_both_desks_stopped(tmp_path: Path) -> None:
     client, _ = make(tmp_path)
-    body = client.get("/api/crypto/autopilot").json()
-    assert body["state"] == "stopped"
-    assert body["cycles_completed"] == 0 and body["lanes"] == []
-    assert body["config"] == {
-        "enable_testnet": True,
-        "enable_spot_paper": True,
-        "bar_close_buffer_seconds": 15,
-        "max_consecutive_errors": 3,
+    body = client.get(BASE).json()
+    assert set(body) == {"testnet", "spot_paper"}
+    for desk in ("testnet", "spot_paper"):
+        assert body[desk]["state"] == "stopped"
+        assert body[desk]["cycles_completed"] == 0 and body[desk]["lanes"] == []
+        assert body[desk]["config"] == {
+            "desk": desk,
+            "strategies": [],
+            "bar_close_buffer_seconds": 15,
+            "max_consecutive_errors": 3,
+        }
+
+
+def test_the_catalogue_lists_each_desks_strategies_with_pairs(tmp_path: Path) -> None:
+    client, _ = make(tmp_path)
+    body = client.get(f"{BASE}/catalogue").json()
+    assert [s["spec"] for s in body["testnet"]] == TESTNET_SPECS
+    assert [s["spec"] for s in body["spot_paper"]] == SPOT_SPECS
+    trend = body["testnet"][0]
+    assert trend == {
+        "spec": "crypto_trend_4h.yaml",
+        "name": "crypto_trend_4h",
+        "timeframe": "H4",
+        "pairs": ["BTCUSDT", "ETHUSDT"],
     }
+    pullback = body["spot_paper"][1]
+    assert pullback["timeframe"] == "H1"
+    assert pullback["pairs"] == ["BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT"]
 
 
-def test_start_with_both_toggles_off_is_422(tmp_path: Path) -> None:
+def test_an_unknown_desk_is_refused(tmp_path: Path) -> None:
     client, _ = make(tmp_path)
-    r = client.post(
-        "/api/crypto/autopilot/start", json={"enable_testnet": False, "enable_spot_paper": False}
-    )
-    assert r.status_code == 422
-    assert client.get("/api/crypto/autopilot").json()["state"] == "stopped"
+    assert client.post(f"{BASE}/futures/start", json={}).status_code in (404, 422)
+    assert client.post(f"{BASE}/futures/stop").status_code in (404, 422)
+
+
+def test_start_with_no_strategy_unknown_or_other_desk_is_422(tmp_path: Path) -> None:
+    client, _ = make(tmp_path)
+    for desk, picked in (
+        ("testnet", []),
+        ("testnet", ["nope.yaml"]),
+        ("testnet", ["spot_pullback_zone_1h.yaml"]),
+        ("spot_paper", ["crypto_trend_4h.yaml"]),
+        ("spot_paper", ["spot_pullback_zone_1h.yaml", "crypto_range_1h.yaml"]),
+    ):
+        r = client.post(f"{BASE}/{desk}/start", json={"strategies": picked})
+        assert r.status_code == 422, (desk, picked)
+        assert desk_status(client, desk)["state"] == "stopped"
 
 
 def test_start_while_killed_is_409_and_points_to_the_dashboard(tmp_path: Path) -> None:
@@ -161,11 +211,12 @@ def test_start_while_killed_is_409_and_points_to_the_dashboard(tmp_path: Path) -
     flag = tmp_path / "runtime" / "KILL_CRYPTO"
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text("")
-    r = client.post("/api/crypto/autopilot/start", json={})
-    assert r.status_code == 409
-    assert "Safety → Resume" in r.json()["detail"]
+    for desk in ("testnet", "spot_paper"):
+        r = client.post(f"{BASE}/{desk}/start", json={})
+        assert r.status_code == 409
+        assert "Safety → Resume" in r.json()["detail"]
+        assert desk_status(client, desk)["state"] == "stopped"
     assert flag.exists()
-    assert client.get("/api/crypto/autopilot").json()["state"] == "stopped"
 
 
 def test_the_global_kill_flag_also_refuses(tmp_path: Path) -> None:
@@ -173,98 +224,127 @@ def test_the_global_kill_flag_also_refuses(tmp_path: Path) -> None:
     flag = tmp_path / "runtime" / "KILL"
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text("")
-    assert client.post("/api/crypto/autopilot/start", json={}).status_code == 409
+    assert client.post(f"{BASE}/spot_paper/start", json={}).status_code == 409
 
 
 def test_a_failed_testnet_preflight_is_422_with_the_check_details(tmp_path: Path) -> None:
     client, runner = make(tmp_path, keys=False)
-    r = client.post("/api/crypto/autopilot/start", json={"enable_spot_paper": False})
+    r = client.post(f"{BASE}/testnet/start", json={})
     assert r.status_code == 422
     detail = r.json()["detail"]
     assert "GATE_TESTNET_API_KEY" in detail and "credentials" in detail
-    assert client.get("/api/crypto/autopilot").json()["state"] == "stopped"
+    assert desk_status(client, "testnet")["state"] == "stopped"
     assert runner.run_steps == 0
 
 
-def test_a_live_crypto_policy_is_refused(tmp_path: Path) -> None:
+def test_a_live_crypto_policy_is_refused_on_both_desks(tmp_path: Path) -> None:
     client, _ = make(tmp_path, mode="live")
-    r = client.post("/api/crypto/autopilot/start", json={"enable_testnet": False})
-    assert r.status_code == 422 and "live" in r.json()["detail"]
+    for desk in ("testnet", "spot_paper"):
+        r = client.post(f"{BASE}/{desk}/start", json={})
+        assert r.status_code == 422 and "live" in r.json()["detail"]
 
 
-def test_start_runs_cycles_and_a_second_start_is_409_then_stop_and_start_again(
+def test_an_omitted_or_null_strategy_list_means_all_of_the_desks_strategies(
     tmp_path: Path,
 ) -> None:
     client, runner = make(tmp_path)
     with client:
-        started = client.post("/api/crypto/autopilot/start", json={})
-        assert started.status_code == 200
-        assert started.json()["state"] in ("starting", "running")
-        body = wait_cycles(client)
-        assert body["state"] == "running" and len(body["lanes"]) == 16  # no SOLUSDT testnet lanes
-        assert runner.run_steps == 16
-        assert client.post("/api/crypto/autopilot/start", json={}).status_code == 409
-
-        stopped = client.post("/api/crypto/autopilot/stop")
-        assert stopped.status_code == 200 and stopped.json()["state"] == "stopped"
-
-        again = client.post("/api/crypto/autopilot/start", json={"enable_testnet": False})
-        assert again.status_code == 200
-        body = wait_cycles(client)
-        assert body["state"] == "running" and len(body["lanes"]) == 12
-        assert client.post("/api/crypto/autopilot/stop").json()["state"] == "stopped"
+        try:
+            assert client.post(f"{BASE}/spot_paper/start").status_code == 200
+            body = wait_cycles(client, "spot_paper")
+            assert body["config"]["strategies"] == SPOT_SPECS and len(body["lanes"]) == 12
+            assert client.post(f"{BASE}/spot_paper/stop").json()["state"] == "stopped"
+            r = client.post(f"{BASE}/spot_paper/start", json={"strategies": None})
+            assert r.status_code == 200 and r.json()["config"]["strategies"] == SPOT_SPECS
+        finally:
+            stop_both(client)
+    assert runner.run_steps >= 12
 
 
-def test_app_shutdown_joins_the_worker_thread(tmp_path: Path) -> None:
+def test_the_desks_start_and_stop_independently(tmp_path: Path) -> None:
+    client, runner = make(tmp_path)
+    with client:
+        try:
+            started = client.post(f"{BASE}/testnet/start", json={})
+            assert started.status_code == 200
+            assert started.json()["state"] in ("starting", "running")
+            body = wait_cycles(client, "testnet")
+            assert len(body["lanes"]) == 4  # no SOLUSDT testnet lanes
+            assert desk_status(client, "spot_paper")["state"] == "stopped"
+            assert client.post(f"{BASE}/testnet/start", json={}).status_code == 409
+
+            assert client.post(f"{BASE}/spot_paper/start", json={}).status_code == 200
+            assert len(wait_cycles(client, "spot_paper")["lanes"]) == 12
+
+            stopped = client.post(f"{BASE}/testnet/stop")
+            assert stopped.status_code == 200 and stopped.json()["state"] == "stopped"
+            assert desk_status(client, "spot_paper")["state"] == "running"
+            again = client.post(f"{BASE}/testnet/start", json={"strategies": TESTNET_SPECS[1:]})
+            assert again.status_code == 200
+            assert wait_cycles(client, "testnet")["config"]["strategies"] == TESTNET_SPECS[1:]
+        finally:
+            stop_both(client)
+    assert runner.run_steps == 16 + 2
+
+
+def test_app_shutdown_joins_both_worker_threads(tmp_path: Path) -> None:
     client, _ = make(tmp_path)
     with client:
-        client.post("/api/crypto/autopilot/start", json={"enable_testnet": False})
-        wait_cycles(client)
-        autopilot = client.app.state.autopilot  # type: ignore[attr-defined]
-        assert autopilot.thread_alive
-    assert not autopilot.thread_alive
+        client.post(f"{BASE}/spot_paper/start", json={})
+        client.post(f"{BASE}/testnet/start", json={})
+        wait_cycles(client, "spot_paper")
+        wait_cycles(client, "testnet")
+        autopilots = client.app.state.autopilots  # type: ignore[attr-defined]
+        assert all(a.thread_alive for a in autopilots.values())
+    assert not any(a.thread_alive for a in autopilots.values())
 
 
 def test_start_and_stop_need_the_session_when_sign_in_is_on(tmp_path: Path) -> None:
     client, _ = make(tmp_path, require_sign_in=True)
-    assert client.post("/api/crypto/autopilot/start", json={}).status_code in (401, 403)
-    assert client.post("/api/crypto/autopilot/stop").status_code in (401, 403)
-    assert client.get("/api/crypto/autopilot").status_code == 200
+    assert client.post(f"{BASE}/testnet/start", json={}).status_code in (401, 403)
+    assert client.post(f"{BASE}/spot_paper/stop").status_code in (401, 403)
+    assert client.get(BASE).status_code == 200
+    assert client.get(f"{BASE}/catalogue").status_code == 200
 
 
 def test_the_autopilot_routes_are_in_the_schema(tmp_path: Path) -> None:
     client, _ = make(tmp_path)
     paths = client.get("/openapi.json").json()["paths"]
     assert {
-        "/api/crypto/autopilot",
-        "/api/crypto/autopilot/start",
-        "/api/crypto/autopilot/stop",
+        BASE,
+        f"{BASE}/catalogue",
+        f"{BASE}/{{desk}}/start",
+        f"{BASE}/{{desk}}/stop",
     } <= set(paths)
 
 
 def test_lanes_follow_the_pairs_in_the_real_strategy_files(tmp_path: Path) -> None:
     client, runner = make(tmp_path)
     try:
-        assert client.post("/api/crypto/autopilot/start", json={}).status_code == 200
-        body = wait_cycles(client)
-        lanes = [(s["lane"]["spec"], s["lane"]["symbol"]) for s in body["lanes"]]
+        assert client.post(f"{BASE}/testnet/start", json={}).status_code == 200
+        assert client.post(f"{BASE}/spot_paper/start", json={}).status_code == 200
+        lanes = [
+            (s["lane"]["spec"], s["lane"]["symbol"])
+            for desk in ("testnet", "spot_paper")
+            for s in wait_cycles(client, desk)["lanes"]
+        ]
         assert ("crypto_trend_4h.yaml", "SOLUSDT") not in lanes  # the spec lists BTC and ETH
         assert ("crypto_range_1h.yaml", "BTCUSDT") in lanes
         assert ("spot_pullback_zone_1h.yaml", "SOLUSDT_SPOT") in lanes
         assert len(lanes) == 16
         assert runner.run_steps == 16
-        assert body["consecutive_errors"] == 0
+        for desk in ("testnet", "spot_paper"):
+            assert desk_status(client, desk)["consecutive_errors"] == 0
     finally:
-        client.post("/api/crypto/autopilot/stop")
+        stop_both(client)
 
 
-def test_testnet_in_paper_mode_is_refused_but_spot_paper_alone_starts(tmp_path: Path) -> None:
+def test_testnet_in_paper_mode_is_refused_but_the_spot_desk_starts(tmp_path: Path) -> None:
     client, _ = make(tmp_path, mode="paper")
-    refused = client.post("/api/crypto/autopilot/start", json={})
+    refused = client.post(f"{BASE}/testnet/start", json={})
     assert refused.status_code == 422
-    assert "Run Gate.io Testnet" in refused.json()["detail"]
+    assert "Gate.io Testnet desk" in refused.json()["detail"]
     try:
-        spot = client.post("/api/crypto/autopilot/start", json={"enable_testnet": False})
-        assert spot.status_code == 200
+        assert client.post(f"{BASE}/spot_paper/start", json={}).status_code == 200
     finally:
-        client.post("/api/crypto/autopilot/stop")
+        stop_both(client)

@@ -109,7 +109,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/crypto/autopilot/start": {
+    "/api/crypto/autopilot/catalogue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Autopilot Catalogue */
+        get: operations["get_crypto_autopilot_catalogue_api_crypto_autopilot_catalogue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/autopilot/{desk}/start": {
         parameters: {
             query?: never;
             header?: never;
@@ -119,14 +136,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Start Crypto Autopilot */
-        post: operations["start_crypto_autopilot_api_crypto_autopilot_start_post"];
+        post: operations["start_crypto_autopilot_api_crypto_autopilot__desk__start_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/crypto/autopilot/stop": {
+    "/api/crypto/autopilot/{desk}/stop": {
         parameters: {
             query?: never;
             header?: never;
@@ -136,7 +153,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Stop Crypto Autopilot */
-        post: operations["stop_crypto_autopilot_api_crypto_autopilot_stop_post"];
+        post: operations["stop_crypto_autopilot_api_crypto_autopilot__desk__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1221,20 +1238,20 @@ export interface components {
              */
             bar_close_buffer_seconds: number;
             /**
-             * Enable Spot Paper
-             * @default true
+             * Desk
+             * @enum {string}
              */
-            enable_spot_paper: boolean;
-            /**
-             * Enable Testnet
-             * @default true
-             */
-            enable_testnet: boolean;
+            desk: "testnet" | "spot_paper";
             /**
              * Max Consecutive Errors
              * @default 3
              */
             max_consecutive_errors: number;
+            /**
+             * Strategies
+             * @default []
+             */
+            strategies: string[];
         };
         /** AutopilotLane */
         AutopilotLane: {
@@ -1435,6 +1452,17 @@ export interface components {
             /** Events */
             events: components["schemas"]["CalendarEventView"][];
         };
+        /** CatalogueStrategy */
+        CatalogueStrategy: {
+            /** Name */
+            name: string;
+            /** Pairs */
+            pairs: string[];
+            /** Spec */
+            spec: string;
+            /** Timeframe */
+            timeframe: string;
+        };
         /** ChartBarPoint */
         ChartBarPoint: {
             /** Close */
@@ -1556,22 +1584,26 @@ export interface components {
             /** Unrealised Pnl */
             unrealised_pnl?: string | null;
         };
+        /** CryptoAutopilotCatalogueResponse */
+        CryptoAutopilotCatalogueResponse: {
+            /** Spot Paper */
+            spot_paper: components["schemas"]["CatalogueStrategy"][];
+            /** Testnet */
+            testnet: components["schemas"]["CatalogueStrategy"][];
+        };
+        /** CryptoAutopilotDesksResponse */
+        CryptoAutopilotDesksResponse: {
+            spot_paper: components["schemas"]["CryptoAutopilotStatusResponse"];
+            testnet: components["schemas"]["CryptoAutopilotStatusResponse"];
+        };
         /** CryptoAutopilotStartRequest */
         CryptoAutopilotStartRequest: {
-            /**
-             * Enable Spot Paper
-             * @default true
-             */
-            enable_spot_paper: boolean;
-            /**
-             * Enable Testnet
-             * @default true
-             */
-            enable_testnet: boolean;
+            /** Strategies */
+            strategies?: string[] | null;
         };
         /**
          * CryptoAutopilotStatusResponse
-         * @description The autopilot's state, counters, next bar close and lanes.
+         * @description One desk's autopilot: state, counters, next bar close and lanes.
          */
         CryptoAutopilotStatusResponse: {
             config: components["schemas"]["AutopilotConfig"];
@@ -4617,18 +4649,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CryptoAutopilotStatusResponse"];
+                    "application/json": components["schemas"]["CryptoAutopilotDesksResponse"];
                 };
             };
         };
     };
-    start_crypto_autopilot_api_crypto_autopilot_start_post: {
+    get_crypto_autopilot_catalogue_api_crypto_autopilot_catalogue_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoAutopilotCatalogueResponse"];
+                };
+            };
+        };
+    };
+    start_crypto_autopilot_api_crypto_autopilot__desk__start_post: {
         parameters: {
             query?: never;
             header?: {
                 "X-Desk-CSRF"?: string | null;
             };
-            path?: never;
+            path: {
+                desk: "testnet" | "spot_paper";
+            };
             cookie?: {
                 desk_session?: string | null;
             };
@@ -4659,13 +4713,15 @@ export interface operations {
             };
         };
     };
-    stop_crypto_autopilot_api_crypto_autopilot_stop_post: {
+    stop_crypto_autopilot_api_crypto_autopilot__desk__stop_post: {
         parameters: {
             query?: never;
             header?: {
                 "X-Desk-CSRF"?: string | null;
             };
-            path?: never;
+            path: {
+                desk: "testnet" | "spot_paper";
+            };
             cookie?: {
                 desk_session?: string | null;
             };

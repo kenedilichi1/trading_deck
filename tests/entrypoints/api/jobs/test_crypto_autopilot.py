@@ -9,25 +9,26 @@ import pytest
 from desk.entrypoints.api.jobs.crypto_autopilot import AutopilotRefused, CryptoAutopilot
 from desk.entrypoints.api.jobs.manager import NotCancellable
 from desk.entrypoints.api.jobs.models import CryptoRunStepJob, Job, JobRequest, JobResult
-from desk.operations.domain.crypto_autopilot import AutopilotConfig
+from desk.operations.domain.crypto_autopilot import AutopilotConfig, AutopilotDesk
 from tests.entrypoints.api.jobs.crypto_autopilot_fixtures import (
     FakeClock,
     FakeJobs,
     Rig,
     SteppedJobs,
     all_pairs,
+    desk_config,
     failing_preflight,
     ok_handler,
     passing_preflight,
     run_step_result,
 )
 
-TESTNET_ONLY = AutopilotConfig(enable_spot_paper=False)
-SPOT_ONLY = AutopilotConfig(enable_testnet=False)
+TESTNET_ONLY = desk_config("testnet")
+SPOT_ONLY = desk_config("spot_paper")
 
 
 def started(rig: Rig, config: AutopilotConfig | None = None) -> Rig:
-    rig.autopilot.start(config or AutopilotConfig())
+    rig.autopilot.start(config or rig.config())
     rig.autopilot.warm_up()
     return rig
 
@@ -38,10 +39,39 @@ def test_a_fresh_controller_is_stopped(tmp_path: Path) -> None:
     assert status.cycles_completed == 0 and status.lanes == ()
 
 
-def test_start_refuses_when_both_toggles_are_off(tmp_path: Path) -> None:
+def test_start_refuses_when_no_strategy_is_selected(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig(enable_testnet=False, enable_spot_paper=False))
+        rig.autopilot.start(AutopilotConfig(desk="testnet", strategies=()))
+    assert e.value.status_code == 422 and "Tick at least one" in e.value.message
+    assert rig.autopilot.status().state == "stopped"
+    assert rig.preflight_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("desk", "strategy", "fragment"),
+    [
+        ("testnet", "nope.yaml", "Unknown"),
+        ("testnet", "spot_pullback_zone_1h.yaml", "other desk"),
+        ("spot_paper", "crypto_trend_4h.yaml", "other desk"),
+    ],
+)
+def test_start_refuses_an_unknown_or_other_desk_strategy(
+    tmp_path: Path, desk: AutopilotDesk, strategy: str, fragment: str
+) -> None:
+    rig = Rig(tmp_path, desk=desk)
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(desk_config(desk, strategy))
+    assert e.value.status_code == 422 and fragment in e.value.message
+    assert strategy in e.value.message
+    assert rig.autopilot.status().state == "stopped"
+    assert rig.preflight_calls == 0
+
+
+def test_start_refuses_a_config_for_the_other_desk(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, desk="testnet")
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(SPOT_ONLY)
     assert e.value.status_code == 422
     assert rig.autopilot.status().state == "stopped"
 
@@ -51,7 +81,7 @@ def test_start_refuses_while_a_kill_flag_is_engaged(tmp_path: Path, flag: str) -
     rig = Rig(tmp_path)
     getattr(rig, flag).write_text("")
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 409
     assert "Safety → Resume" in e.value.message
     assert "desk " not in e.value.message
@@ -62,7 +92,7 @@ def test_start_refuses_while_a_kill_flag_is_engaged(tmp_path: Path, flag: str) -
 def test_start_refuses_live_account_mode(tmp_path: Path) -> None:
     rig = Rig(tmp_path, account_mode="live")
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 422 and "live" in e.value.message
     assert rig.preflight_calls == 0
 
@@ -70,14 +100,14 @@ def test_start_refuses_live_account_mode(tmp_path: Path) -> None:
 def test_preflight_failure_refuses_start_with_check_details(tmp_path: Path) -> None:
     rig = Rig(tmp_path, preflight=failing_preflight)
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 422
     assert [c.name for c in e.value.checks] == ["credentials"]
     assert rig.autopilot.status().state == "stopped"
 
 
-def test_preflight_only_runs_when_testnet_is_on(tmp_path: Path) -> None:
-    rig = Rig(tmp_path, preflight=failing_preflight)
+def test_preflight_only_runs_for_the_testnet_desk(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, preflight=failing_preflight, desk="spot_paper")
     rig.autopilot.start(SPOT_ONLY)  # spot paper needs no keys
     assert rig.preflight_calls == 0
     assert rig.autopilot.status().state == "starting"
@@ -85,29 +115,32 @@ def test_preflight_only_runs_when_testnet_is_on(tmp_path: Path) -> None:
 
 def test_start_while_running_or_starting_is_refused(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
-    rig.autopilot.start(AutopilotConfig())
+    rig.autopilot.start(TESTNET_ONLY)
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 409
     rig.autopilot.warm_up()
     rig.autopilot.tick()
     assert rig.autopilot.status().state == "running"
     with pytest.raises(AutopilotRefused):
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
 
 
-def test_warm_up_fetches_h1_h4_d1_for_each_symbol_and_spot_only_when_on(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    started(rig, AutopilotConfig())
+def test_warm_up_fetches_h1_h4_d1_for_each_symbol_and_spot_only_on_the_spot_desk(
+    tmp_path: Path,
+) -> None:
+    rig = Rig(tmp_path, desk="spot_paper")
+    started(rig)
     assert len(rig.jobs.fetches) == 9
     assert {(f.params.symbol, f.params.timeframe) for f in rig.jobs.fetches} == {
         (s, tf) for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT") for tf in ("H1", "H4", "D1")
     }
     assert all(f.params.include_spot for f in rig.jobs.fetches)
 
-    rig2 = Rig(tmp_path / "b")
     (tmp_path / "b").mkdir()
-    started(rig2, TESTNET_ONLY)
+    rig2 = Rig(tmp_path / "b")
+    started(rig2)
+    assert len(rig2.jobs.fetches) == 9
     assert not any(f.params.include_spot for f in rig2.jobs.fetches)
 
 
@@ -123,22 +156,22 @@ def test_warm_up_failure_is_recorded_but_does_not_block(tmp_path: Path) -> None:
     assert status.last_error and "gate.io unreachable" in status.last_error
     rig.autopilot.tick()
     assert rig.autopilot.status().state == "running"
-    assert len(rig.jobs.run_steps) == 18
+    assert len(rig.jobs.run_steps) == 6
 
 
 def test_first_tick_runs_every_lane_live_with_the_spec_filename(tmp_path: Path) -> None:
     rig = started(Rig(tmp_path))
     rig.autopilot.tick()
     steps = rig.jobs.run_steps
-    assert len(steps) == 18
+    assert len(steps) == 6
     assert {s.params.bars_source for s in steps} == {"live"}
-    assert {s.params.execution_mode for s in steps} == {"testnet", "spot_paper"}
+    assert {s.params.execution_mode for s in steps} == {"testnet"}
     assert "crypto_trend_4h.yaml" in {s.params.spec for s in steps}
     status = rig.autopilot.status()
     assert status.state == "running"
     assert status.cycles_completed == 1
     assert status.last_cycle_at == rig.clock.now
-    assert len(status.lanes) == 18
+    assert len(status.lanes) == 6
     assert all(ls.last_bar_time is not None for ls in status.lanes)
 
 
@@ -151,15 +184,15 @@ def test_ticks_only_run_lanes_with_a_new_closed_bar(tmp_path: Path) -> None:
     assert rig.jobs.run_steps == []
     assert rig.autopilot.status().cycles_completed == 1
 
-    rig.clock.advance(hours=1)  # 13:00:20 -> only H1 lanes (3 testnet + 9 spot)
+    rig.clock.advance(hours=1)  # 13:00:20 -> only the 3 H1 lanes
     rig.autopilot.tick()
-    assert len(rig.jobs.run_steps) == 12
+    assert len(rig.jobs.run_steps) == 3
     assert rig.autopilot.status().cycles_completed == 2
 
     rig.jobs.requests.clear()
     rig.clock.advance(hours=3)  # 16:00:20 -> H4 closes too
     rig.autopilot.tick()
-    assert len(rig.jobs.run_steps) == 18
+    assert len(rig.jobs.run_steps) == 6
 
 
 def test_tick_returns_seconds_to_the_next_bar_close_plus_buffer(tmp_path: Path) -> None:
@@ -177,14 +210,14 @@ def test_tick_waits_out_the_close_buffer(tmp_path: Path) -> None:
     started(rig)
     rig.autopilot.tick()
     # the 11:00 bars count as closed, so the first cycle still runs every lane once
-    assert len(rig.jobs.run_steps) == 18
+    assert len(rig.jobs.run_steps) == 6
     rig.jobs.requests.clear()
     rig.clock.advance(seconds=5)  # 12:00:10: the 12:00 bar is not settled yet
     rig.autopilot.tick()
     assert rig.jobs.run_steps == []
     rig.clock.advance(seconds=5)  # 12:00:15
     rig.autopilot.tick()
-    assert len(rig.jobs.run_steps) == 18
+    assert len(rig.jobs.run_steps) == 6
 
 
 def test_fills_and_rejections_are_counted(tmp_path: Path) -> None:
@@ -208,7 +241,7 @@ def test_kill_flag_engaged_mid_run_halts_before_the_next_lane(tmp_path: Path) ->
         return ok_handler(r)
 
     rig.jobs.handler = handler
-    rig.autopilot.start(AutopilotConfig())
+    rig.autopilot.start(TESTNET_ONLY)
     rig.autopilot.tick()
     assert len(rig.jobs.run_steps) == 1
     status = rig.autopilot.status()
@@ -219,7 +252,7 @@ def test_kill_flag_engaged_mid_run_halts_before_the_next_lane(tmp_path: Path) ->
 
 def test_global_kill_flag_halts_before_the_first_lane(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
-    rig.autopilot.start(AutopilotConfig())
+    rig.autopilot.start(TESTNET_ONLY)
     rig.global_flag.write_text("")
     rig.autopilot.tick()
     assert rig.jobs.run_steps == []
@@ -243,7 +276,7 @@ def test_a_run_step_reporting_kill_or_halt_halts_the_autopilot(tmp_path: Path, f
         )
 
     rig = Rig(tmp_path, handler=handler)
-    rig.autopilot.start(AutopilotConfig())
+    rig.autopilot.start(TESTNET_ONLY)
     rig.autopilot.tick()
     assert len(rig.jobs.run_steps) == 1
     status = rig.autopilot.status()
@@ -297,24 +330,24 @@ def test_stop_goes_to_stopped_without_touching_flags_and_start_works_again(tmp_p
     assert not rig.crypto_flag.exists() and not rig.global_flag.exists()
     assert rig.autopilot.tick() is None
 
-    again = rig.autopilot.start(AutopilotConfig())
+    again = rig.autopilot.start(TESTNET_ONLY)
     assert again.state == "starting"
     assert again.cycles_completed == 0  # a new session
     rig.autopilot.warm_up()
     rig.jobs.requests.clear()
     rig.autopilot.tick()
-    assert len(rig.jobs.run_steps) == 18
+    assert len(rig.jobs.run_steps) == 6
 
 
 def test_stop_after_a_halt_returns_to_stopped_and_can_restart(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
-    rig.autopilot.start(AutopilotConfig())
+    rig.autopilot.start(TESTNET_ONLY)
     rig.global_flag.write_text("")
     rig.autopilot.tick()
     assert rig.autopilot.status().state == "halted"
     assert rig.autopilot.stop().state == "stopped"
     with pytest.raises(AutopilotRefused):  # still killed
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
 
 
 def test_stop_between_lanes_ends_the_cycle(tmp_path: Path) -> None:
@@ -325,7 +358,7 @@ def test_stop_between_lanes_ends_the_cycle(tmp_path: Path) -> None:
         return ok_handler(r)
 
     rig.jobs.handler = handler
-    rig.autopilot.start(AutopilotConfig())
+    rig.autopilot.start(TESTNET_ONLY)
     rig.autopilot.tick()
     assert len(rig.jobs.run_steps) == 1
     assert rig.autopilot.status().state == "stopped"
@@ -347,6 +380,7 @@ def wait_for(predicate: "object", timeout: float = 5.0) -> None:
 def threaded(tmp_path: Path) -> tuple[CryptoAutopilot, FakeJobs]:
     jobs = FakeJobs()
     autopilot = CryptoAutopilot(
+        desk="testnet",
         jobs=jobs,
         clock=FakeClock(),
         crypto_flag=tmp_path / "KILL_CRYPTO",
@@ -361,7 +395,7 @@ def threaded(tmp_path: Path) -> tuple[CryptoAutopilot, FakeJobs]:
 
 def test_the_worker_thread_runs_a_cycle_then_close_joins_it(tmp_path: Path) -> None:
     autopilot, jobs = threaded(tmp_path)
-    autopilot.start(AutopilotConfig())
+    autopilot.start(TESTNET_ONLY)
     wait_for(lambda: autopilot.status().cycles_completed == 1)
     assert autopilot.status().state == "running"
     thread = autopilot.worker
@@ -369,17 +403,17 @@ def test_the_worker_thread_runs_a_cycle_then_close_joins_it(tmp_path: Path) -> N
     autopilot.close()
     assert not thread.is_alive()
     assert autopilot.status().state == "stopped"
-    assert len(jobs.run_steps) == 18
+    assert len(jobs.run_steps) == 6
 
 
 def test_stop_then_start_again_with_the_real_thread(tmp_path: Path) -> None:
     autopilot, _ = threaded(tmp_path)
     try:
-        autopilot.start(AutopilotConfig())
+        autopilot.start(TESTNET_ONLY)
         wait_for(lambda: autopilot.status().cycles_completed == 1)
         assert autopilot.stop().state == "stopped"
         assert autopilot.worker is None or not autopilot.worker.is_alive()
-        autopilot.start(AutopilotConfig())
+        autopilot.start(TESTNET_ONLY)
         wait_for(lambda: autopilot.status().cycles_completed == 1)
         assert autopilot.status().state == "running"
     finally:
@@ -404,7 +438,7 @@ def test_lanes_only_cover_the_pairs_each_spec_trades(tmp_path: Path) -> None:
     testnet = [r.params.symbol for r in rig.jobs.run_steps if r.params.execution_mode == "testnet"]
     assert "SOLUSDT" not in testnet
     assert len(testnet) == 4
-    assert len(rig.autopilot.status().lanes) == 16
+    assert len(rig.autopilot.status().lanes) == 4
     assert rig.autopilot.status().consecutive_errors == 0
 
 
@@ -414,7 +448,7 @@ def test_start_refuses_when_a_spec_cannot_be_read(tmp_path: Path) -> None:
 
     rig = Rig(tmp_path, spec_pairs=broken)
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 422
     assert "cannot read" in e.value.message
     assert rig.autopilot.status().state == "stopped"
@@ -425,17 +459,18 @@ def test_start_with_testnet_refuses_unless_account_mode_is_testnet(tmp_path: Pat
     with pytest.raises(AutopilotRefused) as e:
         rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 422
-    assert "Run Gate.io Testnet" in e.value.message
+    assert "Gate.io Testnet desk" in e.value.message
     assert rig.preflight_calls == 0
-    rig.autopilot.start(SPOT_ONLY)  # spot paper runs in paper mode
-    assert rig.autopilot.status().state == "starting"
+    rig.desks["spot_paper"].start(SPOT_ONLY)  # the spot desk runs in paper mode
+    assert rig.desks["spot_paper"].status().state == "starting"
+    assert rig.autopilot.status().state == "stopped"
 
 
 @pytest.mark.parametrize(("config", "mode"), [(SPOT_ONLY, "live"), (TESTNET_ONLY, "paper")])
 def test_a_mode_change_mid_run_halts_before_the_next_lane(
     tmp_path: Path, config: AutopilotConfig, mode: str
 ) -> None:
-    rig = started(Rig(tmp_path, account_mode="testnet"), config)
+    rig = started(Rig(tmp_path, account_mode="testnet", desk=config.desk), config)
     rig.account_mode = mode
     rig.autopilot.tick()
     assert rig.jobs.run_steps == []
@@ -483,7 +518,7 @@ def test_kill_refusal_names_the_safety_resume_button(
     rig = Rig(tmp_path)
     (tmp_path / flag).write_text("")
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert f"Safety → {button}" in e.value.message
 
 
@@ -634,7 +669,7 @@ def test_start_while_the_old_worker_is_still_stopping_is_409(tmp_path: Path) -> 
     rig.autopilot.worker = stuck
     try:
         with pytest.raises(AutopilotRefused) as e:
-            rig.autopilot.start(AutopilotConfig())
+            rig.autopilot.start(TESTNET_ONLY)
         assert e.value.status_code == 409
         assert "still stopping" in e.value.message
     finally:
@@ -648,7 +683,7 @@ def test_an_unreadable_policy_refuses_start_and_halts_a_running_autopilot(tmp_pa
     rig = Rig(tmp_path)
     rig.autopilot._account_mode = unreadable
     with pytest.raises(AutopilotRefused) as e:
-        rig.autopilot.start(AutopilotConfig())
+        rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 422 and "could not be read" in e.value.message
 
     rig = started(Rig(tmp_path))
@@ -684,3 +719,89 @@ def test_a_clean_cycle_clears_the_last_error(tmp_path: Path) -> None:
     rig.clock.advance(hours=1)
     rig.autopilot.tick()
     assert rig.autopilot.status().last_error is None
+
+
+# --- one autopilot per desk ------------------------------------------------------------------
+
+
+def test_a_strategy_subset_runs_only_those_lanes(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, desk="spot_paper")
+    started(rig, desk_config("spot_paper", "spot_pullback_zone_1h.yaml"))
+    rig.autopilot.tick()
+    assert {(s.params.spec, s.params.symbol) for s in rig.jobs.run_steps} == {
+        ("spot_pullback_zone_1h.yaml", f"{sym}_SPOT") for sym in ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+    }
+    status = rig.autopilot.status()
+    assert status.config.strategies == ("spot_pullback_zone_1h.yaml",)
+    assert len(status.lanes) == 3
+
+
+def test_the_desks_run_independently(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    testnet, spot = rig.desks["testnet"], rig.desks["spot_paper"]
+    testnet.start(desk_config("testnet"))
+    assert spot.status().state == "stopped" and spot.status().lanes == ()
+    spot.start(desk_config("spot_paper"))
+    testnet.warm_up()
+    spot.warm_up()
+    testnet.tick()
+    spot.tick()
+    modes = [s.params.execution_mode for s in rig.jobs.run_steps]
+    assert modes.count("testnet") == 6 and modes.count("spot_paper") == 12
+    assert testnet.status().cycles_completed == 1 and spot.status().cycles_completed == 1
+    assert len(testnet.status().lanes) == 6 and len(spot.status().lanes) == 12
+
+
+def test_stopping_one_desk_leaves_the_other_running(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    testnet, spot = rig.desks["testnet"], rig.desks["spot_paper"]
+    testnet.start(desk_config("testnet"))
+    spot.start(desk_config("spot_paper"))
+    testnet.tick()
+    spot.tick()
+    assert testnet.stop().state == "stopped"
+    assert spot.status().state == "running"
+    rig.jobs.requests.clear()
+    rig.clock.advance(hours=1)
+    assert testnet.tick() is None and spot.tick() is not None
+    assert {s.params.execution_mode for s in rig.jobs.run_steps} == {"spot_paper"}
+
+
+def test_halting_one_desk_does_not_stop_the_other(tmp_path: Path) -> None:
+    def handler(r: JobRequest) -> tuple[str, JobResult | None, str | None]:
+        assert isinstance(r, CryptoRunStepJob)
+        if r.params.execution_mode == "testnet":
+            return "done", run_step_result(r, halted=True, halt_reason="daily loss limit"), None
+        return ok_handler(r)
+
+    rig = Rig(tmp_path, handler=handler)
+    testnet, spot = rig.desks["testnet"], rig.desks["spot_paper"]
+    testnet.start(desk_config("testnet"))
+    spot.start(desk_config("spot_paper"))
+    testnet.tick()
+    spot.tick()
+    assert testnet.status().state == "halted"
+    assert spot.status().state == "running"
+    assert spot.status().cycles_completed == 1
+
+
+@pytest.mark.parametrize("flag", ["crypto_flag", "global_flag"])
+def test_a_kill_flag_halts_both_desks(tmp_path: Path, flag: str) -> None:
+    rig = Rig(tmp_path)
+    testnet, spot = rig.desks["testnet"], rig.desks["spot_paper"]
+    testnet.start(desk_config("testnet"))
+    spot.start(desk_config("spot_paper"))
+    getattr(rig, flag).write_text("")
+    assert testnet.tick() is None and spot.tick() is None
+    assert testnet.status().state == "halted" and spot.status().state == "halted"
+    assert rig.jobs.run_steps == []
+    assert getattr(rig, flag).exists()
+
+
+def test_the_spot_desk_needs_neither_testnet_mode_nor_a_preflight(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, account_mode="paper", preflight=failing_preflight, desk="spot_paper")
+    started(rig)
+    rig.autopilot.tick()
+    assert rig.preflight_calls == 0
+    assert rig.autopilot.status().state == "running"
+    assert len(rig.jobs.run_steps) == 12

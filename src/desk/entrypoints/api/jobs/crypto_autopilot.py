@@ -27,6 +27,7 @@ from desk.entrypoints.api.jobs.models import (
 )
 from desk.operations.domain.crypto_autopilot import (
     AutopilotConfig,
+    AutopilotDesk,
     AutopilotLane,
     AutopilotLaneStatus,
     AutopilotState,
@@ -36,6 +37,7 @@ from desk.operations.domain.crypto_autopilot import (
     lane_key,
     latest_closed_bar_utc,
     next_bar_close_utc,
+    strategy_selection_error,
     tradable_lanes,
 )
 from desk.risk.infrastructure.kill_switch import flag_engaged
@@ -83,6 +85,7 @@ class CryptoAutopilot:
     def __init__(
         self,
         *,
+        desk: AutopilotDesk,
         jobs: AutopilotJobs,
         clock: Callable[[], datetime],
         crypto_flag: Path,
@@ -95,6 +98,7 @@ class CryptoAutopilot:
         poll_seconds: float = 0.25,
         use_thread: bool = True,
     ) -> None:
+        self._desk: AutopilotDesk = desk
         self._jobs = jobs
         self._clock = clock
         self._crypto_flag = crypto_flag
@@ -109,7 +113,7 @@ class CryptoAutopilot:
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self.worker: threading.Thread | None = None
-        self._reset(AutopilotConfig())
+        self._reset(AutopilotConfig(desk=desk))
 
     def _reset(self, config: AutopilotConfig) -> None:
         self._state: AutopilotState = "stopped"
@@ -152,15 +156,18 @@ class CryptoAutopilot:
 
     def start(self, config: AutopilotConfig) -> AutopilotStatus:
         self._refuse_if_busy()
-        candidates = default_autopilot_lanes(config)
-        if not candidates:
+        if config.desk != self._desk:
             raise AutopilotRefused(
-                422, "Turn on Gate.io Testnet (Futures), Spot Paper, or both before starting."
+                422, f"This autopilot runs the {self._desk} desk, not {config.desk}."
             )
+        problem = strategy_selection_error(config.desk, config.strategies)
+        if problem is not None:
+            raise AutopilotRefused(422, problem)
+        candidates = default_autopilot_lanes(config)
         self._refuse_if_killed()
-        self._refuse_bad_mode(config)
+        self._refuse_bad_mode()
         lanes = self._tradable(candidates)
-        if config.enable_testnet:
+        if self._desk == "testnet":
             outcome = self._preflight()
             if not outcome.ok:
                 raise AutopilotRefused(
@@ -227,7 +234,7 @@ class CryptoAutopilot:
         if reason is not None:
             raise AutopilotRefused(409, reason)
 
-    def _mode_reason(self, config: AutopilotConfig) -> str | None:
+    def _mode_reason(self) -> str | None:
         """Why the crypto policy's account_mode rules the run out, or None when it fits."""
         try:
             mode = self._account_mode()
@@ -235,15 +242,15 @@ class CryptoAutopilot:
             return f"The crypto risk policy could not be read: {exc}"
         if mode == "live":
             return "The crypto policy is in live mode; the autopilot only runs testnet and paper."
-        if config.enable_testnet and mode != "testnet":
+        if self._desk == "testnet" and mode != "testnet":
             return (
-                f"The crypto policy is in {mode} mode, so Gate.io Testnet lanes can't run. "
-                "Turn off Run Gate.io Testnet (Futures) to run Spot Paper only."
+                f"The crypto policy is in {mode} mode, so the Gate.io Testnet desk can't run. "
+                "The Spot Paper desk can still run."
             )
         return None
 
-    def _refuse_bad_mode(self, config: AutopilotConfig) -> None:
-        reason = self._mode_reason(config)
+    def _refuse_bad_mode(self) -> None:
+        reason = self._mode_reason()
         if reason is not None:
             raise AutopilotRefused(422, reason)
 
@@ -283,7 +290,7 @@ class CryptoAutopilot:
         """Fetch H1/H4/D1 for each symbol. A failure is recorded but never blocks the run."""
         with self._lock:
             lanes = self._lanes
-            include_spot = self._config.enable_spot_paper
+            include_spot = self._desk == "spot_paper"
         symbols = sorted({lane.symbol.removesuffix("_SPOT") for lane in lanes})
         for symbol in symbols:
             for timeframe in WARM_UP_TIMEFRAMES:
@@ -312,7 +319,7 @@ class CryptoAutopilot:
             return None
         with self._lock:
             config = self._config
-        reason = self._mode_reason(config)
+        reason = self._mode_reason()
         if reason is not None:
             self._halt(reason)
             return None

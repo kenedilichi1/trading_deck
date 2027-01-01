@@ -11,7 +11,8 @@ from desk.shared.domain.record import Record
 from desk.shared.domain.time import UtcDatetime
 
 AutopilotState = Literal["stopped", "starting", "running", "halted"]
-AutopilotMode = Literal["testnet", "spot_paper"]
+AutopilotDesk = Literal["testnet", "spot_paper"]
+AutopilotMode = AutopilotDesk
 
 
 class AutopilotLane(Record):
@@ -21,9 +22,16 @@ class AutopilotLane(Record):
     execution_mode: AutopilotMode
 
 
+class DeskStrategy(Record):
+    """One strategy file a desk's autopilot can run, and the bar size it trades on."""
+
+    spec: str
+    timeframe: Timeframe
+
+
 class AutopilotConfig(Record):
-    enable_testnet: bool = True
-    enable_spot_paper: bool = True
+    desk: AutopilotDesk
+    strategies: tuple[str, ...] = ()
     bar_close_buffer_seconds: int = Field(default=15, ge=0)
     max_consecutive_errors: int = Field(default=3, ge=1)
 
@@ -68,25 +76,43 @@ def lane_key(lane: AutopilotLane) -> str:
     return f"{lane.execution_mode}:{lane.spec}:{lane.symbol}"
 
 
+def desk_strategies(desk: AutopilotDesk) -> tuple[DeskStrategy, ...]:
+    """The strategy files a desk's autopilot can run, in run order."""
+    specs = _TESTNET_SPECS if desk == "testnet" else _SPOT_SPECS
+    return tuple(DeskStrategy(spec=spec, timeframe=tf) for spec, tf in specs)
+
+
+def strategy_selection_error(desk: AutopilotDesk, strategies: Iterable[str]) -> str | None:
+    """Why this selection can't start on `desk`, or None when it is a valid, non-empty subset."""
+    chosen = tuple(strategies)
+    if not chosen:
+        return "Tick at least one strategy before starting."
+    own = {s.spec for s in desk_strategies(desk)}
+    other = {s.spec for s in desk_strategies("spot_paper" if desk == "testnet" else "testnet")}
+    for spec in chosen:
+        if spec in own:
+            continue
+        if spec in other:
+            return f"{spec} belongs to the other desk and can't run here."
+        return f"Unknown strategy {spec}."
+    return None
+
+
 def default_autopilot_lanes(config: AutopilotConfig) -> tuple[AutopilotLane, ...]:
-    """The candidate lanes the toggles switch on: 6 testnet futures lanes, 12 spot paper lanes.
+    """The candidate lanes for the selected strategies: every known symbol, in catalogue order.
     `tradable_lanes` then keeps the ones each spec's `pairs` allow."""
-    lanes: list[AutopilotLane] = []
-    if config.enable_testnet:
-        lanes += [
-            AutopilotLane(spec=spec, symbol=sym, timeframe=tf, execution_mode="testnet")
-            for spec, tf in _TESTNET_SPECS
-            for sym in _SYMBOLS
-        ]
-    if config.enable_spot_paper:
-        lanes += [
-            AutopilotLane(
-                spec=spec, symbol=f"{sym}_SPOT", timeframe=tf, execution_mode="spot_paper"
-            )
-            for spec, tf in _SPOT_SPECS
-            for sym in _SYMBOLS
-        ]
-    return tuple(lanes)
+    suffix = "_SPOT" if config.desk == "spot_paper" else ""
+    return tuple(
+        AutopilotLane(
+            spec=strategy.spec,
+            symbol=f"{sym}{suffix}",
+            timeframe=strategy.timeframe,
+            execution_mode=config.desk,
+        )
+        for strategy in desk_strategies(config.desk)
+        if strategy.spec in config.strategies
+        for sym in _SYMBOLS
+    )
 
 
 def tradable_lanes(
