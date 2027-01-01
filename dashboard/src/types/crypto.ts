@@ -284,3 +284,10 @@ export interface CryptoMarketMapQuery {
   limit?: number;
   includeMtf?: boolean;
 }
+
+export type CryptoAutopilotStatus =
+  components["schemas"]["CryptoAutopilotStatusResponse"];
+export type CryptoAutopilotStartRequest =
+  components["schemas"]["CryptoAutopilotStartRequest"];
+export type AutopilotLaneStatus = components["schemas"]["AutopilotLaneStatus"];
+export type AutopilotState = CryptoAutopilotStatus["state"];

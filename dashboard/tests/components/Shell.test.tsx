@@ -194,6 +194,23 @@ describe("Navigation", () => {
 });
 
 describe("Market switcher and crypto mode badges", () => {
+  it("shows the autopilot pill only in the Crypto scope", async () => {
+    const user = userEvent.setup();
+    mockApi(
+      routes({
+        "GET /api/crypto/status": { body: fx.cryptoStatus },
+        "GET /api/crypto/autopilot": { body: fx.cryptoAutopilotRunning },
+      }),
+    );
+    renderAt(<App />, "/");
+    const switcher = await screen.findByTestId("market-switcher");
+    expect(screen.queryByTestId("autopilot-pill")).toBeNull();
+    await user.click(within(switcher).getByText("Crypto"));
+    expect(await screen.findByTestId("autopilot-pill")).toHaveTextContent("Autopilot: Running");
+    await user.click(within(switcher).getByText("Forex"));
+    expect(screen.queryByTestId("autopilot-pill")).toBeNull();
+  });
+
   it("switches between All, Forex and Crypto and toggles per-market mode badges", async () => {
     const user = userEvent.setup();
     mockApi(routes({ "GET /api/crypto/status": { body: fx.cryptoStatus } }));

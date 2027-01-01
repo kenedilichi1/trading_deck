@@ -13,6 +13,7 @@ import { useApi } from "@/hooks/useApi";
 import { ActivityBadge } from "@/components/ActivityMonitor";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { CommandPalette, openCommandPalette } from "@/components/shell/CommandPalette";
+import { AutopilotPill } from "@/components/shell/AutopilotPill";
 import { KillSwitchControl } from "@/components/shell/KillSwitchControl";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { Loading } from "@/components/States";
@@ -358,6 +359,7 @@ export function Shell() {
               Search
             </Button>
             <ColorSchemeButton />
+            {marketScope === "crypto" && <AutopilotPill />}
             <KillSwitchControl
               run={selectedRun}
               engaged={engaged}

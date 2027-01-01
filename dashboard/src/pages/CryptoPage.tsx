@@ -5,6 +5,7 @@ import { api } from "@/api/client";
 import { Loaded } from "@/components/States";
 import { PageHeader } from "@/components/ui/Layout";
 import { CryptoAccountCard } from "@/features/crypto/components/CryptoAccountCard";
+import { CryptoAutopilotCard } from "@/features/crypto/components/CryptoAutopilotCard";
 import { CryptoBacktestCard } from "@/features/crypto/components/CryptoBacktestCard";
 import { CryptoBarsChartCard } from "@/features/crypto/components/CryptoBarsChartCard";
 import { CryptoJournalCard } from "@/features/crypto/components/CryptoJournalCard";
@@ -69,6 +70,12 @@ export function CryptoPage() {
       />
 
       <SessionNotice />
+
+      <CryptoAutopilotCard
+        hasSession={hasSession}
+        effectiveKilled={shellCryptoStatus?.effective_killed === true}
+        onCycle={handleCycleCompleted}
+      />
 
       <Loaded state={statusApi.state}>
         {(status) => {
