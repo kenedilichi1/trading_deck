@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
 import { drawn, resetDrawn } from "@tests/support/chartStub";
 import * as fx from "@tests/support/fixtures";
-import { mockApi, renderAt } from "@tests/support/mockApi";
+import { mockApi, renderAt, withSession } from "@tests/support/mockApi";
 import { preloadPages } from "@tests/support/preloadPages";
 import { baseRoutes } from "@tests/support/routes";
 
@@ -107,6 +107,39 @@ describe("CryptoPage", () => {
     expect(await within(scorecard).findByTestId("scorecard-row-testnet-crypto_trend_4h")).toBeInTheDocument();
     const autopilot = await screen.findByTestId("crypto-autopilot-card");
     expect(autopilot.compareDocumentPosition(scorecard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows the auto-pause card below the scorecard and refreshes the scorecard after a resume", async () => {
+    const calls = mockApi(
+      cryptoRoutes({
+        ...withSession,
+        "GET /api/crypto/scorecard": { body: fx.cryptoScorecard },
+        "POST /api/crypto/strategies/spot_paper/crypto_meanrev_4h/resume": {
+          body: { desk: "spot_paper", strategy: "crypto_meanrev_4h", paused: false, resumed_at: "2024-02-02T00:00:00Z", resume_reason: "ok" },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt(<App />, "/crypto");
+    const scorecard = await screen.findByTestId("scorecard-card");
+    const pause = await screen.findByTestId("auto-pause-card");
+    expect(scorecard.compareDocumentPosition(pause) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const scorecardLoads = () =>
+      calls.filter((c) => c.method === "GET" && c.url.pathname === "/api/crypto/scorecard").length;
+    await within(scorecard).findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    const before = scorecardLoads();
+    const resume = await within(pause).findByRole("button", { name: /resume/i });
+    await waitFor(() => {
+      expect(resume).toBeEnabled();
+    });
+    await user.click(resume);
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/type RESUME/i), "RESUME");
+    await user.type(within(dialog).getByLabelText(/reason/i), "ok");
+    await user.click(within(dialog).getByRole("button", { name: /confirm resume/i }));
+    await waitFor(() => {
+      expect(scorecardLoads()).toBeGreaterThan(before);
+    });
   });
 
   it("shows the blocked-trades card below the strategy scorecard", async () => {

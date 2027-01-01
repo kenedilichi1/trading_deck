@@ -19,6 +19,8 @@ import type {
   CryptoLedgerResponse,
   CryptoScorecardResponse,
   CryptoScorecardRow,
+  CryptoStrategyPauses,
+  CryptoStrategyPauseRow,
   CryptoShadowResponse,
   CryptoShadowSignal,
   CryptoShadowSummary,
@@ -1254,6 +1256,9 @@ export function scorecardRow(overrides: Partial<CryptoScorecardRow> = {}): Crypt
     worst_mae_r: -1.1,
     unpriced_trades: 0,
     estimated_trades: 0,
+    paused: false,
+    pause_reason: null,
+    paused_at: null,
     curve_skipped: {
       unplaceable: 2,
       fee_gate: 1,
@@ -1490,5 +1495,45 @@ export const shadowSignals: CryptoShadowResponse = {
       take_profit: null,
     }),
   ],
+  warnings: [],
+};
+
+export function pauseRow(overrides: Partial<CryptoStrategyPauseRow> = {}): CryptoStrategyPauseRow {
+  return {
+    desk: "testnet",
+    strategy: "crypto_trend_4h",
+    paused: false,
+    paused_at: null,
+    reason: null,
+    resumed_at: null,
+    resume_reason: null,
+    since: null,
+    evaluated: true,
+    trades_since_resume: 12,
+    cumulative_r: 1.5,
+    drawdown_r: 3.2,
+    max_drawdown_r: 10,
+    expectancy_r: 0.125,
+    ...overrides,
+  };
+}
+
+export const pausedRow = pauseRow({
+  desk: "spot_paper",
+  strategy: "crypto_meanrev_4h",
+  paused: true,
+  paused_at: "2024-02-01T10:00:00Z",
+  reason: "drawdown 10.4R from peak reached the 10R limit",
+  since: "2024-01-01T00:00:00Z",
+  trades_since_resume: 25,
+  cumulative_r: -7.4,
+  drawdown_r: 10.4,
+  expectancy_r: -0.3,
+});
+
+export const cryptoStrategyPauses: CryptoStrategyPauses = {
+  max_drawdown_r: 10,
+  min_trades_for_expectancy: 40,
+  rows: [pauseRow(), pausedRow],
   warnings: [],
 };

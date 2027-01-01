@@ -4,9 +4,15 @@ import {
   SHADOW_LEGEND,
   shadowNetLabel,
   shadowRColor,
+  shadowReasonColor,
 } from "@/features/crypto/utils/shadow";
 
 describe("shadow utils", () => {
+  it("judges the auto-pause rule like other rules, not as a safety stop", () => {
+    expect(shadowReasonColor("paused", -1.2)).toBe("teal");
+    expect(shadowReasonColor("paused", 0.8)).toBe("red");
+  });
+
   it("colours by the owner's outcome: negative R saved money (teal), positive cost money (red)", () => {
     expect(shadowRColor(-1.5)).toBe("teal");
     expect(shadowRColor(0.8)).toBe("red");

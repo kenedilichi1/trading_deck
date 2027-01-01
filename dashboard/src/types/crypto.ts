@@ -308,3 +308,7 @@ export type CryptoShadowReasonRow = components["schemas"]["ShadowReasonRowView"]
 export type CryptoShadowStrategyRow = components["schemas"]["ShadowStrategyRowView"];
 export type CryptoShadowResponse = components["schemas"]["ShadowResponse"];
 export type CryptoShadowSignal = components["schemas"]["ShadowSignalView"];
+
+export type CryptoStrategyPauses = components["schemas"]["StrategyPausesResponse"];
+export type CryptoStrategyPauseRow = components["schemas"]["StrategyPauseRow"];
+export type CryptoResumedStrategy = components["schemas"]["ResumedStrategy"];
