@@ -287,7 +287,12 @@ export interface CryptoMarketMapQuery {
 
 export type CryptoAutopilotStatus =
   components["schemas"]["CryptoAutopilotStatusResponse"];
-export type CryptoAutopilotStartRequest =
-  components["schemas"]["CryptoAutopilotStartRequest"];
+export type CryptoAutopilotDesks =
+  components["schemas"]["CryptoAutopilotDesksResponse"];
+export type CryptoAutopilotCatalogue =
+  components["schemas"]["CryptoAutopilotCatalogueResponse"];
+export type CryptoAutopilotCatalogueStrategy =
+  components["schemas"]["CatalogueStrategy"];
+export type AutopilotDesk = components["schemas"]["AutopilotConfig"]["desk"];
 export type AutopilotLaneStatus = components["schemas"]["AutopilotLaneStatus"];
 export type AutopilotState = CryptoAutopilotStatus["state"];

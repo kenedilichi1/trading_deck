@@ -13,6 +13,8 @@ import type {
   CryptoPreflightResponse,
   CryptoRunStepResult,
   CryptoSpotRulesResponse,
+  CryptoAutopilotCatalogue,
+  CryptoAutopilotDesks,
   CryptoAutopilotStatus,
   CryptoStatusResponse,
   CryptoValidateJobResult,
@@ -1127,29 +1129,30 @@ export const cryptoMarketMap: CryptoMarketMapResponse = {
   warning: null,
 };
 
-export const cryptoAutopilot: CryptoAutopilotStatus = {
-  state: "stopped",
-  config: {
-    enable_testnet: true,
-    enable_spot_paper: true,
-    bar_close_buffer_seconds: 15,
-    max_consecutive_errors: 3,
-  },
-  started_at: null,
-  next_run_at: null,
-  last_cycle_at: null,
-  cycles_completed: 0,
-  trades_filled: 0,
-  trades_rejected: 0,
-  consecutive_errors: 0,
-  halt_reason: null,
-  last_error: null,
-  lanes: [],
-};
+function stoppedDesk(desk: "testnet" | "spot_paper"): CryptoAutopilotStatus {
+  return {
+    state: "stopped",
+    config: { desk, strategies: [], bar_close_buffer_seconds: 15, max_consecutive_errors: 3 },
+    started_at: null,
+    next_run_at: null,
+    last_cycle_at: null,
+    cycles_completed: 0,
+    trades_filled: 0,
+    trades_rejected: 0,
+    consecutive_errors: 0,
+    halt_reason: null,
+    last_error: null,
+    lanes: [],
+  };
+}
 
-export const cryptoAutopilotRunning: CryptoAutopilotStatus = {
-  ...cryptoAutopilot,
+export const cryptoAutopilotTestnetStopped: CryptoAutopilotStatus = stoppedDesk("testnet");
+export const cryptoAutopilotSpotStopped: CryptoAutopilotStatus = stoppedDesk("spot_paper");
+
+export const cryptoAutopilotTestnetRunning: CryptoAutopilotStatus = {
+  ...cryptoAutopilotTestnetStopped,
   state: "running",
+  config: { ...cryptoAutopilotTestnetStopped.config, strategies: ["crypto/b.yaml"] },
   started_at: "2024-01-05T00:00:00Z",
   next_run_at: "2024-01-05T04:00:15Z",
   last_cycle_at: "2024-01-05T00:00:20Z",
@@ -1158,18 +1161,53 @@ export const cryptoAutopilotRunning: CryptoAutopilotStatus = {
   trades_rejected: 3,
   lanes: [
     {
-      lane: { spec: "crypto/a.yaml", symbol: "BTCUSDT_SPOT", timeframe: "H4", execution_mode: "spot_paper" },
-      last_bar_time: "2024-01-05T00:00:00Z",
-      last_run_at: "2024-01-05T00:00:20Z",
-      last_outcome: "no_signal",
-      last_error: null,
-    },
-    {
       lane: { spec: "crypto/b.yaml", symbol: "BTCUSDT", timeframe: "H4", execution_mode: "testnet" },
       last_bar_time: "2024-01-05T00:00:00Z",
       last_run_at: "2024-01-05T00:00:21Z",
       last_outcome: "filled",
       last_error: null,
     },
+  ],
+};
+
+export const cryptoAutopilotSpotRunning: CryptoAutopilotStatus = {
+  ...cryptoAutopilotSpotStopped,
+  state: "running",
+  config: { ...cryptoAutopilotSpotStopped.config, strategies: ["crypto/a.yaml"] },
+  started_at: "2024-01-05T00:00:00Z",
+  next_run_at: "2024-01-05T04:00:15Z",
+  last_cycle_at: "2024-01-05T00:00:20Z",
+  cycles_completed: 5,
+  trades_filled: 2,
+  trades_rejected: 0,
+  lanes: [
+    {
+      lane: { spec: "crypto/a.yaml", symbol: "BTCUSDT_SPOT", timeframe: "H4", execution_mode: "spot_paper" },
+      last_bar_time: "2024-01-05T00:00:00Z",
+      last_run_at: "2024-01-05T00:00:20Z",
+      last_outcome: "no_signal",
+      last_error: null,
+    },
+  ],
+};
+
+export const cryptoAutopilot: CryptoAutopilotDesks = {
+  testnet: cryptoAutopilotTestnetStopped,
+  spot_paper: cryptoAutopilotSpotStopped,
+};
+
+export const cryptoAutopilotRunning: CryptoAutopilotDesks = {
+  testnet: cryptoAutopilotTestnetRunning,
+  spot_paper: cryptoAutopilotSpotRunning,
+};
+
+export const cryptoAutopilotCatalogue: CryptoAutopilotCatalogue = {
+  testnet: [
+    { spec: "crypto/b.yaml", name: "Breakout B", timeframe: "H4", pairs: ["BTCUSDT", "ETHUSDT"] },
+    { spec: "crypto/c.yaml", name: "Trend C", timeframe: "H1", pairs: ["BTCUSDT"] },
+  ],
+  spot_paper: [
+    { spec: "crypto/a.yaml", name: "Mean Reversion A", timeframe: "H4", pairs: ["BTCUSDT_SPOT"] },
+    { spec: "crypto/d.yaml", name: "Momentum D", timeframe: "D1", pairs: ["ETHUSDT_SPOT"] },
   ],
 };

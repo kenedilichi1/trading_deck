@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   autopilotStateView,
   countdownLabel,
-  groupLanes,
+  deskTitle,
+  pillLabel,
 } from "@/features/crypto/utils/autopilot";
 import * as fx from "@tests/support/fixtures";
 
@@ -27,15 +28,20 @@ describe("countdownLabel", () => {
   });
 });
 
-describe("groupLanes", () => {
-  it("splits lanes into Testnet and Spot Paper", () => {
-    const groups = groupLanes(fx.cryptoAutopilotRunning.lanes);
-    expect(groups.map((g) => g.title)).toEqual(["Testnet", "Spot Paper"]);
-    expect(groups[0]?.lanes.map((l) => l.lane.symbol)).toEqual(["BTCUSDT"]);
-    expect(groups[1]?.lanes.map((l) => l.lane.symbol)).toEqual(["BTCUSDT_SPOT"]);
+describe("deskTitle", () => {
+  it("names each desk", () => {
+    expect(deskTitle("testnet")).toBe("Gate.io Futures Testnet");
+    expect(deskTitle("spot_paper")).toBe("Spot Paper");
   });
-  it("omits empty groups", () => {
-    expect(groupLanes([])).toEqual([]);
+});
+
+describe("pillLabel", () => {
+  it("shows both desks compactly", () => {
+    expect(pillLabel(fx.cryptoAutopilot)).toBe("Testnet: Stopped · Spot: Stopped");
+    expect(pillLabel(fx.cryptoAutopilotRunning)).toBe("Testnet: Running · Spot: Running");
+    expect(
+      pillLabel({ testnet: fx.cryptoAutopilotTestnetRunning, spot_paper: fx.cryptoAutopilotSpotStopped }),
+    ).toBe("Testnet: Running · Spot: Stopped");
   });
 });
 

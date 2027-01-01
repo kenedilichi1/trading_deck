@@ -206,7 +206,7 @@ describe("Market switcher and crypto mode badges", () => {
     const switcher = await screen.findByTestId("market-switcher");
     expect(screen.queryByTestId("autopilot-pill")).toBeNull();
     await user.click(within(switcher).getByText("Crypto"));
-    expect(await screen.findByTestId("autopilot-pill")).toHaveTextContent("Autopilot: Running");
+    expect(await screen.findByTestId("autopilot-pill")).toHaveTextContent("Testnet: Running · Spot: Running");
     await user.click(within(switcher).getByText("Forex"));
     expect(screen.queryByTestId("autopilot-pill")).toBeNull();
   });
