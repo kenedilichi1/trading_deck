@@ -180,17 +180,13 @@ def test_other_strategies_and_desks_are_not_affected(tmp_path: Path) -> None:
     assert set(store.read_all()) == {("testnet", STRAT)}
 
 
-def test_unpriced_trades_do_not_count(tmp_path: Path) -> None:
-    service, _, _, _ = make(tmp_path, [trade(i, None) for i in range(1, 60)])
-    assert service.check("testnet", STRAT, policy()).paused is False
-
-
 def test_an_incomplete_ledger_does_not_pause_and_says_so(tmp_path: Path) -> None:
     service, _, store, _ = make(tmp_path, None)
     result = service.check("testnet", STRAT, policy())
     assert result.paused is False
     assert any("could not be fetched" in w for w in result.warnings)
-    assert store.read_all() == {}
+    saved = store.get("testnet", STRAT)  # only the failed-check count is recorded
+    assert saved is not None and saved.paused is False and saved.failed_checks == 1
 
 
 def test_an_incomplete_ledger_never_lifts_a_pause(tmp_path: Path) -> None:
@@ -446,3 +442,361 @@ def test_a_paused_strategy_is_not_counted_as_unjudged(tmp_path: Path) -> None:
     ledger.trades = None
     report = service.report(policy())
     assert report.unevaluated == 0 and report.attention is None
+
+
+# ---- unpriced losing trades count as -1R toward the pause only ---------------------------
+
+
+def unpriced(hours: int, *, strategy: str = STRAT) -> LedgerTrade:
+    return trade(hours, None, strategy=strategy)
+
+
+def test_unpriced_trades_pause_a_strategy_and_the_reason_says_so(tmp_path: Path) -> None:
+    service, _, store, _ = make(tmp_path, [unpriced(i) for i in range(1, 11)])
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "pause"
+    assert result.reason == (
+        "fell 10.0R below its peak (limit 10R) (includes 10 unpriced trades counted as \u22121R)"
+    )
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.reason == result.reason
+
+
+def test_the_report_shows_how_many_assumed_losses_are_in_the_numbers(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, [trade(1, "1"), unpriced(2), unpriced(3)])
+    (row,) = [r for r in service.report(policy()).rows if r.strategy == STRAT]
+    assert row.assumed_loss_trades == 2
+    assert row.trades_since_resume == 3 and row.cumulative_r == Decimal(-1)
+
+
+# ---- data hold: a strategy that cannot be judged for too long ---------------------------
+
+
+def read_audit(tmp_path: Path) -> list[dict[str, str]]:
+    path = tmp_path / "runtime" / "audit.log"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def fail_checks(service: StrategyPauseService, clock: Clock, n: int, *, minutes: int = 60) -> None:
+    for _ in range(n):
+        service.check("testnet", STRAT, policy())
+        clock.now += timedelta(minutes=minutes)
+
+
+def test_five_failed_checks_do_not_hold(tmp_path: Path) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 5)
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.failed_checks == 5 and saved.data_hold is False
+    assert read_audit(tmp_path) == []
+
+
+def test_the_sixth_consecutive_failed_check_holds_new_entries(tmp_path: Path) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 5)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "data_hold"
+    assert result.reason == "trade history unavailable since 2026-06-11 08:00 UTC"
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.data_hold is True and saved.failed_checks == 6
+    assert saved.paused is False  # not an owner pause
+    (line,) = read_audit(tmp_path)
+    assert line["event"] == "strategy_data_hold_on"
+    assert line["desk"] == "testnet" and line["strategy"] == STRAT and line["reason"]
+
+
+def test_twenty_four_hours_unjudged_holds_with_only_two_checks(tmp_path: Path) -> None:
+    service, _, _, clock = make(tmp_path, None)
+    first = service.check("testnet", STRAT, policy())
+    assert first.paused is False
+    clock.now += timedelta(hours=23, minutes=59)
+    assert service.check("testnet", STRAT, policy()).paused is False
+    clock.now += timedelta(minutes=1)
+    held = service.check("testnet", STRAT, policy())
+    assert held.paused is True and held.kind == "data_hold"
+
+
+def test_a_hold_does_not_announce_itself_again_and_keeps_its_first_time(tmp_path: Path) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 8)
+    assert len(read_audit(tmp_path)) == 1
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.unjudged_since == T0 + timedelta(days=10)
+
+
+def test_the_first_successful_check_lifts_the_hold_and_applies_the_normal_rule(
+    tmp_path: Path,
+) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    assert service.check("testnet", STRAT, policy()).kind == "data_hold"
+    ledger.trades = [trade(1, "1")]  # the history is back and the strategy is healthy
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is False
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.data_hold is False and saved.failed_checks == 0
+    assert saved.unjudged_since is None
+    assert [line["event"] for line in read_audit(tmp_path)] == [
+        "strategy_data_hold_on",
+        "strategy_data_hold_lifted",
+    ]
+
+
+def test_a_lifted_hold_is_judged_by_the_normal_rule_in_the_same_check(tmp_path: Path) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    ledger.trades = losing(10)  # the history is back, and it is bad
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "pause"
+    assert "fell 10.0R below its peak" in (result.reason or "")
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.paused is True and saved.data_hold is False
+    events = [line["event"] for line in read_audit(tmp_path)]
+    assert events == ["strategy_data_hold_on", "strategy_data_hold_lifted", "strategy_auto_paused"]
+
+
+def test_a_successful_check_resets_the_failure_counter(tmp_path: Path) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 5)
+    ledger.trades = []
+    assert service.check("testnet", STRAT, policy()).paused is False
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.failed_checks == 0 and saved.unjudged_since is None
+    ledger.trades = None
+    fail_checks(service, clock, 5)  # five more: still under six in a row
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.data_hold is False and saved.failed_checks == 5
+
+
+def test_a_hold_survives_a_restart_and_its_counters_persist(tmp_path: Path) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    restarted = StrategyPauseService(
+        trades=FakeLedger(None),
+        store=JsonStrategyPauseStore(tmp_path / "runtime" / "crypto_strategy_pauses.json"),
+        clock=clock,
+        audit_path=tmp_path / "runtime" / "audit.log",
+    )
+    result = restarted.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "data_hold"
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.failed_checks == 7
+
+
+def test_a_partial_streak_survives_a_restart(tmp_path: Path) -> None:
+    service, _, _, clock = make(tmp_path, None)
+    fail_checks(service, clock, 5)
+    restarted = StrategyPauseService(
+        trades=FakeLedger(None),
+        store=JsonStrategyPauseStore(tmp_path / "runtime" / "crypto_strategy_pauses.json"),
+        clock=clock,
+        audit_path=tmp_path / "runtime" / "audit.log",
+    )
+    assert restarted.check("testnet", STRAT, policy()).kind == "data_hold"  # the sixth in a row
+
+
+def test_an_owner_pause_is_never_turned_into_a_data_hold(tmp_path: Path) -> None:
+    service, ledger, store, clock = make(tmp_path, losing(10))
+    service.check("testnet", STRAT, policy())
+    ledger.trades = None
+    fail_checks(service, clock, 8)
+    result = service.check("testnet", STRAT, policy())
+    assert result.kind == "pause"
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.paused is True and saved.data_hold is False
+
+
+def test_a_ledger_that_raises_counts_as_a_failed_check(tmp_path: Path) -> None:
+    class Boom:
+        def closed_trades(self, *args: object, **kwargs: object) -> tuple[LedgerTrade, ...]:
+            raise RuntimeError("gate exploded")
+
+    store = JsonStrategyPauseStore(tmp_path / "p.json")
+    clock = Clock()
+    service = StrategyPauseService(
+        trades=Boom(), store=store, clock=clock, audit_path=tmp_path / "audit.log"
+    )
+    kinds = []
+    for _ in range(6):
+        kinds.append(service.check("testnet", STRAT, policy()).kind)
+        clock.now += timedelta(hours=1)
+    assert kinds == ["pause"] * 5 + ["data_hold"]
+
+
+def test_an_unreadable_store_still_holds_everything(tmp_path: Path) -> None:
+    service, _, _, _ = make(tmp_path, None)
+    path = tmp_path / "runtime" / "crypto_strategy_pauses.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken", encoding="utf-8")
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and "can't be read" in (result.reason or "")
+
+
+def test_the_report_shows_the_hold_and_it_is_not_resumable(tmp_path: Path) -> None:
+    service, _, _, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    report = service.report(policy())
+    (row,) = [r for r in report.rows if r.strategy == STRAT]
+    assert row.data_hold is True and row.paused is False and row.resumable is False
+    assert row.failed_checks == 6 and row.unjudged_since == T0 + timedelta(days=10)
+    assert report.data_holds == 1
+    assert report.unevaluated == 1
+    assert report.attention == (
+        "Auto-pause can't judge 1 strategy because the trade history is incomplete; it is on a "
+        "data hold (no new entries) until the history can be read again."
+    )
+
+
+def test_the_attention_message_separates_held_from_still_trading(tmp_path: Path) -> None:
+    ledger = FakeLedger(None)
+    clock = Clock()
+    service = StrategyPauseService(
+        trades=ledger,
+        store=JsonStrategyPauseStore(tmp_path / "p.json"),
+        clock=clock,
+        audit_path=tmp_path / "audit.log",
+        known_strategies=lambda desk: ("a", "b") if desk == "testnet" else (),
+    )
+    for _ in range(6):
+        service.check("testnet", "a", policy())  # only "a" reaches the hold
+        clock.now += timedelta(hours=1)
+    report = service.report(policy())
+    assert report.unevaluated == 2 and report.data_holds == 1
+    assert report.attention == (
+        "Auto-pause can't judge 2 strategies because the trade history is incomplete; 1 is on a "
+        "data hold (no new entries) until the history can be read again, the rest keep trading "
+        "unjudged."
+    )
+
+
+def test_a_hold_is_not_counted_as_a_judged_strategy_after_the_history_returns(
+    tmp_path: Path,
+) -> None:
+    service, ledger, _, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    ledger.trades = []
+    (row,) = [r for r in service.report(policy()).rows if r.strategy == STRAT]
+    # The hold lifts at the next run-step check; a read-only report still shows what is enforced.
+    assert row.data_hold is True and row.evaluated is True
+
+
+def test_checks_in_the_same_bar_count_once_however_many_lanes_make_them(tmp_path: Path) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    for _ in range(4):  # four lanes and a re-run, all inside one H1 bar
+        service.check("testnet", STRAT, policy(), bar=timedelta(hours=1))
+        clock.now += timedelta(minutes=10)
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.failed_checks == 1 and saved.data_hold is False
+
+
+def test_six_unjudged_h1_bars_hold_and_five_do_not(tmp_path: Path) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    for _ in range(5):
+        for _lane in range(3):  # three symbols a bar
+            result = service.check("testnet", STRAT, policy(), bar=timedelta(hours=1))
+            clock.now += timedelta(minutes=10)
+            assert result.paused is False
+        clock.now += timedelta(minutes=30)
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.failed_checks == 5
+    held = service.check("testnet", STRAT, policy(), bar=timedelta(hours=1))
+    assert held.kind == "data_hold" and held.paused is True
+
+
+def test_h4_reaches_a_hold_after_six_bars_or_24_hours(tmp_path: Path) -> None:
+    service, _, _, clock = make(tmp_path, None)
+    four = timedelta(hours=4)
+    kinds = []
+    for _ in range(6):
+        kinds.append(service.check("testnet", STRAT, policy(), bar=four).paused)
+        clock.now += four
+    assert kinds == [False] * 5 + [True]  # the sixth bar, 20 h in
+    other, _, _, clock2 = make(tmp_path / "b", None)
+    assert other.check("testnet", STRAT, policy(), bar=four).paused is False
+    clock2.now += timedelta(hours=24)
+    assert other.check("testnet", STRAT, policy(), bar=four).paused is True  # two checks, 24 h
+
+
+# ---- fail closed when the pause records cannot be saved -----------------------------------
+
+
+def unwritable(tmp_path: Path) -> None:
+    """A file where the runtime folder should be: reads see nothing, every save fails."""
+    (tmp_path / "runtime").write_text("a file where the folder should be", encoding="utf-8")
+
+
+def test_every_save_failing_holds_from_the_first_unjudged_check(tmp_path: Path) -> None:
+    unwritable(tmp_path)
+    service, _, _, clock = make(tmp_path, None)
+    for hour in range(48):  # two days of hourly checks: never a moment without the hold
+        result = service.check("testnet", STRAT, policy())
+        assert result.paused is True and result.kind == "data_hold", hour
+        clock.now += timedelta(hours=1)
+    assert result.reason == "trade history unavailable and pause records can't be saved"
+    assert any("could not be saved" in w for w in result.warnings)
+
+
+def test_a_failed_save_does_not_hold_a_strategy_the_ledger_can_judge(tmp_path: Path) -> None:
+    unwritable(tmp_path)
+    service, _, _, _ = make(tmp_path, [])
+    assert service.check("testnet", STRAT, policy()).paused is False
+
+
+def test_a_hold_already_on_still_holds_when_a_later_save_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    assert service.check("testnet", STRAT, policy()).kind == "data_hold"
+
+    def broken(entry: object) -> None:
+        raise StrategyPauseStoreError("disk full")
+
+    monkeypatch.setattr(store, "save", broken)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "data_hold"
+
+
+def test_a_failed_reset_save_still_clears_the_hold_fields_from_the_pause_that_follows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    assert store.get("testnet", STRAT) is not None
+    ledger.trades = losing(10)  # the history is back, and it is bad
+    real_save = store.save
+    calls: list[bool] = []
+
+    def flaky(entry: object) -> None:
+        calls.append(True)
+        if len(calls) == 1:  # the reset save fails; the pause save after it works
+            raise StrategyPauseStoreError("disk hiccup")
+        real_save(entry)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(store, "save", flaky)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is True and result.kind == "pause"
+    assert any("could not be reset" in w for w in result.warnings)
+    saved = store.get("testnet", STRAT)
+    assert saved is not None and saved.paused is True
+    assert saved.data_hold is False and saved.failed_checks == 0 and saved.unjudged_since is None
+    resumed = service.resume("testnet", STRAT, "reviewed")
+    assert resumed.data_hold is False and resumed.failed_checks == 0
+    (row,) = [r for r in service.report(policy()).rows if r.strategy == STRAT]
+    assert row.data_hold is False and row.paused is False
+
+
+def test_a_failed_reset_save_alone_is_a_warning_and_the_strategy_trades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, ledger, store, clock = make(tmp_path, None)
+    fail_checks(service, clock, 6)
+    ledger.trades = []
+
+    def broken(entry: object) -> None:
+        raise StrategyPauseStoreError("disk full")
+
+    monkeypatch.setattr(store, "save", broken)
+    result = service.check("testnet", STRAT, policy())
+    assert result.paused is False
+    assert any("could not be reset" in w for w in result.warnings)

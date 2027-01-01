@@ -240,3 +240,36 @@ def test_resume_is_503_and_changes_nothing_when_the_audit_log_cannot_be_written(
     assert "audit" in resp.json()["detail"]
     saved = store(tmp_path).get("spot_paper", STRAT)
     assert saved is not None and saved.paused is True
+
+
+def test_rows_carry_the_data_hold_and_assumed_loss_fields(tmp_path: Path) -> None:
+    from desk.operations.domain.strategy_pause import unjudged_entry
+
+    entry = None
+    for i in range(6):
+        entry, _ = unjudged_entry(
+            entry,
+            desk="testnet",
+            strategy="crypto_trend_4h",
+            now=NOW + timedelta(hours=i),
+            bar=timedelta(hours=1),
+        )
+    assert entry is not None
+    store(tmp_path).save(entry)
+    body = client_for(tmp_path).get("/api/crypto/strategies/pauses").json()
+    (held,) = [
+        r for r in body["rows"] if r["desk"] == "testnet" and r["strategy"] == "crypto_trend_4h"
+    ]
+    assert held["data_hold"] is True and held["paused"] is False and held["resumable"] is False
+    assert held["failed_checks"] == 6 and held["unjudged_since"] is not None
+    assert body["data_holds"] == 1
+    assert "on a data hold" in body["attention"]
+    plain = [r for r in body["rows"] if r is not held]
+    assert plain and all(r["data_hold"] is False and r["failed_checks"] == 0 for r in plain)
+
+
+def test_assumed_loss_trades_are_reported_per_row(tmp_path: Path) -> None:
+    stop_out_one_trade(tmp_path)
+    rows = client_for(tmp_path).get("/api/crypto/strategies/pauses").json()["rows"]
+    (row,) = [r for r in rows if r["desk"] == "spot_paper" and r["strategy"] == STRAT]
+    assert row["assumed_loss_trades"] == 0  # a priced trade assumes nothing

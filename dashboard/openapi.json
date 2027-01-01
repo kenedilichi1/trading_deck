@@ -9520,6 +9520,17 @@
       },
       "StrategyPauseRow": {
         "properties": {
+          "assumed_loss_trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assumed Loss Trades"
+          },
           "cumulative_r": {
             "anyOf": [
               {
@@ -9530,6 +9541,10 @@
               }
             ],
             "title": "Cumulative R"
+          },
+          "data_hold": {
+            "title": "Data Hold",
+            "type": "boolean"
           },
           "desk": {
             "enum": [
@@ -9564,6 +9579,10 @@
               }
             ],
             "title": "Expectancy R"
+          },
+          "failed_checks": {
+            "title": "Failed Checks",
+            "type": "integer"
           },
           "max_drawdown_r": {
             "anyOf": [
@@ -9656,6 +9675,18 @@
               }
             ],
             "title": "Trades Since Resume"
+          },
+          "unjudged_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unjudged Since"
           }
         },
         "required": [
@@ -9673,7 +9704,11 @@
           "drawdown_r",
           "max_drawdown_r",
           "expectancy_r",
-          "resumable"
+          "resumable",
+          "assumed_loss_trades",
+          "data_hold",
+          "unjudged_since",
+          "failed_checks"
         ],
         "title": "StrategyPauseRow",
         "type": "object"
@@ -9690,6 +9725,10 @@
               }
             ],
             "title": "Attention"
+          },
+          "data_holds": {
+            "title": "Data Holds",
+            "type": "integer"
           },
           "max_drawdown_r": {
             "title": "Max Drawdown R",
@@ -9722,6 +9761,7 @@
           "max_drawdown_r",
           "min_trades_for_expectancy",
           "unevaluated",
+          "data_holds",
           "attention",
           "rows"
         ],

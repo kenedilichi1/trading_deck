@@ -12,12 +12,13 @@ from typing import Literal
 
 import pandas as pd
 
-from desk.entrypoints.api.jobs.crypto_pause_gate import pause_reason as pause_reason_for
 from desk.entrypoints.api.jobs.crypto_pause_gate import (
+    EntryBlock,
     paused_entry_outcome,
     spot_sleeve_open_risk,
     testnet_sleeve_open_risk,
 )
+from desk.entrypoints.api.jobs.crypto_pause_gate import pause_reason as pause_reason_for
 from desk.entrypoints.api.jobs.models import (
     BacktestJob,
     BacktestResult,
@@ -844,10 +845,10 @@ class DeskJobRunner:
         # not open a new one. A dry run places nothing, so it is not a desk and is not paused.
         # The spot paper path checks after it has marked its positions to market, so a stop-out
         # in this very step counts before a new entry.
-        pause_reason: str | None = None
+        entry_block: EntryBlock | None = None
         if p.execution_mode == "testnet":
-            pause_reason = pause_reason_for(
-                self._pauses, "testnet", spec.name, policy, reporter, (api_secret, api_key)
+            entry_block = pause_reason_for(
+                self._pauses, "testnet", spec.name, policy, reporter, (api_secret, api_key), tf
             )
 
         def crypto_kill_check() -> bool:
@@ -1652,7 +1653,7 @@ class DeskJobRunner:
                     None,
                 )
 
-        if pause_reason is not None:
+        if entry_block is not None:
             step_res = live_runner.step((), book, run_prefix=run_prefix)
             return paused_entry_outcome(
                 reporter=reporter,
@@ -1669,7 +1670,7 @@ class DeskJobRunner:
                 entry=entry_dec,
                 stop=stop_dec,
                 target=planned_target,
-                pause_reason=pause_reason,
+                block=entry_block,
                 halted=step_res.halted,
                 halt_reason=step_res.halt_reason,
             )
@@ -1830,8 +1831,8 @@ class DeskJobRunner:
 
         # Auto-pause, checked after the mark-to-market above: a stop-out in this very step is
         # in the ledger before any new entry, and the ledger is read fresh.
-        pause_reason = pause_reason_for(
-            self._pauses, "spot_paper", spec_name, policy, reporter, (api_secret, api_key)
+        entry_block = pause_reason_for(
+            self._pauses, "spot_paper", spec_name, policy, reporter, (api_secret, api_key), tf
         )
 
         # Roll UTC risk book with spot paper equity & open positions
@@ -2361,7 +2362,7 @@ class DeskJobRunner:
                 None,
             )
 
-        if pause_reason is not None:
+        if entry_block is not None:
             return paused_entry_outcome(
                 reporter=reporter,
                 journal=scrubbing_journal,
@@ -2377,7 +2378,7 @@ class DeskJobRunner:
                 entry=entry_dec,
                 stop=stop_dec,
                 target=target_dec,
-                pause_reason=pause_reason,
+                block=entry_block,
                 halted=False,
                 halt_reason=None,
             )

@@ -88,3 +88,28 @@ def test_the_file_is_plain_json_an_owner_can_read(tmp_path: Path) -> None:
     body = json.loads(path.read_text(encoding="utf-8"))
     assert body["version"] == 1
     assert body["entries"]["testnet:s"]["paused"] is True
+
+
+def test_data_hold_counters_round_trip_and_an_older_file_without_them_still_loads(
+    tmp_path: Path,
+) -> None:
+    from desk.operations.domain.strategy_pause import unjudged_entry
+
+    path = tmp_path / "p.json"
+    store = JsonStrategyPauseStore(path)
+    entry = None
+    for i in range(6):
+        entry, _ = unjudged_entry(
+            entry, desk="testnet", strategy="s", now=T0 + timedelta(hours=i), bar=timedelta(hours=1)
+        )
+    assert entry is not None
+    store.save(entry)
+    loaded = JsonStrategyPauseStore(path).get("testnet", "s")
+    assert loaded == entry and loaded.data_hold is True and loaded.failed_checks == 6
+    old = {
+        "version": 1,
+        "entries": {"testnet:s": {"desk": "testnet", "strategy": "s", "paused": False}},
+    }
+    path.write_text(json.dumps(old), encoding="utf-8")
+    older = JsonStrategyPauseStore(path).get("testnet", "s")
+    assert older is not None and older.data_hold is False and older.failed_checks == 0

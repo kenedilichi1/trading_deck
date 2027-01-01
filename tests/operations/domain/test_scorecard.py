@@ -201,3 +201,14 @@ def test_trades_the_micro_gate_refuses_without_a_research_gate_are_counted_apart
     )
     assert card.research_gate_trades == 0
     assert card.refused_at_capital_other == 2
+
+
+def test_unpriced_trades_never_move_the_scorecard_statistics() -> None:
+    priced = [row(0, "2"), row(1, "-1"), row(2, "1")]
+    unpriced = [row(10 + n, None, source="unpriced", fees=None) for n in range(12)]
+    (plain,) = build_scorecards(priced, RULES)
+    (with_unpriced,) = build_scorecards([*priced, *unpriced], RULES)
+    assert with_unpriced.research_trades == plain.research_trades == 3
+    assert with_unpriced.unpriced_trades == 12  # listed apart, with no R invented for them
+    assert with_unpriced.research_stats == plain.research_stats
+    assert with_unpriced.research_stats.expectancy_r == pytest.approx(2 / 3)

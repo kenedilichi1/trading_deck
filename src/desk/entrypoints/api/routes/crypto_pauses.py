@@ -39,12 +39,19 @@ class StrategyPauseRow(BaseModel):
     max_drawdown_r: float | None  # the deepest fall since the baseline (what the rule reads)
     expectancy_r: float | None
     resumable: bool  # True only for a normally paused row with readable pause records
+    assumed_loss_trades: int | None  # trades in the numbers counted as -1R for lack of a price
+    # A data hold is not an owner pause: no new entries because the trade history could not be
+    # read for too long. It lifts by itself, so `resumable` is false for it.
+    data_hold: bool
+    unjudged_since: datetime | None
+    failed_checks: int
 
 
 class StrategyPausesResponse(BaseModel):
     max_drawdown_r: float
     min_trades_for_expectancy: int
     unevaluated: int  # active strategies whose trade history could not be judged
+    data_holds: int  # of those, the ones on a data hold
     attention: str | None  # plain words for the owner when `unevaluated` is above zero
     rows: list[StrategyPauseRow]
     warnings: list[str] = Field(default_factory=list)
@@ -93,6 +100,10 @@ def _row(status: PauseStatus) -> StrategyPauseRow:
         max_drawdown_r=_f(status.max_drawdown_r),
         expectancy_r=_f(status.expectancy_r),
         resumable=status.resumable,
+        assumed_loss_trades=status.assumed_loss_trades,
+        data_hold=status.data_hold,
+        unjudged_since=status.unjudged_since,
+        failed_checks=status.failed_checks,
     )
 
 
@@ -121,6 +132,7 @@ def crypto_pauses_router(
             max_drawdown_r=float(rule.max_drawdown_r),
             min_trades_for_expectancy=rule.min_trades_for_expectancy,
             unevaluated=report.unevaluated,
+            data_holds=report.data_holds,
             attention=report.attention,
             rows=[_row(r) for r in report.rows],
             warnings=list(dict.fromkeys([*warnings, *report.warnings])),

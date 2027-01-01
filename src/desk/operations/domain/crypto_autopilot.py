@@ -103,6 +103,8 @@ def lane_reason(
             return f"held by {reason.removeprefix('position_held_by:')}"
         if reason == "position_owner_unknown":
             return "owner unknown"
+        if reason.startswith("data_hold:"):
+            return "held: trade history unavailable"
         if reason.startswith("strategy_paused:"):
             return f"paused: {reason.removeprefix('strategy_paused:').strip()}"
     first = reasons[0] if reasons else None

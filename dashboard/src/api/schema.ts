@@ -4790,8 +4790,12 @@ export interface components {
         };
         /** StrategyPauseRow */
         StrategyPauseRow: {
+            /** Assumed Loss Trades */
+            assumed_loss_trades: number | null;
             /** Cumulative R */
             cumulative_r: number | null;
+            /** Data Hold */
+            data_hold: boolean;
             /**
              * Desk
              * @enum {string}
@@ -4803,6 +4807,8 @@ export interface components {
             evaluated: boolean;
             /** Expectancy R */
             expectancy_r: number | null;
+            /** Failed Checks */
+            failed_checks: number;
             /** Max Drawdown R */
             max_drawdown_r: number | null;
             /** Paused */
@@ -4823,11 +4829,15 @@ export interface components {
             strategy: string;
             /** Trades Since Resume */
             trades_since_resume: number | null;
+            /** Unjudged Since */
+            unjudged_since: string | null;
         };
         /** StrategyPausesResponse */
         StrategyPausesResponse: {
             /** Attention */
             attention: string | null;
+            /** Data Holds */
+            data_holds: number;
             /** Max Drawdown R */
             max_drawdown_r: number;
             /** Min Trades For Expectancy */

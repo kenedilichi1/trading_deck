@@ -8,9 +8,11 @@ import {
 } from "@/features/crypto/hooks/useCryptoStrategyPauses";
 import { deskTitle } from "@/features/crypto/utils/autopilot";
 import {
+  assumedLossText,
   canConfirmResume,
   drawdownText,
   expectancyText,
+  holdText,
   NOT_EVALUATED_TEXT,
   pauseRuleText,
   RESUME_WORD,
@@ -99,6 +101,18 @@ function ResumeModal({
 }
 
 function Status({ row }: { row: CryptoStrategyPauseRow }) {
+  if (row.data_hold && !row.paused) {
+    return (
+      <Stack gap={0}>
+        <Badge color="orange" variant="filled" w="fit-content">
+          Held
+        </Badge>
+        <Text size="xs" c="orange">
+          {holdText(row)}
+        </Text>
+      </Stack>
+    );
+  }
   if (!row.paused) return <Text size="sm">Active</Text>;
   return (
     <Stack gap={0}>
@@ -191,7 +205,14 @@ export function AutoPauseCard({
                         </Table.Td>
                         {r.evaluated ? (
                           <>
-                            <Table.Td>{r.trades_since_resume}</Table.Td>
+                            <Table.Td>
+                              {r.trades_since_resume}
+                              {assumedLossText(r) && (
+                                <Text size="xs" c="dimmed">
+                                  {assumedLossText(r)}
+                                </Text>
+                              )}
+                            </Table.Td>
                             <Table.Td>
                               <Text size="sm" c={rColor(r.cumulative_r)}>
                                 {fmtR(r.cumulative_r)}

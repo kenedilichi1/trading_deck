@@ -14,13 +14,14 @@ from desk.market_data.domain.bar import Timeframe
 from desk.market_data.infrastructure.gateio_public import GateMarketDataError, GatePublicMarketData
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.domain.crypto_autopilot import AutopilotDesk
-from desk.operations.domain.strategy_pause import paused_entry
+from desk.operations.domain.strategy_pause import paused_entry, unjudged_entry
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.operations.infrastructure.strategy_pause_store import JsonStrategyPauseStore
 from desk.risk.domain.crypto_policy import CryptoAutoPause, CryptoRiskPolicy, CryptoStrategySleeves
 from desk.trading.infrastructure.gateio_broker import GateBroker
 from desk.trading.infrastructure.spot_paper_broker import SpotPaperBroker
 from tests.entrypoints.api.routes.test_crypto import (
+    _TRAIL_STOP_SPEC,
     NOW,
     _breakout_bars,
     _breakout_spot_bars,
@@ -375,3 +376,268 @@ def test_the_run_step_reads_the_ledger_fresh(
     )
     client.get("/api/crypto/strategies/pauses")
     assert seen and not any(seen)  # a dashboard read keeps the cache
+
+
+# ---- data hold: a strategy whose trade history cannot be read -----------------------------
+
+
+def streak(tmp_path: Path, desk: AutopilotDesk, strategy: str, failed: int) -> None:
+    """A saved streak of `failed` unjudged H4 bars, the last one four hours ago."""
+    entry = None
+    for i in range(failed):
+        entry, _ = unjudged_entry(
+            entry,
+            desk=desk,
+            strategy=strategy,
+            now=NOW - timedelta(hours=4 * (failed - i)),
+            bar=timedelta(hours=4),
+        )
+    assert entry is not None
+    JsonStrategyPauseStore(tmp_path / "runtime" / "crypto_strategy_pauses.json").save(entry)
+
+
+def saved(tmp_path: Path, desk: AutopilotDesk, strategy: str) -> Any:
+    return JsonStrategyPauseStore(tmp_path / "runtime" / "crypto_strategy_pauses.json").get(
+        desk, strategy
+    )
+
+
+def ledger_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(self: CryptoLedgerService, desk: Any, policy: Any, warnings: Any, **kw: Any) -> Any:
+        warnings.append("Exchange close history could not be fetched")
+        return None
+
+    monkeypatch.setattr(CryptoLedgerService, "closed_trades", down)
+
+
+def test_testnet_the_sixth_unjudged_check_holds_the_entry_and_journals_it_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 5)
+    exchange = Exchange(open_long=False)
+    client = tn_client(tmp_path, exchange, entry_bars())
+    res = run_step(client)
+    assert res["outcome"] == "rejected" and res["signal_found"] is True
+    assert res["reasons"][0].startswith("data_hold: trade history unavailable since ")
+    assert order_writes(exchange) == []
+    run_step(client)  # the same bar again adds no row
+    (row,) = journal(client)
+    assert row["outcome"] == "rejected" and row["qty"] == "0"
+    assert row["reasons"][0].startswith("data_hold: trade history unavailable since ")
+    assert "lifts by itself" in row["bear_case"] and "Resume" not in row["bear_case"]
+    assert Decimal(row["entry_price"]) > 0 and Decimal(row["stop_loss"]) > 0
+    held = saved(tmp_path, "testnet", RUN_STRATEGY)
+    assert held.data_hold is True and held.paused is False
+
+
+def test_testnet_five_unjudged_checks_still_trade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 4)
+    exchange = Exchange(open_long=False)
+    res = run_step(tn_client(tmp_path, exchange, entry_bars()))  # this is the fifth
+    assert res["outcome"] == "filled"
+    assert saved(tmp_path, "testnet", RUN_STRATEGY).failed_checks == 5
+
+
+def test_testnet_a_held_strategy_still_manages_and_exits_its_open_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 6)
+    exchange = Exchange()
+    client = tn_client(tmp_path, exchange, exit_bars())
+    seed(tmp_path / "runtime", RUN_STRATEGY, 20)
+    res = run_step(client)
+    assert res["position_action"] == "closed"
+    assert len(order_writes(exchange)) == 1
+
+
+def test_a_dry_run_is_not_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 6)
+    client = tn_client(tmp_path, Exchange(open_long=False), entry_bars())
+    res = run_step(client, mode="dry_run")
+    assert res["outcome"] == "dry_run"
+    assert saved(tmp_path, "testnet", RUN_STRATEGY).failed_checks == 6  # no check was made
+
+
+def test_spot_the_sixth_unjudged_check_holds_the_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "spot_paper", SPOT_STRATEGY, 5)
+    client = spot_client(tmp_path)
+    res = spot_step(client)
+    assert res["outcome"] == "rejected"
+    assert res["reasons"][0].startswith("data_hold: trade history unavailable since ")
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+    assert saved(tmp_path, "spot_paper", SPOT_STRATEGY).data_hold is True
+
+
+def test_spot_the_hold_lifts_by_itself_when_the_history_is_readable(tmp_path: Path) -> None:
+    streak(tmp_path, "spot_paper", SPOT_STRATEGY, 6)
+    held = saved(tmp_path, "spot_paper", SPOT_STRATEGY)
+    assert held.data_hold is True
+    client = spot_client(tmp_path)
+    res = spot_step(client)  # the spot ledger reads fine: no owner action, the normal rule applies
+    assert res["outcome"] == "filled"
+    cleared = saved(tmp_path, "spot_paper", SPOT_STRATEGY)
+    assert cleared.data_hold is False and cleared.failed_checks == 0
+
+
+# ---- a paused or held strategy still manages and exits what it holds ----------------------
+
+_SPOT_EXIT_SPEC = """
+name: spot_exit_breakout
+version: 1
+source: test
+pairs: [BTCUSDT_SPOT]
+timeframe: H4
+direction: both
+entry:
+  block: channel_breakout
+  params:
+    lookback: 5
+filters: []
+stop:
+  block: atr_stop
+  params:
+    period: 5
+    multiple: 1.0
+exits:
+  - block: opposite_signal
+    params: {}
+tunable:
+  entry.params.lookback: [3, 20]
+missing_blocks: []
+"""
+SPOT_EXIT = "spot_exit_breakout"
+
+
+def spot_holder(tmp_path: Path) -> TestClient:
+    """A spot paper long held by `spot_exit_breakout`, and a last bar that breaks down: the
+    strategy's own opposite-signal exit."""
+    strat_root = tmp_path / "strategies"
+    crypto_dir = strat_root / "crypto"
+    crypto_dir.mkdir(parents=True, exist_ok=True)
+    (crypto_dir / "spot_exit.yaml").write_text(_SPOT_EXIT_SPEC.strip() + "\n", encoding="utf-8")
+    ParquetBarStore(tmp_path / "data").write(
+        "BTCUSDT_SPOT",
+        Timeframe.H4,
+        _breakout_spot_bars(base_price=100.0, range_half=2.0, breakout_jump=-5.0),
+    )
+    client = _make_client(
+        tmp_path,
+        strategies_root=strat_root,
+        crypto_policy_loader=lambda: _spot_policy(),
+        gateio_factory=lambda: GatePublicMarketData(http_get=_rules_http),
+        env_path=tmp_path / "missing.env",
+    )
+    assert (
+        client.post("/api/crypto/paper/reset", json={"start_equity_usdt": "50"}).status_code == 200
+    )
+    SpotPaperBroker(tmp_path / "runtime" / "spot_paper_state.json").open_long(
+        symbol="BTCUSDT_SPOT",
+        strategy=SPOT_EXIT,
+        qty=Decimal("0.1"),
+        price=Decimal("100"),
+        stop_loss=Decimal("50"),
+        take_profit=Decimal("300"),
+        now=NOW - timedelta(hours=40),
+    )
+    return client
+
+
+def spot_exit_step(client: TestClient) -> dict[str, Any]:
+    return run_step(client, "spot_exit.yaml", "spot_paper", "BTCUSDT_SPOT")
+
+
+def test_spot_an_unblocked_strategy_exits_on_its_opposite_signal(tmp_path: Path) -> None:
+    res = spot_exit_step(spot_holder(tmp_path))
+    assert res["position_action"] == "closed"
+
+
+def test_spot_a_paused_strategy_still_exits_its_open_position(tmp_path: Path) -> None:
+    pause(tmp_path, "spot_paper", SPOT_EXIT)
+    client = spot_holder(tmp_path)
+    res = spot_exit_step(client)
+    assert res["position_action"] == "closed" and res["outcome"] == "filled"
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+
+
+def test_spot_a_data_held_strategy_still_exits_its_open_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "spot_paper", SPOT_EXIT, 6)
+    client = spot_holder(tmp_path)
+    res = spot_exit_step(client)
+    assert res["position_action"] == "closed" and res["outcome"] == "filled"
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+    assert saved(tmp_path, "spot_paper", SPOT_EXIT).data_hold is True  # still held for entries
+
+
+# Stop tightening exists on the testnet path only: the spot paper path manages a position by
+# its fixed stop and target plus the strategy's exit, and never moves a stop.
+
+TRAIL = "crypto_fast_trail"
+
+
+def trail_client(tmp_path: Path, exchange: Exchange) -> TestClient:
+    client = tn_client(tmp_path, exchange, entry_bars())
+    (tmp_path / "strategies" / "crypto" / "crypto_fast_trail.yaml").write_text(
+        _TRAIL_STOP_SPEC, encoding="utf-8"
+    )
+    bars = _breakout_bars(
+        last_bar_open=NOW - timedelta(hours=4), count=150, trigger_breakout_on_last=False
+    )
+    bars.iloc[-1] = {
+        "bid_open": 73_200.0,
+        "bid_high": 74_000.0,
+        "bid_low": 73_000.0,
+        "bid_close": 73_800.0,
+        "ask_open": 73_210.0,
+        "ask_high": 74_010.0,
+        "ask_low": 73_010.0,
+        "ask_close": 73_810.0,
+        "volume": 80.0,
+    }
+    ParquetBarStore(tmp_path / "data").write("BTCUSDT", Timeframe.H4, bars)
+    seed(tmp_path / "runtime", TRAIL, 20)
+    return client
+
+
+def tighten_step(client: TestClient) -> dict[str, Any]:
+    return run_step(client, "crypto_fast_trail.yaml")
+
+
+def test_testnet_an_unblocked_strategy_tightens_its_stop(tmp_path: Path) -> None:
+    res = tighten_step(trail_client(tmp_path, Exchange()))
+    assert res["position_action"] == "stop_tightened"
+
+
+def test_testnet_a_paused_strategy_still_tightens_its_stop(tmp_path: Path) -> None:
+    pause(tmp_path, "testnet", TRAIL)
+    exchange = Exchange()
+    res = tighten_step(trail_client(tmp_path, exchange))
+    assert res["position_action"] == "stop_tightened"
+    assert ("POST", "/futures/usdt/price_orders") in [
+        (m, u.split("/api/v4")[-1]) for m, u in exchange.writes
+    ]
+
+
+def test_testnet_a_data_held_strategy_still_tightens_its_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", TRAIL, 6)
+    exchange = Exchange()
+    res = tighten_step(trail_client(tmp_path, exchange))
+    assert res["position_action"] == "stop_tightened"
+    assert ("POST", "/futures/usdt/price_orders") in [
+        (m, u.split("/api/v4")[-1]) for m, u in exchange.writes
+    ]
+    assert saved(tmp_path, "testnet", TRAIL).data_hold is True

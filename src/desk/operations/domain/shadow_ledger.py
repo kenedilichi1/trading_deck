@@ -75,6 +75,8 @@ def reason_key(first_reason: str | None) -> str:
         return "loss_limit"
     if text.startswith("strategy_paused"):
         return "paused"
+    if text.startswith("data_hold"):
+        return "data_hold"
     if text.startswith("reward_risk"):
         return "reward_risk"
     if text.startswith(("position_held_by", "position_owner_unknown")):
@@ -220,7 +222,7 @@ class ShadowSummary(Record):
     reasons: tuple[ReasonShadowRow, ...]
 
 
-SAFETY_STOP_KEYS: Final = frozenset({"kill_switch", "loss_limit"})
+SAFETY_STOP_KEYS: Final = frozenset({"kill_switch", "loss_limit", "data_hold"})
 
 
 def reason_label(key: str) -> str:
@@ -239,6 +241,8 @@ def reason_label(key: str) -> str:
         return "The one-owner rule"
     if key == "paused":
         return "Auto-pause"
+    if key == "data_hold":
+        return "Data hold (safety stop)"
     return f"Risk rule: {key.replace('_', ' ')}"
 
 
