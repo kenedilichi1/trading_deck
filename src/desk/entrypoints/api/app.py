@@ -37,6 +37,7 @@ from desk.entrypoints.api.routes.crypto import (
 )
 from desk.entrypoints.api.routes.crypto_autopilot import crypto_autopilot_router
 from desk.entrypoints.api.routes.crypto_ledger import crypto_ledger_router
+from desk.entrypoints.api.routes.crypto_pauses import crypto_pauses_router
 from desk.entrypoints.api.routes.crypto_shadow import crypto_shadow_router
 from desk.entrypoints.api.routes.day_review import day_review_router
 from desk.entrypoints.api.routes.intelligence import intelligence_router
@@ -55,6 +56,8 @@ from desk.entrypoints.api.security import (
     own_origins,
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
+from desk.entrypoints.runners.crypto_ledger import CryptoLedgerService
+from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import dukascopy_source
 from desk.journal.domain.decision import Outcome
 from desk.journal.infrastructure.read_models import (
@@ -77,7 +80,7 @@ from desk.market_data.infrastructure.read_models import (
     data_status,
     read_bars,
 )
-from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk
+from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk, desk_strategies
 from desk.operations.infrastructure.read_models import (
     EquityCurve,
     Overview,
@@ -88,6 +91,7 @@ from desk.operations.infrastructure.read_models import (
     overview,
     system_view,
 )
+from desk.operations.infrastructure.strategy_pause_store import JsonStrategyPauseStore
 from desk.research.domain.split import ResearchSplit
 from desk.research.infrastructure.report import REPORTS_DIR
 from desk.research.infrastructure.split_file import (
@@ -488,12 +492,54 @@ def _install_kill_switch_routes(
         return kill_switch_state(run.flag)
 
 
+def _strategy_name(spec_summary: Callable[[str], tuple[str, tuple[str, ...]]], spec: str) -> str:
+    """A catalogue strategy's real `name` (what the journal and ledger carry), falling back to
+    the file's stem when the file cannot be read."""
+    try:
+        return spec_summary(spec)[0]
+    except (OSError, ValueError, KeyError):
+        return spec.removesuffix(".yaml")
+
+
 def _install_job_routers(
     app: FastAPI, cfg: AppConfig, write: Callable[..., None], audit_path: Path
 ) -> None:
     global_flag: Callable[[], Path] = cfg.desk_flag or (lambda: cfg.runtime_dir / "KILL")
     crypto_flag = cfg.runtime_dir / "KILL_CRYPTO"
     crypto_journal_path = cfg.crypto_journal_path or (cfg.runtime_dir / "crypto_journal.jsonl")
+
+    def spec_summary(spec: str) -> tuple[str, tuple[str, ...]]:
+        """A crypto strategy file's display name and the `pairs` it lists (the runner refuses
+        any other symbol)."""
+        raw = load_spec_file(resolve_inside(cfg.strategies_root / "crypto", f"crypto/{spec}"))
+        if not isinstance(raw, dict):
+            raise ValueError(f"{spec} is not a strategy file")
+        pairs = raw.get("pairs")
+        if not isinstance(pairs, list) or not all(isinstance(p, str) for p in pairs):
+            raise ValueError(f"{spec} has no pairs list")
+        name = raw.get("name")
+        return (name if isinstance(name, str) else spec.removesuffix(".yaml")), tuple(pairs)
+
+    gate_public = cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0))
+    ledger = CryptoLedgerService(
+        crypto_journal_path=crypto_journal_path,
+        runtime_dir=cfg.runtime_dir,
+        audit_path=audit_path,
+        clock=cfg.clock,
+        crypto_policy_loader=cfg.crypto_policy_loader,
+        gateio_factory=gate_public,
+        gateio_preflight_factory=cfg.gateio_preflight_factory,
+        env_path=cfg.env_path,
+    )
+    pauses = StrategyPauseService(
+        trades=ledger,
+        store=JsonStrategyPauseStore(cfg.runtime_dir / "crypto_strategy_pauses.json"),
+        clock=cfg.clock,
+        audit_path=audit_path,
+        known_strategies=lambda desk: tuple(
+            _strategy_name(spec_summary, s.spec) for s in desk_strategies(desk)
+        ),
+    )
     runner = cfg.job_runner or DeskJobRunner(
         strategies_root=cfg.strategies_root,
         data_root=cfg.data_root,
@@ -513,6 +559,7 @@ def _install_job_routers(
         crypto_flag=crypto_flag,
         global_flag=global_flag,
         env_path=cfg.env_path,
+        strategy_pauses=pauses,
     )
     jobs = JobManager(cfg.runtime_dir / "jobs", runner, clock=cfg.clock)
     app.state.jobs = jobs
@@ -541,22 +588,18 @@ def _install_job_routers(
             jobs=jobs,
             write=write,
             crypto_policy_loader=cfg.crypto_policy_loader,
-            gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
+            gateio_factory=gate_public,
             crypto_stream_factory=cfg.crypto_stream_factory,
             gateio_preflight_factory=cfg.gateio_preflight_factory,
             env_path=cfg.env_path,
         )
     )
+    app.include_router(crypto_ledger_router(service=ledger, pauses=pauses))
     app.include_router(
-        crypto_ledger_router(
-            crypto_journal_path=crypto_journal_path,
-            runtime_dir=cfg.runtime_dir,
-            audit_path=cfg.audit_log or cfg.runtime_dir / "audit.log",
-            clock=cfg.clock,
+        crypto_pauses_router(
+            pauses=pauses,
             crypto_policy_loader=cfg.crypto_policy_loader,
-            gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
-            gateio_preflight_factory=cfg.gateio_preflight_factory,
-            env_path=cfg.env_path,
+            write=write,
         )
     )
 
@@ -569,7 +612,7 @@ def _install_job_routers(
             audit_path=cfg.audit_log or cfg.runtime_dir / "audit.log",
             clock=cfg.clock,
             crypto_policy_loader=cfg.crypto_policy_loader,
-            gateio_factory=cfg.gateio_factory or (lambda: GatePublicMarketData(timeout=5.0)),
+            gateio_factory=gate_public,
             gateio_preflight_factory=cfg.gateio_preflight_factory,
             env_path=cfg.env_path,
         )
@@ -588,18 +631,6 @@ def _install_job_routers(
                 PreflightCheckView(name=c.name, ok=c.ok, detail=c.detail) for c in report.checks
             ],
         )
-
-    def spec_summary(spec: str) -> tuple[str, tuple[str, ...]]:
-        """A crypto strategy file's display name and the `pairs` it lists (the runner refuses
-        any other symbol)."""
-        raw = load_spec_file(resolve_inside(cfg.strategies_root / "crypto", f"crypto/{spec}"))
-        if not isinstance(raw, dict):
-            raise ValueError(f"{spec} is not a strategy file")
-        pairs = raw.get("pairs")
-        if not isinstance(pairs, list) or not all(isinstance(p, str) for p in pairs):
-            raise ValueError(f"{spec} has no pairs list")
-        name = raw.get("name")
-        return (name if isinstance(name, str) else spec.removesuffix(".yaml")), tuple(pairs)
 
     def spec_pairs(spec: str) -> frozenset[str]:
         return frozenset(spec_summary(spec)[1])

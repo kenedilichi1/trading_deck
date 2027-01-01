@@ -3230,6 +3230,7 @@ def test_crypto_run_step_scrubs_api_key_and_secret_from_journal_kill_flag_and_jo
 
     # Case A: SL + rollback failure leaks credentials -> scrubbed from journal & KILL_CRYPTO
     calls_a = [0]
+    orders_a: list[int] = []
 
     def leaky_sl_http(
         method: str, url: str, headers: dict[str, str], data: dict[str, Any] | None
@@ -3249,7 +3250,8 @@ def test_crypto_run_step_scrubs_api_key_and_secret_from_journal_kill_flag_and_jo
             return []
         if method == "GET" and url.endswith("/futures/usdt/price_orders"):
             return []
-        if method == "POST" and url.endswith("/futures/usdt/orders") and calls_a[0] <= 5:
+        if method == "POST" and url.endswith("/futures/usdt/orders") and not orders_a:
+            orders_a.append(1)  # only the first order succeeds; the rollback then fails
             return {"id": "ord-1"}
         if method == "POST" and url.endswith("/futures/usdt/price_orders"):
             raise GateBrokerError(f"SL rejected key={api_key} secret={api_secret}")

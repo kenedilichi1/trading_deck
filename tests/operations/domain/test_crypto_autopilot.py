@@ -273,6 +273,18 @@ def _reason(**over: object) -> str:
         ),
         ({"reasons": ["position_owner_unknown"]}, "owner unknown"),
         (
+            {
+                "signal_found": True,
+                "outcome": "rejected",
+                "reasons": ["strategy_paused: drawdown 10.20R from peak >= 10R"],
+            },
+            "paused: drawdown 10.20R from peak >= 10R",
+        ),
+        (
+            {"reasons": ["strategy_paused: pause state unreadable"]},
+            "paused: pause state unreadable",
+        ),
+        (
             {"signal_found": True, "outcome": "rejected", "reasons": ["fee_gate_failed: 0.3%"]},
             "rejected: fee_gate_failed: 0.3%",
         ),

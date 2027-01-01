@@ -14,6 +14,7 @@ import { CryptoRiskPreflightCard } from "@/features/crypto/components/CryptoRisk
 import { CryptoRunStepCard } from "@/features/crypto/components/CryptoRunStepCard";
 import { CryptoStatusCard } from "@/features/crypto/components/CryptoStatusCard";
 import { CryptoStrategiesCard } from "@/features/crypto/components/CryptoStrategiesCard";
+import { AutoPauseCard } from "@/features/crypto/components/AutoPauseCard";
 import { ScorecardCard } from "@/features/crypto/components/ScorecardCard";
 import { ShadowCard } from "@/features/crypto/components/ShadowCard";
 import { FundingPanel } from "@/features/crypto/components/FundingPanel";
@@ -80,6 +81,13 @@ export function CryptoPage() {
       />
 
       <ScorecardCard refreshKey={cycleRefreshKey} />
+      <AutoPauseCard
+        hasSession={hasSession}
+        refreshKey={cycleRefreshKey}
+        onResumed={() => {
+          setCycleRefreshKey((n) => n + 1);
+        }}
+      />
       <ShadowCard refreshKey={cycleRefreshKey} />
 
       <Loaded state={statusApi.state}>

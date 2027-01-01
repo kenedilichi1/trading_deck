@@ -142,6 +142,26 @@ class CryptoResearchGate(Record):
     min_fee_multiple: Decimal = Field(ge=Decimal("1"), allow_inf_nan=False)
 
 
+class CryptoStrategySleeves(Record):
+    """Optional per-strategy cap on combined open risk. It only ever adds a refusal: a trade
+    that would push one strategy's open positions (all its symbols on a desk, as a share of
+    equity) past the cap is rejected, never resized. Absent means no per-strategy cap."""
+
+    max_open_risk_pct: Decimal = Field(gt=0, le=Decimal("100"), allow_inf_nan=False)
+
+
+class CryptoAutoPause(Record):
+    """When a strategy is paused (reduce-only: it keeps managing its open position but opens
+    nothing new until the owner resumes it). On by default; the owner may tune the numbers but
+    the block cannot be switched off. Measured in R on the strategy's closed trades since its
+    last resume."""
+
+    max_drawdown_r: Decimal = Field(
+        default=Decimal(10), gt=0, le=Decimal(1000), allow_inf_nan=False
+    )
+    min_trades_for_expectancy: int = Field(default=40, ge=1, le=100_000, strict=True)
+
+
 class FeeGateChoice(Record):
     min_fee_multiple: Decimal  # the multiple this run step applies
     research_active: bool  # True when that multiple is the research one
@@ -178,6 +198,8 @@ class CryptoRiskPolicy(Record):
     micro_mode: CryptoMicroMode = Field(default_factory=CryptoMicroMode)
     reality_view: CryptoRealityView = Field(default_factory=CryptoRealityView)
     research_gate: CryptoResearchGate | None = None
+    strategy_sleeves: CryptoStrategySleeves | None = None
+    auto_pause: CryptoAutoPause = Field(default_factory=CryptoAutoPause)
 
     @model_validator(mode="after")
     def _pairs_are_known_crypto(self) -> Self:
@@ -445,8 +467,12 @@ def evaluate_crypto_risk(
     exit_fee_rate: Decimal,
     cash_cap_usdt: Decimal | None = None,
     min_quote_amount: Decimal | None = None,
+    strategy_open_risk_usdt: Decimal | None = None,
 ) -> CryptoRiskVerdict:
-    """Evaluate a proposed crypto trade against the policy and current book (fail-closed)."""
+    """Evaluate a proposed crypto trade against the policy and current book (fail-closed).
+
+    `strategy_open_risk_usdt` is the combined open risk of the proposing strategy on this desk;
+    it is read only when `policy.strategy_sleeves` is set (then it is required)."""
     if cash_cap_usdt is not None and (not cash_cap_usdt.is_finite() or cash_cap_usdt < Decimal(0)):
         raise ValueError(f"cash_cap_usdt must be finite and >= 0, got {cash_cap_usdt}")
     if min_quote_amount is not None and (
@@ -588,6 +614,24 @@ def evaluate_crypto_risk(
 
     if min_quote_amount is not None and qty * entry < min_quote_amount:
         return _reject("below_min_quote_amount")
+
+    # 8. Per-strategy sleeve (optional): one more refusal, never a resize or a relaxation.
+    sleeve = policy.strategy_sleeves
+    if sleeve is not None:
+        if (
+            strategy_open_risk_usdt is None
+            or not strategy_open_risk_usdt.is_finite()
+            or strategy_open_risk_usdt < Decimal(0)
+        ):
+            return _reject("strategy_sleeve: the strategy's open risk is unknown")
+        new_risk = qty * sizing.loss_per_unit
+        open_pct = strategy_open_risk_usdt / eq * _PCT_DIVISOR
+        new_pct = new_risk / eq * _PCT_DIVISOR
+        if open_pct + new_pct > sleeve.max_open_risk_pct:
+            return _reject(
+                f"strategy_sleeve: open risk {open_pct:.2f}% + new {new_pct:.2f}%"
+                f" > {sleeve.max_open_risk_pct}%"
+            )
 
     return CryptoRiskVerdict(
         approved=True,

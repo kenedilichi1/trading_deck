@@ -116,6 +116,7 @@ class CryptoExecutor:
         journal: CryptoDecisionJournal,
         clock: Callable[[], datetime] = _default_utc_now,
         stop_tolerance_pct: Decimal = Decimal("0.5"),
+        strategy_open_risk_usdt: Decimal | None = None,
     ) -> None:
         if not stop_tolerance_pct.is_finite() or stop_tolerance_pct < Decimal(0):
             raise ValueError(
@@ -129,6 +130,8 @@ class CryptoExecutor:
         self._journal = journal
         self._clock = clock
         self._stop_tolerance_pct = stop_tolerance_pct
+        # Combined open risk of the proposing strategy, for the optional per-strategy sleeve.
+        self._strategy_open_risk_usdt = strategy_open_risk_usdt
 
     def _record_decision(
         self,
@@ -274,6 +277,7 @@ class CryptoExecutor:
             slippage_bps=slippage_bps,
             entry_fee_rate=entry_fee_rate,
             exit_fee_rate=exit_fee_rate,
+            strategy_open_risk_usdt=self._strategy_open_risk_usdt,
         )
 
         if verdict.triggers_kill_switch:

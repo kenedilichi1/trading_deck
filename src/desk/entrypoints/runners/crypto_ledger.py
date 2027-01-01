@@ -19,6 +19,7 @@ from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
 from desk.operations.application.research_gate_marks import mark_research_gate
 from desk.operations.application.testnet_ledger import build_testnet_trades
+from desk.operations.domain.crypto_autopilot import AutopilotDesk
 from desk.operations.domain.reality_view import (
     RealityRules,
     TradeReality,
@@ -164,23 +165,52 @@ class CryptoLedgerService:
         return found.fee_rate if found is not None else _PERP_FEE_RATE
 
     def load(self, policy: CryptoRiskPolicy | None, warnings: list[str]) -> LedgerBuild:
-        def fee_rate(symbol: str) -> Decimal:
-            return self.fee_rate(symbol, policy, warnings)
-
-        testnet = build_testnet_trades(
-            self._journal.read_all(),
-            self._exchange_closes(policy, warnings),
-            fee_rate_for=fee_rate,
-            flatten_times=flatten_times(self._audit_path),
-        )
-        warnings.extend(testnet.warnings)
-        spot_trades, spot_opens = self._spot_ledger(warnings)
+        testnet, _ = self._testnet_build(policy, warnings)
+        spot_trades, spot_opens, _ = self._spot_ledger(warnings)
         return LedgerBuild(
             trades=mark_research_gate((*testnet.trades, *spot_trades), self._journal.read_all()),
             open_trades=(*testnet.open_trades, *spot_opens),
             unresolved=testnet.unresolved,
             warnings=testnet.warnings,
         )
+
+    def closed_trades(
+        self,
+        desk: AutopilotDesk,
+        policy: CryptoRiskPolicy | None,
+        warnings: list[str],
+        *,
+        fresh: bool = False,
+    ) -> tuple[LedgerTrade, ...] | None:
+        """One desk's closed trades, or None when they cannot be built completely (an exchange
+        history that could not be fetched, an unreadable spot state). Auto-pause judges only
+        complete data: a partial ledger must neither pause nor un-pause a strategy. `fresh`
+        skips the close-history cache (the run step's check must see this step's closes);
+        dashboard reads keep the cache."""
+        if desk == "spot_paper":
+            spot_trades, _, ok = self._spot_ledger(warnings)
+            return tuple(spot_trades) if ok else None
+        built, complete = self._testnet_build(policy, warnings, fresh=fresh)
+        return built.trades if complete else None
+
+    def _testnet_build(
+        self, policy: CryptoRiskPolicy | None, warnings: list[str], *, fresh: bool = False
+    ) -> tuple[LedgerBuild, bool]:
+        """The testnet trades from the journal and the exchange closes, and whether the
+        exchange history was read in full. The build's warnings are added to `warnings`."""
+
+        def fee_rate(symbol: str) -> Decimal:
+            return self.fee_rate(symbol, policy, warnings)
+
+        closes, complete = self._exchange_closes(policy, warnings, fresh=fresh)
+        built = build_testnet_trades(
+            self._journal.read_all(),
+            closes,
+            fee_rate_for=fee_rate,
+            flatten_times=flatten_times(self._audit_path),
+        )
+        warnings.extend(built.warnings)
+        return built, complete
 
     def price(
         self,
@@ -201,26 +231,27 @@ class CryptoLedgerService:
         return priced
 
     def _exchange_closes(
-        self, policy: CryptoRiskPolicy | None, warnings: list[str]
-    ) -> tuple[PositionClose, ...]:
-        """Closes from the exchange (merged into the store), or what the store already holds.
-        Only read in testnet mode."""
+        self, policy: CryptoRiskPolicy | None, warnings: list[str], *, fresh: bool = False
+    ) -> tuple[tuple[PositionClose, ...], bool]:
+        """Closes from the exchange (merged into the store), or what the store already holds,
+        and whether the exchange history was read in full (False: the stored closes may lack
+        recent ones). Only read in testnet mode."""
         now = self._clock()
         cached = self._close_cache
-        if cached is not None and now - cached.fetched_at < _CLOSE_CACHE_TTL:
+        if not fresh and cached is not None and now - cached.fetched_at < _CLOSE_CACHE_TTL:
             warnings.extend(cached.warnings)
-            return cached.closes
+            return cached.closes, True
         stored = self._close_store.read_all()
         if policy is None or policy.account_mode != "testnet":
             warnings.append(
                 "Exchange close history was not fetched: it is only read in testnet mode."
             )
-            return stored
+            return stored, False
         conn = gate_testnet_broker_from_env(self._env_path, self._broker_factory)
         if conn.broker is None:
             if conn.warning is not None:
                 warnings.append(conn.warning)
-            return stored
+            return stored, False
         try:
             fetch = conn.broker.fetch_position_close_history()
             merged = self._close_store.merge(fetch.closes)
@@ -229,20 +260,22 @@ class CryptoLedgerService:
                 "Exchange close history could not be fetched; using stored closes and the "
                 f"journal only ({conn.scrub(str(exc))})."
             )
-            return stored
+            return stored, False
         self._close_cache = _CachedCloses(now, merged, fetch.warnings)
         warnings.extend(fetch.warnings)
-        return merged
+        return merged, True
 
-    def _spot_ledger(self, warnings: list[str]) -> tuple[list[LedgerTrade], list[OpenTrade]]:
+    def _spot_ledger(self, warnings: list[str]) -> tuple[list[LedgerTrade], list[OpenTrade], bool]:
+        """Spot paper trades and open positions, and whether the state was read (a missing
+        file is a complete, empty answer; an unreadable one is not)."""
         if not self._spot_state_path.exists():
-            return [], []
+            return [], [], True
         try:
             # Read-only: a snapshot that saved a new peak could race the runner's own save.
             snap = SpotPaperBroker(self._spot_state_path).read_snapshot()
         except SpotPaperError as exc:
             warnings.append(f"Spot paper state could not be read: {exc}")
-            return [], []
+            return [], [], False
         opens = [
             OpenTrade(
                 desk="spot_paper",
@@ -256,7 +289,7 @@ class CryptoLedgerService:
             )
             for pos in snap.positions
         ]
-        return [spot_trade_to_ledger(t) for t in snap.closed_trades], opens
+        return [spot_trade_to_ledger(t) for t in snap.closed_trades], opens, True
 
     def _minimums(
         self, symbol: str, policy: CryptoRiskPolicy | None, warnings: list[str]

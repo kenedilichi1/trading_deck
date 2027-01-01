@@ -22,6 +22,8 @@ import type {
   CryptoJournalResponse,
   CryptoLedgerResponse,
   CryptoScorecardResponse,
+  CryptoStrategyPauses,
+  CryptoResumedStrategy,
   CryptoShadowResponse,
   CryptoShadowSummary,
   CryptoMarketMapQuery,
@@ -250,6 +252,12 @@ export const api = {
     write<CryptoFlattenResponse>("/api/crypto/positions/flatten", {}),
   runCryptoPreflight: () => write<CryptoPreflightResponse>("/api/crypto/preflight", {}),
   cryptoSpotRules: () => request<CryptoSpotRulesResponse>("/api/crypto/spot-rules"),
+  cryptoStrategyPauses: () => request<CryptoStrategyPauses>("/api/crypto/strategies/pauses"),
+  resumeCryptoStrategy: (desk: AutopilotDesk, strategy: string, reason: string) =>
+    write<CryptoResumedStrategy>(
+      `/api/crypto/strategies/${encodeURIComponent(desk)}/${encodeURIComponent(strategy)}/resume`,
+      { confirm: "RESUME", reason },
+    ),
   cryptoScorecard: (desk?: AutopilotDesk) =>
     request<CryptoScorecardResponse>(withQuery("/api/crypto/scorecard", { desk })),
   cryptoShadowSummary: (desk?: AutopilotDesk) =>

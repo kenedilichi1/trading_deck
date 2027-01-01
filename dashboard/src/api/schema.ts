@@ -597,6 +597,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/strategies/pauses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Pauses
+         * @description Every strategy's auto-pause state, its drawdown and expectancy in R since its last
+         *     resume, and the thresholds. Read-only: it never pauses or resumes anything.
+         */
+        get: operations["get_strategy_pauses_api_crypto_strategies_pauses_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/strategies/{desk}/{strategy}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Strategy
+         * @description Resume a paused strategy (the owner's typed RESUME and a reason). OWNER ONLY: agents
+         *     must never call this. The strategy's rule then counts only trades that close after
+         *     now. Not paused: 409. The audit row is written first: if that fails, or the pause
+         *     records cannot be read, nothing is resumed (503).
+         */
+        post: operations["resume_strategy_api_crypto_strategies__desk___strategy__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/stream": {
         parameters: {
             query?: never;
@@ -4230,6 +4274,35 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /**
+         * ResumeStrategyRequest
+         * @description Resuming is deliberate: the word RESUME typed exactly, and why.
+         */
+        ResumeStrategyRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: "RESUME";
+            /** Reason */
+            reason: string;
+        };
+        /** ResumedStrategy */
+        ResumedStrategy: {
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Paused */
+            paused: boolean;
+            /** Resume Reason */
+            resume_reason: string | null;
+            /** Resumed At */
+            resumed_at: string | null;
+            /** Strategy */
+            strategy: string;
+        };
         /** RiskChangesRequest */
         RiskChangesRequest: {
             /** Changes */
@@ -4354,6 +4427,12 @@ export interface components {
             fee_share_of_r: number | null;
             /** Min Track Record Trades */
             min_track_record_trades: number | null;
+            /** Pause Reason */
+            pause_reason: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at: string | null;
             /** Placeable Rate */
             placeable_rate: number | null;
             /** Psr */
@@ -4708,6 +4787,57 @@ export interface components {
             version: number | null;
             /** Warnings */
             warnings: string[];
+        };
+        /** StrategyPauseRow */
+        StrategyPauseRow: {
+            /** Cumulative R */
+            cumulative_r: number | null;
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Drawdown R */
+            drawdown_r: number | null;
+            /** Evaluated */
+            evaluated: boolean;
+            /** Expectancy R */
+            expectancy_r: number | null;
+            /** Max Drawdown R */
+            max_drawdown_r: number | null;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Resumable */
+            resumable: boolean;
+            /** Resume Reason */
+            resume_reason: string | null;
+            /** Resumed At */
+            resumed_at: string | null;
+            /** Since */
+            since: string | null;
+            /** Strategy */
+            strategy: string;
+            /** Trades Since Resume */
+            trades_since_resume: number | null;
+        };
+        /** StrategyPausesResponse */
+        StrategyPausesResponse: {
+            /** Attention */
+            attention: string | null;
+            /** Max Drawdown R */
+            max_drawdown_r: number;
+            /** Min Trades For Expectancy */
+            min_trades_for_expectancy: number;
+            /** Rows */
+            rows: components["schemas"]["StrategyPauseRow"][];
+            /** Unevaluated */
+            unevaluated: number;
+            /** Warnings */
+            warnings?: string[];
         };
         /** StrategyValidateJob */
         StrategyValidateJob: {
@@ -5939,6 +6069,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CryptoStatusResponse"];
+                };
+            };
+        };
+    };
+    get_strategy_pauses_api_crypto_strategies_pauses_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyPausesResponse"];
+                };
+            };
+        };
+    };
+    resume_strategy_api_crypto_strategies__desk___strategy__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path: {
+                desk: "testnet" | "spot_paper";
+                strategy: string;
+            };
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeStrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumedStrategy"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -1081,3 +1081,104 @@ def test_a_reward_risk_failure_is_not_a_research_gate_result() -> None:
 def test_a_research_multiple_below_one_is_refused() -> None:
     with pytest.raises(ValidationError):
         _policy_with_gate("testnet", "0.5")
+
+
+# ---- per-strategy sleeve and auto-pause config (Phase 3, slice 2) ----
+
+
+def _policy_with(**extra: Any) -> CryptoRiskPolicy:
+    return CryptoRiskPolicy.model_validate({**valid_raw_policy(), **extra})
+
+
+def test_sleeves_are_absent_by_default() -> None:
+    assert make_policy().strategy_sleeves is None
+
+
+def test_auto_pause_defaults_are_the_owner_approved_numbers() -> None:
+    pause = make_policy().auto_pause
+    assert pause.max_drawdown_r == Decimal(10)
+    assert pause.min_trades_for_expectancy == 40
+
+
+def test_sleeve_and_auto_pause_blocks_load() -> None:
+    policy = _policy_with(
+        strategy_sleeves={"max_open_risk_pct": "1.0"},
+        auto_pause={"max_drawdown_r": "6", "min_trades_for_expectancy": 25},
+    )
+    assert policy.strategy_sleeves is not None
+    assert policy.strategy_sleeves.max_open_risk_pct == Decimal("1.0")
+    assert policy.auto_pause.max_drawdown_r == Decimal(6)
+    assert policy.auto_pause.min_trades_for_expectancy == 25
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "NaN", "Infinity", "100.01"])
+def test_a_bad_sleeve_size_fails_closed(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _policy_with(strategy_sleeves={"max_open_risk_pct": value})
+
+
+def test_an_unknown_sleeve_key_fails_closed() -> None:
+    with pytest.raises(ValidationError):
+        _policy_with(strategy_sleeves={"max_open_risk_pct": "1", "per_strategy": "2"})
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"max_drawdown_r": "0"},
+        {"max_drawdown_r": "-3"},
+        {"max_drawdown_r": "NaN"},
+        {"max_drawdown_r": "Infinity"},
+        {"max_drawdown_r": "100000"},
+        {"min_trades_for_expectancy": 0},
+        {"min_trades_for_expectancy": -5},
+        {"min_trades_for_expectancy": 1.5},
+    ],
+)
+def test_a_bad_auto_pause_block_fails_closed(block: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        _policy_with(auto_pause=block)
+
+
+def test_auto_pause_cannot_be_switched_off_with_null() -> None:
+    with pytest.raises(ValidationError):
+        _policy_with(auto_pause=None)
+
+
+def test_no_sleeve_means_no_cap_and_the_argument_is_ignored() -> None:
+    plain = _eval()
+    with_open_risk = _eval(strategy_open_risk_usdt=Decimal("999999"))
+    assert plain.approved is True and with_open_risk.approved is True
+    assert with_open_risk.qty == plain.qty
+
+
+def test_a_sleeve_refuses_a_trade_that_would_exceed_it() -> None:
+    policy = _policy_with(strategy_sleeves={"max_open_risk_pct": "0.6"})
+    # equity 10000, risk 0.5% = 50 USDT for the new trade; 20 USDT already open = 0.2%
+    verdict = _eval(policy, strategy_open_risk_usdt=Decimal("20"))
+    assert verdict.approved is False
+    assert verdict.qty == Decimal(0)
+    assert verdict.reasons[0].startswith("strategy_sleeve: open risk 0.20% + new ")
+    assert verdict.reasons[0].endswith("> 0.6%")
+    assert verdict.triggers_kill_switch is False
+
+
+def test_a_sleeve_approves_a_trade_that_fits_and_never_changes_the_size() -> None:
+    plain = _eval()
+    policy = _policy_with(strategy_sleeves={"max_open_risk_pct": "1.0"})
+    verdict = _eval(policy, strategy_open_risk_usdt=Decimal("20"))
+    assert verdict.approved is True
+    assert verdict.qty == plain.qty  # a sleeve only refuses; it never resizes
+
+
+def test_a_sleeve_with_no_open_risk_figure_fails_closed() -> None:
+    policy = _policy_with(strategy_sleeves={"max_open_risk_pct": "1.0"})
+    verdict = _eval(policy)
+    assert verdict.approved is False
+    assert verdict.reasons[0].startswith("strategy_sleeve:")
+
+
+def test_a_sleeve_is_judged_after_the_other_risk_rules() -> None:
+    policy = _policy_with(strategy_sleeves={"max_open_risk_pct": "0.1"})
+    verdict = _eval(policy, strategy_open_risk_usdt=Decimal(0), crypto_killed=True)
+    assert verdict.reasons == ("crypto_kill_switch",)

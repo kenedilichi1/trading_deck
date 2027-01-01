@@ -12,6 +12,12 @@ from typing import Literal
 
 import pandas as pd
 
+from desk.entrypoints.api.jobs.crypto_pause_gate import pause_reason as pause_reason_for
+from desk.entrypoints.api.jobs.crypto_pause_gate import (
+    paused_entry_outcome,
+    spot_sleeve_open_risk,
+    testnet_sleeve_open_risk,
+)
 from desk.entrypoints.api.jobs.models import (
     BacktestJob,
     BacktestResult,
@@ -45,6 +51,7 @@ from desk.entrypoints.api.jobs.models import (
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
 from desk.entrypoints.api.spec_views import spec_file_view
+from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
@@ -177,6 +184,7 @@ class DeskJobRunner:
         crypto_flag: Path | None = None,
         global_flag: Callable[[], Path] | None = None,
         env_path: Path = REPO_ROOT / ".env",
+        strategy_pauses: StrategyPauseService,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -195,6 +203,7 @@ class DeskJobRunner:
         self._crypto_flag = crypto_flag or (replays_dir.parent / "KILL_CRYPTO")
         self._global_flag = global_flag or (lambda: replays_dir.parent / "KILL")
         self._env_path = env_path
+        self._pauses = strategy_pauses
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -831,6 +840,15 @@ class DeskJobRunner:
             raise RunFailed("Spot paper execution is for *_SPOT symbols only.")
         tf = spec.timeframe
         session = StrategySession(strategy, inst, tf, registry=registry)
+        # Auto-pause (reduce-only): a paused strategy still manages its open position but may
+        # not open a new one. A dry run places nothing, so it is not a desk and is not paused.
+        # The spot paper path checks after it has marked its positions to market, so a stop-out
+        # in this very step counts before a new entry.
+        pause_reason: str | None = None
+        if p.execution_mode == "testnet":
+            pause_reason = pause_reason_for(
+                self._pauses, "testnet", spec.name, policy, reporter, (api_secret, api_key)
+            )
 
         def crypto_kill_check() -> bool:
             return flag_engaged(self._crypto_flag)
@@ -966,6 +984,13 @@ class DeskJobRunner:
         scrubbing_journal = _ScrubbingCryptoJournal(
             raw_journal, api_secret, api_key, execution_mode=p.execution_mode
         )
+        journal_rows = raw_journal.read_all()  # read once; the ownership checks below reuse it
+        entry_outcomes: tuple[CryptoDecisionOutcome, ...] = (
+            ("filled",) if p.execution_mode == "testnet" else ("dry_run", "filled")
+        )
+        sleeve_open_risk = testnet_sleeve_open_risk(
+            policy, spec.name, broker_positions, risk_positions, journal_rows, entry_outcomes
+        )
         executor = CryptoExecutor(
             policy=policy,
             broker=broker,
@@ -974,6 +999,7 @@ class DeskJobRunner:
             engage_crypto_kill=engage_crypto_kill,
             journal=scrubbing_journal,
             clock=self._clock,
+            strategy_open_risk_usdt=sleeve_open_risk,
         )
         live_runner = CryptoLiveRunner(
             policy=policy,
@@ -998,13 +1024,10 @@ class DeskJobRunner:
             None,
         )
         if existing_pos is not None:
-            entry_outcomes: tuple[CryptoDecisionOutcome, ...] = (
-                ("filled",) if p.execution_mode == "testnet" else ("dry_run", "filled")
-            )
             # One owner per open position: the strategy of the newest opening fill manages it.
             # Everyone else (or nobody, when no fill is on record) leaves it alone.
             entry_record = position_owner_entry(
-                raw_journal.read_all(),
+                journal_rows,
                 symbol=p.symbol,
                 side=existing_pos.side,
                 outcomes=entry_outcomes,
@@ -1371,7 +1394,7 @@ class DeskJobRunner:
             and entry.symbol == p.symbol
             and entry.client_order_id == deterministic_cid
             and entry.outcome in processed_outcomes
-            for entry in raw_journal.read_all()
+            for entry in journal_rows
         )
         if already_processed:
             step_res = live_runner.step((), book, run_prefix=run_prefix)
@@ -1629,6 +1652,28 @@ class DeskJobRunner:
                     None,
                 )
 
+        if pause_reason is not None:
+            step_res = live_runner.step((), book, run_prefix=run_prefix)
+            return paused_entry_outcome(
+                reporter=reporter,
+                journal=scrubbing_journal,
+                params=p,
+                spec_name=spec.name,
+                timeframe=tf,
+                closed_bars=closed_bars,
+                last_closed_bar_time=last_closed_bar_time,
+                equity_usdt=equity_dec,
+                now=now,
+                client_order_id=deterministic_cid,
+                side=decision.entry.side,
+                entry=entry_dec,
+                stop=stop_dec,
+                target=planned_target,
+                pause_reason=pause_reason,
+                halted=step_res.halted,
+                halt_reason=step_res.halt_reason,
+            )
+
         signal = CryptoSignal(
             strategy=spec.name,
             symbol=p.symbol,
@@ -1782,6 +1827,12 @@ class DeskJobRunner:
         equity_dec = paper_snap.equity_usdt
         if not equity_dec.is_finite() or equity_dec <= 0:
             raise RunFailed("Spot paper account equity must be positive")
+
+        # Auto-pause, checked after the mark-to-market above: a stop-out in this very step is
+        # in the ledger before any new entry, and the ledger is read fresh.
+        pause_reason = pause_reason_for(
+            self._pauses, "spot_paper", spec_name, policy, reporter, (api_secret, api_key)
+        )
 
         # Roll UTC risk book with spot paper equity & open positions
         risk_positions = _to_spot_risk_positions(paper_snap.positions, fee_rate=per_side_fee)
@@ -2310,6 +2361,27 @@ class DeskJobRunner:
                 None,
             )
 
+        if pause_reason is not None:
+            return paused_entry_outcome(
+                reporter=reporter,
+                journal=scrubbing_journal,
+                params=p,
+                spec_name=spec_name,
+                timeframe=tf,
+                closed_bars=closed_bars,
+                last_closed_bar_time=last_closed_bar_time,
+                equity_usdt=equity_dec,
+                now=now,
+                client_order_id=deterministic_cid,
+                side=Side.BUY,
+                entry=entry_dec,
+                stop=stop_dec,
+                target=target_dec,
+                pause_reason=pause_reason,
+                halted=False,
+                halt_reason=None,
+            )
+
         # Rule 3: Risk manager runs last and has final say
         limits = effective_crypto_limits(policy, book)
         verdict = evaluate_crypto_risk(
@@ -2327,6 +2399,12 @@ class DeskJobRunner:
             exit_fee_rate=per_side_fee,
             cash_cap_usdt=paper_snap.cash_usdt,
             min_quote_amount=min_quote_amount,
+            strategy_open_risk_usdt=spot_sleeve_open_risk(
+                policy,
+                spec_name,
+                {pos.symbol: pos.strategy for pos in paper_snap.positions},
+                risk_positions,
+            ),
         )
         if verdict.triggers_kill_switch:
             engage_crypto_kill("; ".join(verdict.reasons) or "crypto risk limit hit", now)

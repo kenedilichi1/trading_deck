@@ -1,4 +1,4 @@
-import { Alert, Card, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Card, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { useState } from "react";
 import { Loaded } from "@/components/States";
 import { ScorecardDetail } from "@/features/crypto/components/ScorecardDetail";
@@ -115,6 +115,18 @@ function ScorecardTable({
                 <Text size="sm" fw={600}>
                   {r.strategy.replace(/_/g, " ")}
                 </Text>
+                {r.paused && (
+                  <>
+                    <Badge color="red" variant="filled" size="sm" data-testid="scorecard-paused">
+                      Paused
+                    </Badge>
+                    {r.pause_reason && (
+                      <Text size="xs" c="red">
+                        {r.pause_reason}
+                      </Text>
+                    )}
+                  </>
+                )}
                 {showDesk && (
                   <Text size="xs" c="dimmed">
                     {deskTitle(r.desk)}

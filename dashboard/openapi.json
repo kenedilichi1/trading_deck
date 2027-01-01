@@ -7832,6 +7832,79 @@
         "title": "ResearchStressResponse",
         "type": "object"
       },
+      "ResumeStrategyRequest": {
+        "description": "Resuming is deliberate: the word RESUME typed exactly, and why.",
+        "properties": {
+          "confirm": {
+            "const": "RESUME",
+            "title": "Confirm",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm",
+          "reason"
+        ],
+        "title": "ResumeStrategyRequest",
+        "type": "object"
+      },
+      "ResumedStrategy": {
+        "properties": {
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "resume_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Reason"
+          },
+          "resumed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumed At"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "desk",
+          "strategy",
+          "paused",
+          "resumed_at",
+          "resume_reason"
+        ],
+        "title": "ResumedStrategy",
+        "type": "object"
+      },
       "RiskChangesRequest": {
         "properties": {
           "changes": {
@@ -8227,6 +8300,33 @@
             ],
             "title": "Min Track Record Trades"
           },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Reason"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
           "placeable_rate": {
             "anyOf": [
               {
@@ -8423,7 +8523,10 @@
           "curve_trades_taken",
           "curve_trades_skipped",
           "curve_skipped",
-          "curve_stopped_at"
+          "curve_stopped_at",
+          "paused",
+          "pause_reason",
+          "paused_at"
         ],
         "title": "ScorecardRowView",
         "type": "object"
@@ -9413,6 +9516,216 @@
           "latest_backtest"
         ],
         "title": "StrategyEntry",
+        "type": "object"
+      },
+      "StrategyPauseRow": {
+        "properties": {
+          "cumulative_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative R"
+          },
+          "desk": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Desk",
+            "type": "string"
+          },
+          "drawdown_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown R"
+          },
+          "evaluated": {
+            "title": "Evaluated",
+            "type": "boolean"
+          },
+          "expectancy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy R"
+          },
+          "max_drawdown_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown R"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "resumable": {
+            "title": "Resumable",
+            "type": "boolean"
+          },
+          "resume_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Reason"
+          },
+          "resumed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumed At"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "trades_since_resume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trades Since Resume"
+          }
+        },
+        "required": [
+          "desk",
+          "strategy",
+          "paused",
+          "paused_at",
+          "reason",
+          "resumed_at",
+          "resume_reason",
+          "since",
+          "evaluated",
+          "trades_since_resume",
+          "cumulative_r",
+          "drawdown_r",
+          "max_drawdown_r",
+          "expectancy_r",
+          "resumable"
+        ],
+        "title": "StrategyPauseRow",
+        "type": "object"
+      },
+      "StrategyPausesResponse": {
+        "properties": {
+          "attention": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention"
+          },
+          "max_drawdown_r": {
+            "title": "Max Drawdown R",
+            "type": "number"
+          },
+          "min_trades_for_expectancy": {
+            "title": "Min Trades For Expectancy",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyPauseRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "unevaluated": {
+            "title": "Unevaluated",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "max_drawdown_r",
+          "min_trades_for_expectancy",
+          "unevaluated",
+          "attention",
+          "rows"
+        ],
+        "title": "StrategyPausesResponse",
         "type": "object"
       },
       "StrategyValidateJob": {
@@ -12038,6 +12351,120 @@
           }
         },
         "summary": "Get Crypto Status"
+      }
+    },
+    "/api/crypto/strategies/pauses": {
+      "get": {
+        "description": "Every strategy's auto-pause state, its drawdown and expectancy in R since its last\nresume, and the thresholds. Read-only: it never pauses or resumes anything.",
+        "operationId": "get_strategy_pauses_api_crypto_strategies_pauses_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyPausesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Strategy Pauses"
+      }
+    },
+    "/api/crypto/strategies/{desk}/{strategy}/resume": {
+      "post": {
+        "description": "Resume a paused strategy (the owner's typed RESUME and a reason). OWNER ONLY: agents\nmust never call this. The strategy's rule then counts only trades that close after\nnow. Not paused: 409. The audit row is written first: if that fails, or the pause\nrecords cannot be read, nothing is resumed (503).",
+        "operationId": "resume_strategy_api_crypto_strategies__desk___strategy__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "desk",
+            "required": true,
+            "schema": {
+              "enum": [
+                "testnet",
+                "spot_paper"
+              ],
+              "title": "Desk",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "strategy",
+            "required": true,
+            "schema": {
+              "title": "Strategy",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeStrategyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumedStrategy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Strategy"
       }
     },
     "/api/crypto/stream": {
