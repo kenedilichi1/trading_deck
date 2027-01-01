@@ -302,3 +302,9 @@ export type CryptoScorecardRow = components["schemas"]["ScorecardRowView"];
 export type CryptoLedgerResponse = components["schemas"]["LedgerResponse"];
 export type CryptoLedgerTrade = components["schemas"]["LedgerTradeView"];
 export type ScorecardDesk = AutopilotDesk | "all";
+
+export type CryptoShadowSummary = components["schemas"]["ShadowSummaryResponse"];
+export type CryptoShadowReasonRow = components["schemas"]["ShadowReasonRowView"];
+export type CryptoShadowStrategyRow = components["schemas"]["ShadowStrategyRowView"];
+export type CryptoShadowResponse = components["schemas"]["ShadowResponse"];
+export type CryptoShadowSignal = components["schemas"]["ShadowSignalView"];

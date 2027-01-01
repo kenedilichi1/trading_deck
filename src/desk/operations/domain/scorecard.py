@@ -17,19 +17,33 @@ from desk.shared.domain.record import Record
 
 
 class StrategyScorecard(Record):
+    """Two books per strategy, kept apart on purpose.
+
+    Research book (`research_*`, `stats`-style fields): every priced trade at its actual R, on
+    whatever account and fee gate it ran. It measures sample size and execution.
+
+    Promotion (`reality_*`, `placeable_rate`, `promotion_stats`, `trades_needed`): only trades
+    that are placeable at the reference capital AND pass the micro-mode fee gate, at their $20
+    R. This is the only number that may justify going live; a trade admitted solely by the
+    research fee gate never counts here."""
+
     desk: AutopilotDesk
     strategy: str
-    trades: int  # closed trades with an R multiple (what the statistics count)
+    research_trades: int  # closed trades with an R multiple (research book)
     unpriced_trades: int  # closed trades the exchange could not price
     estimated_trades: int  # priced trades estimated from the journal (net of an estimated fee)
-    stats: TradeStats
+    research_stats: TradeStats  # actual R of every priced trade
     fee_share_of_r: float | None
     best_mfe_r: float | None
     worst_mae_r: float | None
-    placeable_rate: float | None
-    reality_trades: int  # placeable and priced at the reference capital
-    reality_expectancy_r: float | None
-    trades_needed: int | None  # more trades to reach the minimum track record length
+    research_placeable_rate: float | None  # share placeable at the reference capital
+    placeable_rate: float | None  # share placeable AND passing the micro fee gate (promotion)
+    reality_trades: int  # placeable, priced and passing the micro fee gate (promotion)
+    reality_expectancy_r: float | None  # their mean R at the reference capital (promotion)
+    promotion_stats: TradeStats  # stats (PSR, MinTRL) of those trades' R at the reference capital
+    trades_needed: int | None  # more promotion trades to reach the minimum track record length
+    research_gate_trades: int  # trades admitted only by the research fee gate
+    refused_at_capital_other: int  # other trades the promotion gate refuses at the capital
     curve: CapitalCurve
 
 
@@ -39,6 +53,12 @@ def _fee_share(trade: LedgerTrade) -> float | None:
     if trade.fees_usdt is None or risk <= 0:
         return None
     return float(trade.fees_usdt / risk)
+
+
+def _research_only(trade: LedgerTrade, reality: TradeReality) -> bool:
+    """Admitted only by the research fee gate: marked by the runner, and the micro-mode gate
+    does refuse it in the reality view (a mark on a trade that passes both counts as normal)."""
+    return trade.research_gate_multiple is not None and reality.fee_gate_passes is not True
 
 
 def _mean(values: list[float]) -> float | None:
@@ -54,28 +74,44 @@ def _scorecard(
     rows = sorted(rows, key=lambda pair: pair[0].closed_at)
     priced = [t for t, _ in rows if t.r_multiple is not None]
     stats = trade_stats([float(t.r_multiple) for t in priced if t.r_multiple is not None])
+    # Promotion: placeable at the reference capital and passing the micro-mode fee gate.
     reality_r = [
         float(r.r_multiple)
         for _, r in rows
-        if r.placeable and r.pnl_usdt is not None and r.r_multiple is not None
+        if r.placeable
+        and r.fee_gate_passes is True
+        and r.pnl_usdt is not None
+        and r.r_multiple is not None
     ]
+    promotion = trade_stats(reality_r)
     mfe = [float(t.mfe_r) for t in priced if t.mfe_r is not None]
     mae = [float(t.mae_r) for t in priced if t.mae_r is not None]
     fee_shares = [f for t in priced if (f := _fee_share(t)) is not None]
     return StrategyScorecard(
         desk=desk,
         strategy=strategy,
-        trades=len(priced),
+        research_trades=len(priced),
         unpriced_trades=len(rows) - len(priced),
         estimated_trades=sum(1 for t in priced if t.source == "journal_estimate"),
-        stats=stats,
+        research_stats=stats,
         fee_share_of_r=_mean(fee_shares),
         best_mfe_r=max(mfe) if mfe else None,
         worst_mae_r=min(mae) if mae else None,
-        placeable_rate=sum(1 for _, r in rows if r.placeable) / len(rows),
+        research_placeable_rate=sum(1 for _, r in rows if r.placeable) / len(rows),
+        placeable_rate=sum(1 for _, r in rows if r.placeable and r.fee_gate_passes is True)
+        / len(rows),
         reality_trades=len(reality_r),
         reality_expectancy_r=_mean(reality_r),
-        trades_needed=(max(stats.min_trl - stats.trades, 0) if stats.min_trl is not None else None),
+        promotion_stats=promotion,
+        trades_needed=(
+            max(promotion.min_trl - promotion.trades, 0) if promotion.min_trl is not None else None
+        ),
+        research_gate_trades=sum(1 for t, r in rows if _research_only(t, r)),
+        refused_at_capital_other=sum(
+            1
+            for t, r in rows
+            if not _research_only(t, r) and not (r.placeable and r.fee_gate_passes is True)
+        ),
         curve=build_capital_curve(rows, rules, start=min(t.opened_at for t, _ in rows)),
     )
 

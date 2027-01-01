@@ -82,6 +82,40 @@ export function gapSentences(gaps: {
   return out;
 }
 
+/** A fee-gate multiple as shown to the owner: 8 -> "8×", 2.5 -> "2.5×". */
+export function fmtMultiple(value: number): string {
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}\u00d7`;
+}
+
+/**
+ * Why some trades do not count toward going live; empty when none depend on the research gate.
+ * Promotion is judged only on trades that pass the live fee gate (`gate`, e.g. "8×") at `cap`.
+ */
+export function researchGateNote(
+  gateTrades: number,
+  refusedOther: number,
+  cap: string,
+  gate: string,
+): string {
+  if (gateTrades <= 0 && refusedOther <= 0) return "";
+  const sentences: string[] = [];
+  if (gateTrades > 0)
+    sentences.push(`${count(gateTrades, "trade", "trades")} only passed the research gate.`);
+  if (refusedOther > 0)
+    sentences.push(
+      `${refusedOther} other ${refusedOther === 1 ? "trade" : "trades"} would be refused at ${cap} (not placeable, or failing the ${gate} fee gate).`,
+    );
+  sentences.push("None of these count toward going live.");
+  return sentences.join(" ");
+}
+
+/** Badge text for a trade admitted only under the research fee multiple: "research 3\u00d7". */
+export function researchGateBadge(multiple: string | null | undefined): string | null {
+  if (!multiple) return null;
+  const n = Number(multiple);
+  return `research ${Number.isFinite(n) ? n : multiple}\u00d7`;
+}
+
 const SKIP_LABELS: [keyof CurveSkipped, (cap: string) => string][] = [
   ["unplaceable", (cap) => `not placeable at ${cap}`],
   ["fee_gate", () => "refused by the fee gate"],

@@ -35,6 +35,7 @@ from desk.trading.application.crypto_ports import (
 )
 
 CryptoDecisionOutcome = Literal["filled", "dry_run", "rejected", "emergency_closed"]
+CryptoLaneMode = Literal["testnet", "spot_paper", "dry_run"]
 _PCT_DIVISOR = Decimal(100)
 
 
@@ -57,6 +58,8 @@ class CryptoSignal(Record):
     )
     bull_case: str = ""
     bear_case: str = ""
+    # Journal-only: the target the desk planned (spot fee gate). Never sent to the broker.
+    planned_target: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _validate_strategy(self) -> Self:
@@ -79,6 +82,10 @@ class CryptoDecisionEntry(Record):
     bear_case: str
     reasons: tuple[str, ...]
     kill_switch_triggered: bool = False
+    # The proposed target when one was planned (journal-only; the shadow ledger scores with it).
+    take_profit: Decimal | None = None
+    # The lane that wrote the row (None on rows from before this was recorded).
+    execution_mode: CryptoLaneMode | None = None
 
 
 class CryptoDecisionJournal(Protocol):
@@ -149,6 +156,7 @@ class CryptoExecutor:
                 bear_case=signal.bear_case,
                 reasons=reasons,
                 kill_switch_triggered=kill_switch_triggered,
+                take_profit=signal.take_profit or signal.planned_target,
             )
         )
 

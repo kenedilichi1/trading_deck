@@ -34,7 +34,86 @@ describe("ScorecardCard", () => {
     expect(within(row).getByText("75%")).toBeInTheDocument();
     expect(within(row).getByText("+0.21R")).toBeInTheDocument();
     expect(within(row).getByText("83% (needs ~28 more trades)")).toBeInTheDocument();
-    expect(within(card).getByText(/Placeable at \$20/)).toBeInTheDocument();
+    expect(within(card).getByText(/Placeable & passes gate at \$20/)).toBeInTheDocument();
+  });
+
+  it("reads as two labelled groups: the research book and what counts for going live", async () => {
+    mockApi(routes());
+    renderAt(<ScorecardCard />, "/crypto");
+    const card = await screen.findByTestId("scorecard-card");
+    await within(card).findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    expect(within(card).getByText("Research book (all trades)")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Counts for going live (at $20, 8\u00d7 fee gate)"),
+    ).toBeInTheDocument();
+    const row = within(card).getByTestId("scorecard-row-testnet-crypto_trend_4h");
+    // Promotion group uses the reality trade count (9), not the research count (12).
+    expect(within(row).getByText("9")).toBeInTheDocument();
+    expect(within(row).getByText("12")).toBeInTheDocument();
+    // Confidence is the promotion psr (83%), not the research psr (90%).
+    expect(within(row).getByText("83% (needs ~28 more trades)")).toBeInTheDocument();
+    expect(within(row).queryByText(/90%/)).toBeNull();
+  });
+
+  it("explains trades that only passed the research gate or would be refused at $20", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/scorecard": {
+          body: {
+            ...fx.cryptoScorecard,
+            rows: [fx.scorecardRow({ research_gate_trades: 5, refused_at_capital_other: 2 })],
+          },
+        },
+      }),
+    );
+    renderAt(<ScorecardCard />, "/crypto");
+    const row = await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    expect(row).toHaveTextContent(
+      "5 trades only passed the research gate. 2 other trades would be refused at $20 (not placeable, or failing the 8\u00d7 fee gate). None of these count toward going live.",
+    );
+  });
+
+  it("shows only the part of the research note that has a count", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/scorecard": {
+          body: {
+            ...fx.cryptoScorecard,
+            rows: [fx.scorecardRow({ research_gate_trades: 0, refused_at_capital_other: 3 })],
+          },
+        },
+      }),
+    );
+    renderAt(<ScorecardCard />, "/crypto");
+    const row = await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    expect(row).toHaveTextContent(
+      "3 other trades would be refused at $20 (not placeable, or failing the 8\u00d7 fee gate). None of these count toward going live.",
+    );
+    expect(row).not.toHaveTextContent(/only passed the research gate/);
+  });
+
+  it("shows no research-gate note when no trade depends on it", async () => {
+    mockApi(routes());
+    renderAt(<ScorecardCard />, "/crypto");
+    const row = await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h");
+    expect(row).not.toHaveTextContent(/research gate/);
+  });
+
+  it("marks research-gate trades in the detail with a badge", async () => {
+    const user = userEvent.setup();
+    const ledger = {
+      ...fx.cryptoLedger,
+      trades: fx.cryptoLedger.trades.map((t, i) =>
+        i === 0 ? { ...t, research_gate_multiple: "3" } : t,
+      ),
+    };
+    mockApi(routes({ "GET /api/crypto/ledger": { body: ledger } }));
+    renderAt(<ScorecardCard />, "/crypto");
+    await user.click(await screen.findByTestId("scorecard-row-testnet-crypto_trend_4h"));
+    const detail = await screen.findByRole("dialog");
+    const marked = await within(detail).findByTestId("ledger-row-t1");
+    expect(within(marked).getByText("research 3\u00d7")).toBeInTheDocument();
+    expect(within(within(detail).getByTestId("ledger-row-t2")).queryByText(/research/)).toBeNull();
   });
 
   it("shows dashes for nulls, 'not enough trades yet', and red for negative expectancy", async () => {
@@ -50,7 +129,7 @@ describe("ScorecardCard", () => {
   it("uses the capital from the API in the labels", async () => {
     mockApi(routes({ "GET /api/crypto/scorecard": { body: { ...fx.cryptoScorecard, capital_usdt: 50 } } }));
     renderAt(<ScorecardCard />, "/crypto");
-    expect(await screen.findByText(/Placeable at \$50/)).toBeInTheDocument();
+    expect(await screen.findByText(/Placeable & passes gate at \$50/)).toBeInTheDocument();
     expect(screen.getByText(/as if traded on \$50/)).toBeInTheDocument();
   });
 
@@ -181,5 +260,25 @@ describe("ScorecardCard", () => {
     expect(dialog).toHaveTextContent(
       "Curve model: fixed $20 size; micro drawdown, daily and weekly loss stops; no concurrency or group-risk limits",
     );
+  });
+
+  it("labels the going-live gate with the multiple from the config, not a fixed 8x", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/scorecard": {
+          body: {
+            ...fx.cryptoScorecard,
+            promotion_fee_multiple: 6,
+            rows: [fx.scorecardRow({ research_gate_trades: 1, refused_at_capital_other: 2 })],
+          },
+        },
+      }),
+    );
+    renderAt(<ScorecardCard />, "/crypto");
+    const card = await screen.findByTestId("scorecard-card");
+    expect(
+      await within(card).findByText("Counts for going live (at $20, 6\u00d7 fee gate)"),
+    ).toBeInTheDocument();
+    expect(card).toHaveTextContent("2 other trades would be refused at $20 (not placeable, or failing the 6\u00d7 fee gate)");
   });
 });

@@ -69,7 +69,7 @@ Each slice gets its own branch and PR: tests first, then reviewer, plus risk-off
 ### Slice 3: Shadow ledger
 
 - **What it records.** Every signal that was not taken: filtered, fee-gated, risk-rejected, held by another strategy, or paused. Each is scored with triple-barrier labelling: target, stop or time limit, whichever is hit first, in R.
-- **Filter attribution.** This is the evidence CLAUDE.md requires before a counter-case check is switched on. It shows, for each filter, the fee gate and the one-owner rule, the R of the trades it blocked.
+- **Filter attribution (deferred).** Strategy filters are combined inside `entry_permissions` and suppress a signal before any rejected row is written, so the first shadow-ledger PR scores only rejections downstream of the strategy: the fee gate, the research gate, risk rules and held-by-owner. Scoring "the raw trigger fired but filter X blocked it" needs a runner change (evaluate without filters, compare, journal `filter:<block>`) and is a later item. This is the evidence CLAUDE.md requires before a counter-case check is switched on. It shows, for each filter, the fee gate and the one-owner rule, the R of the trades it blocked.
 - **No new signals.** The shadow ledger records hypothetical outcomes only.
 
 ### Slice 4: Control strategy (the "monkey test")
@@ -141,7 +141,17 @@ These are starting points for the owner to judge, not changes agents make.
 | Extra liquid perpetuals (`allowed_pairs`) | BTC, ETH, SOL | Owner's choice, no meme coins | More independent trades, less owner-blocking |
 | Limit-order entries (Slice 5) | off | on for testnet and paper | Lower fees; measured fill rate |
 
-## 7. Phases and gates
+## 7. Rollback note (crypto journal)
+
+- **Change.** From the shadow-ledger PR on, crypto journal rows can carry `take_profit` and `execution_mode`.
+- **Risk.** Code from before that PR reads journal rows strictly, so it would skip those rows as corrupt. Its "bar already processed" and position-owner checks would then miss them, and a duplicate testnet order could follow.
+- **How to roll back past that PR:**
+  1. Stop both autopilots.
+  2. Flatten open testnet positions (Safety → Flatten).
+  3. Move `runtime/crypto_journal.jsonl` aside.
+- **After that PR.** Journal readers ignore unknown keys, so later rollbacks keep reading newer rows.
+
+## 8. Phases and gates
 
 | Phase | Length | Content | Gate |
 |---|---|---|---|

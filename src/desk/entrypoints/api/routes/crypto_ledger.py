@@ -61,6 +61,7 @@ class LedgerTradeView(BaseModel):
     mfe_r: float | None
     mae_r: float | None
     regime: str | None
+    research_gate_multiple: str | None
     source: str
     close_records: int
     warnings: list[str]
@@ -101,27 +102,37 @@ class CurveSkippedView(BaseModel):
 
 
 class ScorecardRowView(BaseModel):
+    """`research_*` fields and the other untagged statistics (fee share, excursions, unpriced and
+    estimated counts) describe the research book: every priced trade at its actual R.
+    `reality_trades`, `reality_expectancy_r`, `placeable_rate`, `psr`, `min_track_record_trades`,
+    `trades_needed` and the curve are the promotion numbers: only trades placeable at the
+    reference capital that also pass the micro-mode fee gate, at their reference-capital R."""
+
     desk: AutopilotDesk
     strategy: str
-    trades: int
+    research_trades: int
     unpriced_trades: int
     estimated_trades: int
-    expectancy_r: float | None
-    win_rate: float | None
-    avg_win_r: float | None
-    avg_loss_r: float | None
-    profit_factor: float | None
-    longest_losing_streak: int
-    max_drawdown_r: float
+    research_expectancy_r: float | None
+    research_win_rate: float | None
+    research_avg_win_r: float | None
+    research_avg_loss_r: float | None
+    research_profit_factor: float | None
+    research_longest_losing_streak: int
+    research_max_drawdown_r: float
+    research_psr: float | None
     fee_share_of_r: float | None
     best_mfe_r: float | None
     worst_mae_r: float | None
+    research_placeable_rate: float | None
     placeable_rate: float | None
     reality_trades: int
     reality_expectancy_r: float | None
     psr: float | None
     min_track_record_trades: int | None
     trades_needed: int | None
+    research_gate_trades: int
+    refused_at_capital_other: int
     curve_start_usdt: float
     curve: list[CurvePointView]
     curve_trades_taken: int
@@ -132,6 +143,7 @@ class ScorecardRowView(BaseModel):
 
 class ScorecardResponse(BaseModel):
     capital_usdt: float
+    promotion_fee_multiple: float  # the micro fee gate the promotion numbers are judged by
     curve_model: str
     unresolved: int
     unpriced_trades: int
@@ -169,6 +181,9 @@ def _trade_view(
         mfe_r=_f(trade.mfe_r),
         mae_r=_f(trade.mae_r),
         regime=trade.regime,
+        research_gate_multiple=(
+            None if trade.research_gate_multiple is None else f"{trade.research_gate_multiple:f}"
+        ),
         source=trade.source,
         close_records=trade.close_records,
         warnings=list(trade.warnings),
@@ -204,29 +219,34 @@ def _skips_view(skips: CurveSkips) -> CurveSkippedView:
 
 
 def _scorecard_view(card: StrategyScorecard) -> ScorecardRowView:
-    stats = card.stats
+    research = card.research_stats
+    promotion = card.promotion_stats
     return ScorecardRowView(
         desk=card.desk,
         strategy=card.strategy,
-        trades=card.trades,
+        research_trades=card.research_trades,
         unpriced_trades=card.unpriced_trades,
         estimated_trades=card.estimated_trades,
-        expectancy_r=stats.expectancy_r,
-        win_rate=stats.win_rate,
-        avg_win_r=stats.avg_win_r,
-        avg_loss_r=stats.avg_loss_r,
-        profit_factor=stats.profit_factor,
-        longest_losing_streak=stats.longest_losing_streak,
-        max_drawdown_r=stats.max_drawdown_r,
+        research_expectancy_r=research.expectancy_r,
+        research_win_rate=research.win_rate,
+        research_avg_win_r=research.avg_win_r,
+        research_avg_loss_r=research.avg_loss_r,
+        research_profit_factor=research.profit_factor,
+        research_longest_losing_streak=research.longest_losing_streak,
+        research_max_drawdown_r=research.max_drawdown_r,
+        research_psr=research.psr,
         fee_share_of_r=card.fee_share_of_r,
         best_mfe_r=card.best_mfe_r,
         worst_mae_r=card.worst_mae_r,
+        research_placeable_rate=card.research_placeable_rate,
         placeable_rate=card.placeable_rate,
         reality_trades=card.reality_trades,
         reality_expectancy_r=card.reality_expectancy_r,
-        psr=stats.psr,
-        min_track_record_trades=stats.min_trl,
+        psr=promotion.psr,
+        min_track_record_trades=promotion.min_trl,
         trades_needed=card.trades_needed,
+        research_gate_trades=card.research_gate_trades,
+        refused_at_capital_other=card.refused_at_capital_other,
         curve_start_usdt=float(card.curve.start_equity_usdt),
         curve=[
             CurvePointView(time=p.time, equity_usdt=float(p.equity_usdt)) for p in card.curve.points
@@ -306,6 +326,7 @@ def crypto_ledger_router(
         cards = build_scorecards(service.price(trades, policy, rules, warnings), rules)
         return ScorecardResponse(
             capital_usdt=float(rules.capital_usdt),
+            promotion_fee_multiple=float(rules.min_fee_multiple),
             curve_model=curve_model_text(rules),
             unresolved=build.unresolved if desk in (None, "testnet") else 0,
             unpriced_trades=sum(c.unpriced_trades for c in cards),

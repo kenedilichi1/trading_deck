@@ -5251,7 +5251,8 @@ def test_run_step_spot_fee_gate_rejects_tight_stop_in_dry_run_and_spot_paper(
     assert paper["positions"] == []
     # Journal must record the rejections
     journal = client.get("/api/crypto/journal", params={"symbol": "BTCUSDT_SPOT"}).json()
-    assert journal["count"] >= 2
+    # dry_run and spot_paper reject the same bar for the same reason: one row, not two
+    assert journal["count"] == 1
     assert all(item["outcome"] == "rejected" for item in journal["items"])
 
 

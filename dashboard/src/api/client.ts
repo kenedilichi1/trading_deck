@@ -22,6 +22,8 @@ import type {
   CryptoJournalResponse,
   CryptoLedgerResponse,
   CryptoScorecardResponse,
+  CryptoShadowResponse,
+  CryptoShadowSummary,
   CryptoMarketMapQuery,
   CryptoMarketMapResponse,
   CryptoPaperResetRequest,
@@ -250,6 +252,11 @@ export const api = {
   cryptoSpotRules: () => request<CryptoSpotRulesResponse>("/api/crypto/spot-rules"),
   cryptoScorecard: (desk?: AutopilotDesk) =>
     request<CryptoScorecardResponse>(withQuery("/api/crypto/scorecard", { desk })),
+  cryptoShadowSummary: (desk?: AutopilotDesk) =>
+    request<CryptoShadowSummary>(withQuery("/api/crypto/shadow/summary", { desk })),
+  cryptoShadow: (
+    params: { desk?: AutopilotDesk; strategy?: string; reason?: string; limit?: number } = {},
+  ) => request<CryptoShadowResponse>(withQuery("/api/crypto/shadow", params)),
   cryptoLedger: (params: { desk?: AutopilotDesk; strategy?: string; limit?: number } = {}) =>
     request<CryptoLedgerResponse>(withQuery("/api/crypto/ledger", params)),
   cryptoPaper: () => request<CryptoPaperResponse>("/api/crypto/paper"),

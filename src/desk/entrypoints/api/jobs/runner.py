@@ -74,6 +74,7 @@ from desk.operations.application.crypto_executor import (
     CryptoDecisionEntry,
     CryptoDecisionOutcome,
     CryptoExecutor,
+    CryptoLaneMode,
     CryptoSignal,
 )
 from desk.operations.application.crypto_runner import CryptoLiveRunner
@@ -107,9 +108,10 @@ from desk.risk.domain.crypto_policy import (
 )
 from desk.risk.domain.crypto_policy import (
     CryptoRiskPolicy,
+    FeeGateEvaluation,
     effective_crypto_limits,
     evaluate_crypto_risk,
-    passes_fee_and_rr_gate,
+    evaluate_fee_gate,
 )
 from desk.risk.domain.crypto_sizing import crypto_stop_out_loss_per_unit
 from desk.risk.domain.policy import RiskPolicy
@@ -961,7 +963,9 @@ class DeskJobRunner:
         equity_dec = book.equity.amount
 
         raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
-        scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)
+        scrubbing_journal = _ScrubbingCryptoJournal(
+            raw_journal, api_secret, api_key, execution_mode=p.execution_mode
+        )
         executor = CryptoExecutor(
             policy=policy,
             broker=broker,
@@ -1496,6 +1500,8 @@ class DeskJobRunner:
                 None,
             )
 
+        planned_target: Decimal | None = None
+        research_note = ""
         if inst.market_kind == "crypto_spot":
             if decision.entry.side is Side.SELL:
                 step_res = live_runner.step((), book, run_prefix=run_prefix)
@@ -1556,15 +1562,17 @@ class DeskJobRunner:
                 quant=quant,
                 min_rr=policy.micro_mode.min_reward_risk,
             )
-            gate_ok, gate_reasons = passes_fee_and_rr_gate(
+            fee_gate = evaluate_fee_gate(
+                policy,
                 side=decision.entry.side,
                 entry=entry_dec,
                 stop=stop_dec,
                 target=target_dec,
                 round_trip_fee_rate=per_side_fee * Decimal("2"),
-                min_fee_multiple=policy.micro_mode.min_fee_multiple,
-                min_reward_risk=policy.micro_mode.min_reward_risk,
             )
+            gate_ok, gate_reasons = fee_gate.approved, fee_gate.reasons
+            planned_target = target_dec
+            research_note = _research_note(fee_gate)
             if not gate_ok:
                 step_res = live_runner.step((), book, run_prefix=run_prefix)
                 reasons = list(gate_reasons)
@@ -1585,6 +1593,7 @@ class DeskJobRunner:
                             f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf} "
                             f"(planned target={target_dec})"
                         ),
+                        take_profit=target_dec,
                         bear_case=f"Rejected by fee & R:R gate: {'; '.join(gate_reasons)}",
                         reasons=tuple(reasons),
                         kill_switch_triggered=step_res.halted,
@@ -1628,9 +1637,10 @@ class DeskJobRunner:
             stop_loss=stop_dec,
             bull_case=(
                 f"{spec.name} {decision.entry.side.value} signal on {p.symbol} {tf} "
-                f"bar close {last_closed_bar_time.isoformat()}"
+                f"bar close {last_closed_bar_time.isoformat()}{research_note}"
             ),
             bear_case=f"Stop-loss at {stop_dec} on {p.symbol} ({p.execution_mode} cycle)",
+            planned_target=planned_target,
         )
         step_res = live_runner.step(
             [signal],
@@ -1745,7 +1755,9 @@ class DeskJobRunner:
             kill_switch_check=lambda: crypto_kill_check() or global_kill_check(),
         )
         raw_journal = JsonlCryptoDecisionJournal(self._crypto_journal_path)
-        scrubbing_journal = _ScrubbingCryptoJournal(raw_journal, api_secret, api_key)
+        scrubbing_journal = _ScrubbingCryptoJournal(
+            raw_journal, api_secret, api_key, execution_mode="spot_paper"
+        )
         deterministic_cid = _deterministic_client_order_id(
             spec_name, p.symbol, last_closed_bar_time
         )
@@ -2237,15 +2249,15 @@ class DeskJobRunner:
             quant=quant,
             min_rr=policy.micro_mode.min_reward_risk,
         )
-        gate_ok, gate_reasons = passes_fee_and_rr_gate(
+        fee_gate = evaluate_fee_gate(
+            policy,
             side=Side.BUY,
             entry=entry_dec,
             stop=stop_dec,
             target=target_dec,
             round_trip_fee_rate=per_side_fee * Decimal("2"),
-            min_fee_multiple=policy.micro_mode.min_fee_multiple,
-            min_reward_risk=policy.micro_mode.min_reward_risk,
         )
+        gate_ok, gate_reasons = fee_gate.approved, fee_gate.reasons
         if not gate_ok:
             reasons = list(gate_reasons)
             scrubbing_journal.record(
@@ -2262,6 +2274,7 @@ class DeskJobRunner:
                     bull_case=(
                         f"{spec_name} buy signal on {p.symbol} {tf} (planned target={target_dec})"
                     ),
+                    take_profit=target_dec,
                     bear_case=f"Rejected by fee & R:R gate: {'; '.join(gate_reasons)}",
                     reasons=tuple(reasons),
                     kill_switch_triggered=False,
@@ -2335,6 +2348,7 @@ class DeskJobRunner:
                         f"{spec_name} buy signal on {p.symbol} {tf} "
                         f"(fee_gate=ok, target={target_dec}, risk_pct={limits.risk_pct}%)"
                     ),
+                    take_profit=target_dec,
                     bear_case=f"Rejected by risk manager: {'; '.join(reasons)}",
                     reasons=tuple(reasons),
                     kill_switch_triggered=verdict.triggers_kill_switch,
@@ -2396,6 +2410,7 @@ class DeskJobRunner:
                     entry_price=entry_dec,
                     stop_loss=stop_dec,
                     bull_case=f"{spec_name} buy signal on {p.symbol} {tf}",
+                    take_profit=target_dec,
                     bear_case=err_msg,
                     reasons=(err_msg,),
                     kill_switch_triggered=False,
@@ -2428,7 +2443,7 @@ class DeskJobRunner:
             )
 
         fill_reasons = [
-            f"fee_gate_passed: target={target_dec}, fee={per_side_fee}",
+            f"fee_gate_passed: target={target_dec}, fee={per_side_fee}{_research_note(fee_gate)}",
             f"risk_approved: qty={pos.qty}, risk_pct={limits.risk_pct}%",
         ]
         scrubbing_journal.record(
@@ -2451,6 +2466,7 @@ class DeskJobRunner:
                     f"Stop-loss at {pos.stop_loss} on {p.symbol} "
                     f"(spot_paper, fee_rate={per_side_fee})"
                 ),
+                take_profit=target_dec,
                 reasons=tuple(fill_reasons),
                 kill_switch_triggered=False,
             )
@@ -2490,19 +2506,46 @@ class DeskJobRunner:
 class _ScrubbingCryptoJournal:
     """Scrubs credentials from decision text before delegating to the JSONL journal."""
 
-    def __init__(self, inner: JsonlCryptoDecisionJournal, *secrets: str) -> None:
+    def __init__(
+        self,
+        inner: JsonlCryptoDecisionJournal,
+        *secrets: str,
+        execution_mode: CryptoLaneMode | None = None,
+        dedupe_window: int = 1000,
+    ) -> None:
         self._inner = inner
+        self._execution_mode = execution_mode
+        self._dedupe_window = dedupe_window
         self._secrets = tuple(s for s in secrets if s)
 
     def record(self, entry: CryptoDecisionEntry) -> None:
+        if entry.outcome == "rejected" and self._already_rejected(entry):
+            return
         scrubbed = entry.model_copy(
             update={
                 "bull_case": scrub_credentials(entry.bull_case, *self._secrets),
                 "bear_case": scrub_credentials(entry.bear_case, *self._secrets),
                 "reasons": tuple(scrub_credentials(r, *self._secrets) for r in entry.reasons),
+                "execution_mode": entry.execution_mode or self._execution_mode,
             }
         )
         self._inner.record(scrubbed)
+
+    def _already_rejected(self, entry: CryptoDecisionEntry) -> bool:
+        """A rejection for the same (strategy, symbol, bar, first reason) is written once, so a
+        re-run or a restart on the same bar adds no row. The bar is in the deterministic client
+        order id. Only the newest `dedupe_window` rows are scanned (a bar's rows are written
+        within minutes, and a miss only writes one more row). Filled and emergency rows are never
+        dropped."""
+        first = scrub_credentials(entry.reasons[0], *self._secrets) if entry.reasons else None
+        return any(
+            row.outcome == "rejected"
+            and row.strategy == entry.strategy
+            and row.symbol == entry.symbol
+            and row.client_order_id == entry.client_order_id
+            and (row.reasons[0] if row.reasons else None) == first
+            for row in self._inner.read_recent(self._dedupe_window)
+        )
 
 
 def _skip_behind_position_owner(
@@ -2605,6 +2648,15 @@ def _skip_behind_position_owner(
         ),
         None,
     )
+
+
+def _research_note(gate: FeeGateEvaluation) -> str:
+    """Names the research multiple on a fill the research gate alone let through (the micro-mode
+    multiple would have refused it), so it can be told apart from trades the promotion gate
+    accepts. Empty otherwise."""
+    if gate.approved and gate.research_gate_multiple is not None:
+        return f" (research gate {gate.research_gate_multiple:f}x)"
+    return ""
 
 
 def _deterministic_client_order_id(strategy: str, symbol: str, bar_time: datetime) -> str:

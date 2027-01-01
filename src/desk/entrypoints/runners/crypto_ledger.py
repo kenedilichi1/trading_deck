@@ -17,6 +17,7 @@ from typing import Final
 from desk.entrypoints.runners.gate_testnet import gate_testnet_broker_from_env
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
+from desk.operations.application.research_gate_marks import mark_research_gate
 from desk.operations.application.testnet_ledger import build_testnet_trades
 from desk.operations.domain.reality_view import (
     RealityRules,
@@ -155,10 +156,16 @@ class CryptoLedgerService:
             weekly_loss_pct=micro.weekly_loss_pct,
         )
 
+    def fee_rate(
+        self, symbol: str, policy: CryptoRiskPolicy | None, warnings: list[str]
+    ) -> Decimal:
+        """One side's taker fee for `symbol`: the rate the fee gate and the ledger use."""
+        found = self._minimums(symbol, policy, warnings)
+        return found.fee_rate if found is not None else _PERP_FEE_RATE
+
     def load(self, policy: CryptoRiskPolicy | None, warnings: list[str]) -> LedgerBuild:
         def fee_rate(symbol: str) -> Decimal:
-            found = self._minimums(symbol, policy, warnings)
-            return found.fee_rate if found is not None else _PERP_FEE_RATE
+            return self.fee_rate(symbol, policy, warnings)
 
         testnet = build_testnet_trades(
             self._journal.read_all(),
@@ -169,7 +176,7 @@ class CryptoLedgerService:
         warnings.extend(testnet.warnings)
         spot_trades, spot_opens = self._spot_ledger(warnings)
         return LedgerBuild(
-            trades=(*testnet.trades, *spot_trades),
+            trades=mark_research_gate((*testnet.trades, *spot_trades), self._journal.read_all()),
             open_trades=(*testnet.open_trades, *spot_opens),
             unresolved=testnet.unresolved,
             warnings=testnet.warnings,

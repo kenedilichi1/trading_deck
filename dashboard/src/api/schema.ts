@@ -517,6 +517,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Shadow
+         * @description Signals that were not taken, newest first, each with its triple-barrier outcome in R
+         *     net of costs (pending until enough bars exist).
+         */
+        get: operations["get_crypto_shadow_api_crypto_shadow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/shadow/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Crypto Shadow Summary
+         * @description Per strategy: untaken signals, resolved and pending, expectancy and win rate. Per
+         *     reason (the attribution): how many signals it blocked, what they would have earned and
+         *     whether the blocker saved or cost money.
+         */
+        get: operations["get_crypto_shadow_summary_api_crypto_shadow_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/spot-rules": {
         parameters: {
             query?: never;
@@ -3564,6 +3607,8 @@ export interface components {
             reality: components["schemas"]["TradeRealityView"];
             /** Regime */
             regime: string | null;
+            /** Research Gate Multiple */
+            research_gate_multiple: string | null;
             /**
              * Side
              * @enum {string}
@@ -4265,6 +4310,8 @@ export interface components {
             capital_usdt: number;
             /** Curve Model */
             curve_model: string;
+            /** Promotion Fee Multiple */
+            promotion_fee_multiple: number;
             /** Rows */
             rows: components["schemas"]["ScorecardRowView"][];
             /** Unpriced Trades */
@@ -4274,12 +4321,15 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
-        /** ScorecardRowView */
+        /**
+         * ScorecardRowView
+         * @description `research_*` fields and the other untagged statistics (fee share, excursions, unpriced and
+         *     estimated counts) describe the research book: every priced trade at its actual R.
+         *     `reality_trades`, `reality_expectancy_r`, `placeable_rate`, `psr`, `min_track_record_trades`,
+         *     `trades_needed` and the curve are the promotion numbers: only trades placeable at the
+         *     reference capital that also pass the micro-mode fee gate, at their reference-capital R.
+         */
         ScorecardRowView: {
-            /** Avg Loss R */
-            avg_loss_r: number | null;
-            /** Avg Win R */
-            avg_win_r: number | null;
             /** Best Mfe R */
             best_mfe_r: number | null;
             /** Curve */
@@ -4300,36 +4350,48 @@ export interface components {
             desk: "testnet" | "spot_paper";
             /** Estimated Trades */
             estimated_trades: number;
-            /** Expectancy R */
-            expectancy_r: number | null;
             /** Fee Share Of R */
             fee_share_of_r: number | null;
-            /** Longest Losing Streak */
-            longest_losing_streak: number;
-            /** Max Drawdown R */
-            max_drawdown_r: number;
             /** Min Track Record Trades */
             min_track_record_trades: number | null;
             /** Placeable Rate */
             placeable_rate: number | null;
-            /** Profit Factor */
-            profit_factor: number | null;
             /** Psr */
             psr: number | null;
             /** Reality Expectancy R */
             reality_expectancy_r: number | null;
             /** Reality Trades */
             reality_trades: number;
+            /** Refused At Capital Other */
+            refused_at_capital_other: number;
+            /** Research Avg Loss R */
+            research_avg_loss_r: number | null;
+            /** Research Avg Win R */
+            research_avg_win_r: number | null;
+            /** Research Expectancy R */
+            research_expectancy_r: number | null;
+            /** Research Gate Trades */
+            research_gate_trades: number;
+            /** Research Longest Losing Streak */
+            research_longest_losing_streak: number;
+            /** Research Max Drawdown R */
+            research_max_drawdown_r: number;
+            /** Research Placeable Rate */
+            research_placeable_rate: number | null;
+            /** Research Profit Factor */
+            research_profit_factor: number | null;
+            /** Research Psr */
+            research_psr: number | null;
+            /** Research Trades */
+            research_trades: number;
+            /** Research Win Rate */
+            research_win_rate: number | null;
             /** Strategy */
             strategy: string;
-            /** Trades */
-            trades: number;
             /** Trades Needed */
             trades_needed: number | null;
             /** Unpriced Trades */
             unpriced_trades: number;
-            /** Win Rate */
-            win_rate: number | null;
             /** Worst Mae R */
             worst_mae_r: number | null;
         };
@@ -4369,6 +4431,127 @@ export interface components {
             path: string;
             /** Value */
             value: string | number | boolean | string[] | null;
+        };
+        /** ShadowReasonRowView */
+        ShadowReasonRowView: {
+            /** Avg Net R */
+            avg_net_r: number | null;
+            /** Blocked */
+            blocked: number;
+            /** Blocked Losers */
+            blocked_losers: number | null;
+            /** Blocked Winners */
+            blocked_winners: number | null;
+            /** Label */
+            label: string;
+            /** Pending */
+            pending: number;
+            /** Reason */
+            reason: string;
+            /** Resolved */
+            resolved: number;
+            /** Text */
+            text: string;
+        };
+        /** ShadowResponse */
+        ShadowResponse: {
+            /** Count */
+            count: number;
+            /** Signals */
+            signals: components["schemas"]["ShadowSignalView"][];
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** ShadowSignalView */
+        ShadowSignalView: {
+            /**
+             * Bar Time
+             * Format: date-time
+             */
+            bar_time: string;
+            /** Bars Seen */
+            bars_seen: number;
+            /** Cost R */
+            cost_r: number | null;
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Entry Price */
+            entry_price: string;
+            /** Exit Price */
+            exit_price: string | null;
+            /** Exit Reason */
+            exit_reason: ("stop" | "target" | "time") | null;
+            /** Exit Time */
+            exit_time: string | null;
+            /** Gross R */
+            gross_r: number | null;
+            /**
+             * Journaled At
+             * Format: date-time
+             */
+            journaled_at: string;
+            /** Net R */
+            net_r: number | null;
+            /** Reason */
+            reason: string;
+            /** Reason Label */
+            reason_label: string;
+            /** Reason Text */
+            reason_text: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Signal Id */
+            signal_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "pending";
+            /** Stop Loss */
+            stop_loss: string;
+            /** Strategy */
+            strategy: string;
+            /** Symbol */
+            symbol: string;
+            /** Take Profit */
+            take_profit: string | null;
+        };
+        /** ShadowStrategyRowView */
+        ShadowStrategyRowView: {
+            /**
+             * Desk
+             * @enum {string}
+             */
+            desk: "testnet" | "spot_paper";
+            /** Expectancy Net R */
+            expectancy_net_r: number | null;
+            /** Pending */
+            pending: number;
+            /** Resolved */
+            resolved: number;
+            /** Safety Stop Signals */
+            safety_stop_signals: number;
+            /** Signals */
+            signals: number;
+            /** Strategy */
+            strategy: string;
+            /** Win Rate */
+            win_rate: number | null;
+        };
+        /** ShadowSummaryResponse */
+        ShadowSummaryResponse: {
+            /** Reasons */
+            reasons: components["schemas"]["ShadowReasonRowView"][];
+            /** Strategies */
+            strategies: components["schemas"]["ShadowStrategyRowView"][];
+            /** Warnings */
+            warnings?: string[];
         };
         /** ShockAlertView */
         ShockAlertView: {
@@ -5642,6 +5825,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScorecardResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_shadow_api_crypto_shadow_get: {
+        parameters: {
+            query?: {
+                desk?: ("testnet" | "spot_paper") | null;
+                strategy?: string | null;
+                reason?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_shadow_summary_api_crypto_shadow_summary_get: {
+        parameters: {
+            query?: {
+                desk?: ("testnet" | "spot_paper") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowSummaryResponse"];
                 };
             };
             /** @description Validation Error */

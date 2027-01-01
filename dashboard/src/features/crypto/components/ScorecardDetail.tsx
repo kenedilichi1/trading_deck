@@ -1,5 +1,5 @@
 import { LineChart } from "@mantine/charts";
-import { Alert, Modal, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Modal, Stack, Table, Text, Title } from "@mantine/core";
 import { ErrorNote } from "@/components/States";
 import { useStrategyLedger } from "@/features/crypto/hooks/useCryptoScorecard";
 import {
@@ -11,18 +11,27 @@ import {
   fmtUsd,
   laneReasonLabel,
   rColor,
+  researchGateBadge,
 } from "@/features/crypto/utils/scorecard";
 import { deskTitle } from "@/features/crypto/utils/autopilot";
 import type { CryptoLedgerTrade, CryptoScorecardRow } from "@/types/crypto";
 import { utcLabel } from "@/utils/utcLabel";
 
 function TradeRow({ t, capital }: { t: CryptoLedgerTrade; capital: number }) {
+  const badge = researchGateBadge(t.research_gate_multiple);
   return (
     <Table.Tr data-testid={`ledger-row-${t.trade_id}`}>
       <Table.Td>
         {utcLabel(t.opened_at)} → {utcLabel(t.closed_at)}
       </Table.Td>
-      <Table.Td>{t.symbol}</Table.Td>
+      <Table.Td>
+        {t.symbol}
+        {badge && (
+          <Badge ml={6} size="xs" color="orange" variant="light">
+            {badge}
+          </Badge>
+        )}
+      </Table.Td>
       <Table.Td>{t.side}</Table.Td>
       <Table.Td>
         {t.entry_price} / {t.initial_stop} / {t.exit_price ?? "—"}
