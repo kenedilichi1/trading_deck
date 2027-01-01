@@ -119,11 +119,20 @@ def test_start_while_running_or_starting_is_refused(tmp_path: Path) -> None:
     with pytest.raises(AutopilotRefused) as e:
         rig.autopilot.start(TESTNET_ONLY)
     assert e.value.status_code == 409
+    assert "Gate.io Testnet" in e.value.message and "already running" in e.value.message
     rig.autopilot.warm_up()
     rig.autopilot.tick()
     assert rig.autopilot.status().state == "running"
     with pytest.raises(AutopilotRefused):
         rig.autopilot.start(TESTNET_ONLY)
+
+
+def test_the_spot_desk_is_named_in_its_already_running_refusal(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, desk="spot_paper")
+    rig.autopilot.start(SPOT_ONLY)
+    with pytest.raises(AutopilotRefused) as e:
+        rig.autopilot.start(SPOT_ONLY)
+    assert "Spot Paper" in e.value.message and "Gate.io" not in e.value.message
 
 
 def test_warm_up_fetches_h1_h4_d1_for_each_symbol_and_spot_only_on_the_spot_desk(
@@ -132,15 +141,19 @@ def test_warm_up_fetches_h1_h4_d1_for_each_symbol_and_spot_only_on_the_spot_desk
     rig = Rig(tmp_path, desk="spot_paper")
     started(rig)
     assert len(rig.jobs.fetches) == 9
+    # Spot run steps read only spot bars: no perp bars, no funding rates.
     assert {(f.params.symbol, f.params.timeframe) for f in rig.jobs.fetches} == {
-        (s, tf) for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT") for tf in ("H1", "H4", "D1")
+        (s, tf)
+        for s in ("BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT")
+        for tf in ("H1", "H4", "D1")
     }
-    assert all(f.params.include_spot for f in rig.jobs.fetches)
+    assert not any(f.params.include_spot for f in rig.jobs.fetches)
 
     (tmp_path / "b").mkdir()
     rig2 = Rig(tmp_path / "b")
     started(rig2)
     assert len(rig2.jobs.fetches) == 9
+    assert {f.params.symbol for f in rig2.jobs.fetches} == {"BTCUSDT", "ETHUSDT", "SOLUSDT"}
     assert not any(f.params.include_spot for f in rig2.jobs.fetches)
 
 
@@ -345,7 +358,9 @@ def test_stop_after_a_halt_returns_to_stopped_and_can_restart(tmp_path: Path) ->
     rig.global_flag.write_text("")
     rig.autopilot.tick()
     assert rig.autopilot.status().state == "halted"
-    assert rig.autopilot.stop().state == "stopped"
+    assert rig.autopilot.status().halt_reason
+    stopped = rig.autopilot.stop()
+    assert stopped.state == "stopped" and stopped.halt_reason is None
     with pytest.raises(AutopilotRefused):  # still killed
         rig.autopilot.start(TESTNET_ONLY)
 
@@ -400,6 +415,7 @@ def test_the_worker_thread_runs_a_cycle_then_close_joins_it(tmp_path: Path) -> N
     assert autopilot.status().state == "running"
     thread = autopilot.worker
     assert thread is not None and thread.is_alive() and thread.daemon
+    assert thread.name == "desk-crypto-autopilot-testnet"
     autopilot.close()
     assert not thread.is_alive()
     assert autopilot.status().state == "stopped"
@@ -418,6 +434,16 @@ def test_stop_then_start_again_with_the_real_thread(tmp_path: Path) -> None:
         assert autopilot.status().state == "running"
     finally:
         autopilot.close()
+
+
+def test_signal_stop_returns_at_once_and_join_waits_for_the_worker(tmp_path: Path) -> None:
+    autopilot, _ = threaded(tmp_path)
+    autopilot.start(TESTNET_ONLY)
+    wait_for(lambda: autopilot.status().cycles_completed == 1)
+    autopilot.signal_stop()
+    assert autopilot.status().state == "stopped"
+    autopilot.join()
+    assert not autopilot.thread_alive
 
 
 def test_close_is_safe_when_never_started_and_twice(tmp_path: Path) -> None:

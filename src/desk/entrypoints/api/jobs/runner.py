@@ -23,6 +23,7 @@ from desk.entrypoints.api.jobs.models import (
     CryptoFundingCaptureJob,
     CryptoFundingCaptureJobResult,
     CryptoRunStepJob,
+    CryptoRunStepParams,
     CryptoRunStepResult,
     CryptoValidateJob,
     CryptoValidateJobResult,
@@ -1004,9 +1005,8 @@ class DeskJobRunner:
                 side=existing_pos.side,
                 outcomes=entry_outcomes,
             )
-            skip_reason = ownership_skip_reason(
-                entry_record.strategy if entry_record is not None else None, spec.name
-            )
+            owner = entry_record.strategy if entry_record is not None else None
+            skip_reason = ownership_skip_reason(owner, spec.name)
             if skip_reason is not None:
                 # Nobody here may manage this position, so one without a stop-loss on its
                 # losing side would sit unprotected: fail closed (the owner flattens it from
@@ -1025,47 +1025,30 @@ class DeskJobRunner:
                 step_res = live_runner.step((), book, run_prefix=run_prefix)
                 if step_res.halt_reason:
                     reasons.insert(0, step_res.halt_reason)
-                _journal_position_skip(
-                    raw_journal,
-                    scrubbing_journal,
+                return _skip_behind_position_owner(
+                    reporter=reporter,
+                    raw_journal=raw_journal,
+                    journal=scrubbing_journal,
+                    session=session,
+                    params=p,
+                    spec_name=spec.name,
+                    timeframe=tf,
+                    closed_bars=closed_bars,
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=equity_dec,
                     now=now,
-                    strategy=spec.name,
-                    symbol=p.symbol,
-                    side=existing_pos.side,
                     client_order_id=deterministic_cid,
-                    timeframe=str(tf),
+                    owner=owner,
                     skip_reason=skip_reason,
-                    reasons=tuple(reasons),
-                    kill_switch_triggered=stop_missing or step_res.halted,
+                    reasons=reasons,
+                    halted=step_res.halted,
+                    halt_reason=step_res.halt_reason,
+                    kill_engaged=stop_missing,
                 )
-                reporter.log(f"{spec.name} on {p.symbol} {tf}: {skip_reason}; skipping")
-                reporter.progress(1.0)
-                return JobOutcome(
-                    CryptoRunStepResult(
-                        strategy=spec.name,
-                        symbol=p.symbol,
-                        timeframe=str(tf),
-                        execution_mode=p.execution_mode,
-                        bars_source=p.bars_source,
-                        bars_evaluated=len(closed_bars),
-                        last_closed_bar_time=last_closed_bar_time,
-                        equity_usdt=str(equity_dec),
-                        halted=step_res.halted,
-                        halt_reason=step_res.halt_reason,
-                        warming_up=False,
-                        position_action="none",
-                        signal_found=False,
-                        reasons=reasons,
-                        kill_switch_triggered=stop_missing,
-                    ),
-                    None,
-                )
-            if entry_record is not None:
-                entry_ts = pd.Timestamp(entry_record.time)
-                entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
-                entry_idx = min(entry_idx, len(closed_bars) - 1)
-            else:
-                entry_idx = len(closed_bars) - 1
+            assert entry_record is not None  # past the ownership gate the owner is known
+            entry_ts = pd.Timestamp(entry_record.time)
+            entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
+            entry_idx = min(entry_idx, len(closed_bars) - 1)
 
             since_entry = closed_bars.iloc[max(0, entry_idx) :]
             best_price = (
@@ -1075,7 +1058,7 @@ class DeskJobRunner:
             )
             init_stop = (
                 float(entry_record.stop_loss)
-                if entry_record is not None and entry_record.stop_loss > 0
+                if entry_record.stop_loss > 0
                 else (
                     float(existing_pos.stop_loss)
                     if existing_pos.stop_loss is not None
@@ -1836,41 +1819,25 @@ class DeskJobRunner:
                 reasons = [skip_reason]
                 if halt_reason:
                     reasons.insert(0, halt_reason)
-                _journal_position_skip(
-                    raw_journal,
-                    scrubbing_journal,
+                return _skip_behind_position_owner(
+                    reporter=reporter,
+                    raw_journal=raw_journal,
+                    journal=scrubbing_journal,
+                    session=session,
+                    params=p,
+                    spec_name=spec_name,
+                    timeframe=tf,
+                    closed_bars=closed_bars,
+                    last_closed_bar_time=last_closed_bar_time,
+                    equity_usdt=equity_dec,
                     now=now,
-                    strategy=spec_name,
-                    symbol=p.symbol,
-                    side=Side.BUY,
                     client_order_id=deterministic_cid,
-                    timeframe=str(tf),
+                    owner=existing_pos.strategy,
                     skip_reason=skip_reason,
-                    reasons=tuple(reasons),
-                    kill_switch_triggered=halted,
-                )
-                reporter.log(
-                    f"{spec_name} on {p.symbol} {tf} (spot_paper): {skip_reason}; skipping"
-                )
-                reporter.progress(1.0)
-                return JobOutcome(
-                    CryptoRunStepResult(
-                        strategy=spec_name,
-                        symbol=p.symbol,
-                        timeframe=str(tf),
-                        execution_mode="spot_paper",
-                        bars_source=p.bars_source,
-                        bars_evaluated=len(closed_bars),
-                        last_closed_bar_time=last_closed_bar_time,
-                        equity_usdt=str(equity_dec),
-                        halted=halted,
-                        halt_reason=halt_reason,
-                        warming_up=False,
-                        position_action="none",
-                        signal_found=False,
-                        reasons=reasons,
-                    ),
-                    None,
+                    reasons=reasons,
+                    halted=halted,
+                    halt_reason=halt_reason,
+                    kill_engaged=False,
                 )
             entry_ts = pd.Timestamp(existing_pos.opened_at)
             entry_idx = int(closed_bars.index.searchsorted(entry_ts, side="right")) - 1
@@ -2538,47 +2505,105 @@ class _ScrubbingCryptoJournal:
         self._inner.record(scrubbed)
 
 
-def _journal_position_skip(
-    raw_journal: JsonlCryptoDecisionJournal,
-    journal: "_ScrubbingCryptoJournal",
+def _skip_behind_position_owner(
     *,
+    reporter: Reporter,
+    raw_journal: JsonlCryptoDecisionJournal,
+    journal: _ScrubbingCryptoJournal,
+    session: StrategySession,
+    params: CryptoRunStepParams,
+    spec_name: str,
+    timeframe: Timeframe,
+    closed_bars: pd.DataFrame,
+    last_closed_bar_time: datetime,
+    equity_usdt: Decimal,
     now: datetime,
-    strategy: str,
-    symbol: str,
-    side: Side,
     client_order_id: str,
-    timeframe: str,
+    owner: str | None,
     skip_reason: str,
-    reasons: tuple[str, ...],
-    kill_switch_triggered: bool,
-) -> None:
-    """Journal (Rule 10) that a strategy left another owner's open position alone. Re-running
-    the same bar does not add a second row."""
-    if any(
-        entry.strategy == strategy
-        and entry.symbol == symbol
-        and entry.client_order_id == client_order_id
-        and entry.outcome == "rejected"
-        and entry.reasons == reasons
-        for entry in raw_journal.read_all()
-    ):
-        return
-    journal.record(
-        CryptoDecisionEntry(
-            time=now,
-            strategy=strategy,
-            symbol=symbol,
-            side=side,
-            client_order_id=client_order_id,
-            outcome="rejected",
-            qty=Decimal(0),
-            entry_price=Decimal(0),
-            stop_loss=Decimal(0),
-            bull_case=f"Open {side.value} position on {symbol} {timeframe} ({skip_reason})",
-            bear_case=f"Skipped: {skip_reason}; this strategy does not manage or enter on it",
-            reasons=reasons,
-            kill_switch_triggered=kill_switch_triggered,
+    reasons: list[str],
+    halted: bool,
+    halt_reason: str | None,
+    kill_engaged: bool,
+) -> JobOutcome:
+    """A strategy that does not own the coin's open position leaves it alone and places nothing.
+
+    It still evaluates its entry signal as if flat. Only when it would have entered does it
+    journal (Rule 10) one `rejected` row (the outcome type has no neutral value) carrying the
+    proposed entry and stop, the signal's bull case and a bear case naming the owner. No signal,
+    no row, exactly like a flat run. One row per bar: a re-run, or a later halt, adds none."""
+    symbol = params.symbol
+    inst = CRYPTO_INSTRUMENTS[symbol]
+    decision = session.on_bar_close(closed_bars, position=None, state=SessionState())
+    entry = decision.entry
+    if not decision.warming_up and entry is not None:
+        quant = Decimal(10) ** -inst.digits
+        raw_close = float(closed_bars["bid_close"].iloc[-1])
+        raw_stop = entry.stop_for(raw_close) if math.isfinite(raw_close) and raw_close > 0 else 0.0
+        entry_dec = Decimal(str(raw_close)).quantize(quant) if raw_close > 0 else Decimal(0)
+        stop_valid = math.isfinite(raw_stop) and raw_stop > 0
+        stop_dec = Decimal(str(raw_stop)).quantize(quant) if stop_valid else Decimal(0)
+        enterable = (
+            entry_dec > 0
+            and stop_valid
+            and entry.side.sign * (entry_dec - stop_dec) > 0
+            and not (inst.market_kind == "crypto_spot" and entry.side is Side.SELL)
         )
+        already_journaled = any(
+            row.strategy == spec_name
+            and row.symbol == symbol
+            and row.client_order_id == client_order_id
+            and row.outcome == "rejected"
+            and skip_reason in row.reasons
+            for row in raw_journal.read_all()
+        )
+        if enterable and not already_journaled:
+            held = f"held by {owner}" if owner else "held by an unknown owner"
+            journal.record(
+                CryptoDecisionEntry(
+                    time=now,
+                    strategy=spec_name,
+                    symbol=symbol,
+                    side=entry.side,
+                    client_order_id=client_order_id,
+                    outcome="rejected",
+                    qty=Decimal(0),
+                    entry_price=entry_dec,
+                    stop_loss=stop_dec,
+                    bull_case=(
+                        f"{spec_name} {entry.side.value} signal on {symbol} {timeframe} "
+                        f"bar close {last_closed_bar_time.isoformat()}"
+                    ),
+                    bear_case=(
+                        f"No entry placed: {symbol} is {held}, and only its owner manages it"
+                    ),
+                    reasons=tuple(reasons),
+                    kill_switch_triggered=halted or kill_engaged,
+                )
+            )
+    reporter.log(
+        f"{spec_name} on {symbol} {timeframe} ({params.execution_mode}): {skip_reason}; skipping"
+    )
+    reporter.progress(1.0)
+    return JobOutcome(
+        CryptoRunStepResult(
+            strategy=spec_name,
+            symbol=symbol,
+            timeframe=str(timeframe),
+            execution_mode=params.execution_mode,
+            bars_source=params.bars_source,
+            bars_evaluated=len(closed_bars),
+            last_closed_bar_time=last_closed_bar_time,
+            equity_usdt=str(equity_usdt),
+            halted=halted,
+            halt_reason=halt_reason,
+            warming_up=False,
+            position_action="none",
+            signal_found=False,
+            reasons=reasons,
+            kill_switch_triggered=kill_engaged,
+        ),
+        None,
     )
 
 

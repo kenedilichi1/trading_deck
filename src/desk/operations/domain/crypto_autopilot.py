@@ -12,14 +12,18 @@ from desk.shared.domain.time import UtcDatetime
 
 AutopilotState = Literal["stopped", "starting", "running", "halted"]
 AutopilotDesk = Literal["testnet", "spot_paper"]
-AutopilotMode = AutopilotDesk
+DESK_TITLES: Final[dict[AutopilotDesk, str]] = {
+    "testnet": "Gate.io Testnet",
+    "spot_paper": "Spot Paper",
+}
+AUTOPILOT_DESKS: Final[tuple[AutopilotDesk, ...]] = ("testnet", "spot_paper")
 
 
 class AutopilotLane(Record):
     spec: str
     symbol: str
     timeframe: Timeframe
-    execution_mode: AutopilotMode
+    execution_mode: AutopilotDesk
 
 
 class DeskStrategy(Record):

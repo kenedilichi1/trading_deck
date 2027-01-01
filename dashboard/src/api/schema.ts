@@ -1454,6 +1454,8 @@ export interface components {
         };
         /** CatalogueStrategy */
         CatalogueStrategy: {
+            /** Error */
+            error?: string | null;
             /** Name */
             name: string;
             /** Pairs */

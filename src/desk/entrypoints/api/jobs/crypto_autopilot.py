@@ -26,6 +26,7 @@ from desk.entrypoints.api.jobs.models import (
     JobRequest,
 )
 from desk.operations.domain.crypto_autopilot import (
+    DESK_TITLES,
     AutopilotConfig,
     AutopilotDesk,
     AutopilotLane,
@@ -186,20 +187,27 @@ class CryptoAutopilot:
             self._wake = threading.Event()
             if self._use_thread:
                 self.worker = threading.Thread(
-                    target=self._run, name="desk-crypto-autopilot", daemon=True
+                    target=self._run, name=f"desk-crypto-autopilot-{self._desk}", daemon=True
                 )
                 self.worker.start()
         return self.status()
 
+    def signal_stop(self) -> None:
+        """Ask the loop to end and return at once (no kill flag is touched). Clears a halt."""
+        with self._lock:
+            self._state = "stopped"
+            self._next_run_at = None
+            self._halt_reason = None
+            self._wake.set()
+
+    def join(self) -> None:
+        """Wait (up to the join timeout) for the worker thread to finish."""
+        self._join(self.worker)
+
     def stop(self) -> AutopilotStatus:
         """Pause: end the loop without touching any kill flag."""
-        with self._lock:
-            if self._state != "stopped":
-                self._state = "stopped"
-                self._next_run_at = None
-            self._wake.set()
-            worker = self.worker
-        self._join(worker)
+        self.signal_stop()
+        self.join()
         return self.status()
 
     def close(self) -> None:
@@ -215,12 +223,16 @@ class CryptoAutopilot:
     def _refuse_if_busy(self) -> None:
         with self._lock:
             if self._state in _ACTIVE:
-                raise AutopilotRefused(409, "The crypto autopilot is already running.")
+                raise AutopilotRefused(
+                    409, f"The {DESK_TITLES[self._desk]} autopilot is already running."
+                )
             worker = self.worker
         if worker is not None and worker is not threading.current_thread():
             self._join(worker)
             if worker.is_alive():
-                raise AutopilotRefused(409, "The crypto autopilot is still stopping; try again.")
+                raise AutopilotRefused(
+                    409, f"The {DESK_TITLES[self._desk]} autopilot is still stopping; try again."
+                )
 
     def _kill_reason(self) -> str | None:
         if flag_engaged(self._global_flag()):
@@ -287,11 +299,13 @@ class CryptoAutopilot:
             return self._state in _ACTIVE
 
     def warm_up(self) -> None:
-        """Fetch H1/H4/D1 for each symbol. A failure is recorded but never blocks the run."""
+        """Fetch H1/H4/D1 for each lane symbol. A failure is recorded but never blocks the run.
+
+        The lane symbols are fetched as they are: spot run steps read only spot bars, so the
+        spot desk pulls no perp bars and no funding rates."""
         with self._lock:
             lanes = self._lanes
-            include_spot = self._desk == "spot_paper"
-        symbols = sorted({lane.symbol.removesuffix("_SPOT") for lane in lanes})
+        symbols = sorted({lane.symbol for lane in lanes})
         for symbol in symbols:
             for timeframe in WARM_UP_TIMEFRAMES:
                 if not self._active():
@@ -301,7 +315,6 @@ class CryptoAutopilot:
                     params=CryptoFetchParams(
                         symbol=symbol,
                         timeframe=timeframe,
-                        include_spot=include_spot,
                     ),
                 )
                 _, error = self._submit_and_wait(request)

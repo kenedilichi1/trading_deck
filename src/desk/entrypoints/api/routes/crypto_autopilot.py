@@ -7,13 +7,12 @@ from pydantic import BaseModel
 
 from desk.entrypoints.api.jobs.crypto_autopilot import AutopilotRefused, CryptoAutopilot
 from desk.operations.domain.crypto_autopilot import (
+    AUTOPILOT_DESKS,
     AutopilotConfig,
     AutopilotDesk,
     AutopilotStatus,
     desk_strategies,
 )
-
-_DESKS: tuple[AutopilotDesk, ...] = ("testnet", "spot_paper")
 
 
 class CryptoAutopilotStatusResponse(AutopilotStatus):
@@ -34,6 +33,7 @@ class CatalogueStrategy(BaseModel):
     name: str
     timeframe: str
     pairs: list[str]
+    error: str | None = None  # why the strategy file can't be read
 
 
 class CryptoAutopilotCatalogueResponse(BaseModel):
@@ -55,9 +55,8 @@ def crypto_autopilot_router(
 
     @router.get("/api/crypto/autopilot")
     def get_crypto_autopilot() -> CryptoAutopilotDesksResponse:
-        return CryptoAutopilotDesksResponse(
-            testnet=_respond(autopilots["testnet"].status()),
-            spot_paper=_respond(autopilots["spot_paper"].status()),
+        return CryptoAutopilotDesksResponse.model_validate(
+            {desk: _respond(autopilots[desk].status()) for desk in AUTOPILOT_DESKS}
         )
 
     @router.get("/api/crypto/autopilot/catalogue")
@@ -67,16 +66,17 @@ def crypto_autopilot_router(
             for strategy in desk_strategies(desk):
                 try:
                     name, pairs = spec_summary(strategy.spec)
+                    error = None
                 except Exception as exc:
-                    raise HTTPException(
-                        status_code=500, detail=f"{strategy.spec} could not be read: {exc}"
-                    ) from exc
+                    name, pairs = strategy.spec.removesuffix(".yaml"), ()
+                    error = f"{strategy.spec} could not be read: {exc}"
                 out.append(
                     CatalogueStrategy(
                         spec=strategy.spec,
                         name=name,
                         timeframe=strategy.timeframe.value,
                         pairs=list(pairs),
+                        error=error,
                     )
                 )
             return out

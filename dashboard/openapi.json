@@ -718,6 +718,17 @@
       },
       "CatalogueStrategy": {
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "name": {
             "title": "Name",
             "type": "string"

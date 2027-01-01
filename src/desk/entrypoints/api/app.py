@@ -75,7 +75,7 @@ from desk.market_data.infrastructure.read_models import (
     data_status,
     read_bars,
 )
-from desk.operations.domain.crypto_autopilot import AutopilotDesk
+from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk
 from desk.operations.infrastructure.read_models import (
     EquityCurve,
     Overview,
@@ -586,7 +586,7 @@ def _install_job_routers(
             preflight=preflight,
             spec_pairs=spec_pairs,
         )
-        for desk in ("testnet", "spot_paper")
+        for desk in AUTOPILOT_DESKS
     }
     app.state.autopilots = autopilots
     app.include_router(crypto_autopilot_router(autopilots, write, spec_summary))
@@ -597,8 +597,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """On shutdown, stop the crypto autopilot thread and the job worker (never touches flags)."""
     yield
     autopilots: dict[AutopilotDesk, CryptoAutopilot] = getattr(app.state, "autopilots", {})
+    for autopilot in autopilots.values():  # signal all first so the threads wind down together
+        autopilot.signal_stop()
     for autopilot in autopilots.values():
-        autopilot.close()
+        autopilot.join()
     jobs: JobManager | None = getattr(app.state, "jobs", None)
     if jobs is not None:
         jobs.close()

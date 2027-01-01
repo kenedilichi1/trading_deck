@@ -97,6 +97,7 @@ def make(
     mode: Literal["paper", "testnet", "live"] = "testnet",
     keys: bool = True,
     require_sign_in: bool = False,
+    strategies_root: Path | None = None,
 ) -> tuple[TestClient, StubRunner]:
     env = tmp_path / ".env"
     env.write_text(
@@ -104,8 +105,10 @@ def make(
         encoding="utf-8",
     )
     runner = StubRunner()
+    extra: dict[str, Any] = {} if strategies_root is None else {"strategies_root": strategies_root}
     app = create_app(
         AppConfig(
+            **extra,
             runtime_dir=tmp_path / "runtime",
             data_root=tmp_path / "data",
             policy_loader=lambda: policy(),
@@ -180,10 +183,56 @@ def test_the_catalogue_lists_each_desks_strategies_with_pairs(tmp_path: Path) ->
         "name": "crypto_trend_4h",
         "timeframe": "H4",
         "pairs": ["BTCUSDT", "ETHUSDT"],
+        "error": None,
     }
     pullback = body["spot_paper"][1]
     assert pullback["timeframe"] == "H1"
     assert pullback["pairs"] == ["BTCUSDT_SPOT", "ETHUSDT_SPOT", "SOLUSDT_SPOT"]
+
+
+def write_specs(root: Path, overrides: dict[str, str]) -> Path:
+    """A strategies folder with a valid file for every catalogue entry, except the overrides."""
+    crypto = root / "crypto"
+    crypto.mkdir(parents=True)
+    for spec in (*TESTNET_SPECS, *SPOT_SPECS):
+        suffix = "_SPOT" if spec.startswith("spot_") else ""
+        body = overrides.get(
+            spec, f"name: {spec.removesuffix('.yaml')}\npairs: [BTCUSDT{suffix}]\n"
+        )
+        (crypto / spec).write_text(body, encoding="utf-8")
+    return root
+
+
+def test_an_unreadable_spec_only_marks_its_own_catalogue_entry(tmp_path: Path) -> None:
+    root = write_specs(tmp_path / "strategies", {"crypto_range_1h.yaml": "pairs: [unclosed\n: :"})
+    client, _ = make(tmp_path, strategies_root=root)
+    response = client.get(f"{BASE}/catalogue")
+    assert response.status_code == 200
+    body = response.json()
+    broken = body["testnet"][1]
+    assert broken["spec"] == "crypto_range_1h.yaml" and broken["error"]
+    assert broken["pairs"] == [] and broken["timeframe"] == "H1"
+    good = body["testnet"][0]
+    assert good["error"] is None and good["pairs"] == ["BTCUSDT"]
+    assert all(entry["error"] is None for entry in body["spot_paper"])
+
+
+def test_a_spec_file_that_is_not_a_mapping_is_reported_on_its_entry(tmp_path: Path) -> None:
+    root = write_specs(tmp_path / "strategies", {"spot_pullback_zone_1h.yaml": "- a\n- b\n"})
+    client, _ = make(tmp_path, strategies_root=root)
+    response = client.get(f"{BASE}/catalogue")
+    assert response.status_code == 200
+    entry = response.json()["spot_paper"][1]
+    assert "not a strategy file" in entry["error"]
+    assert entry["name"] == "spot_pullback_zone_1h"
+
+
+def test_a_spec_without_a_name_falls_back_to_its_file_name(tmp_path: Path) -> None:
+    root = write_specs(tmp_path / "strategies", {"crypto_trend_4h.yaml": "pairs: [ETHUSDT]\n"})
+    client, _ = make(tmp_path, strategies_root=root)
+    entry = client.get(f"{BASE}/catalogue").json()["testnet"][0]
+    assert entry["name"] == "crypto_trend_4h" and entry["error"] is None
+    assert entry["pairs"] == ["ETHUSDT"]
 
 
 def test_an_unknown_desk_is_refused(tmp_path: Path) -> None:
