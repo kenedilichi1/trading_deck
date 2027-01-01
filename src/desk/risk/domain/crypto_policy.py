@@ -133,8 +133,10 @@ class CryptoRealityView(Record):
 
 class CryptoResearchGate(Record):
     """Optional, research-only fee gate for testnet and paper runs. It never applies in live
-    mode, and the $20 reality view and the scorecard ignore it (promotion stays judged at the
-    micro-mode multiple)."""
+    mode. The $20 reality view still judges every trade at the micro-mode multiple, and the
+    scorecard's promotion numbers (`reality_*`, `placeable_rate`, PSR, `trades_needed`, the $20
+    curve) count only trades that pass it; trades admitted solely by this gate appear in the
+    research numbers and are counted as `research_gate_trades`."""
 
     min_fee_multiple: Decimal = Field(ge=Decimal("1"), allow_inf_nan=False)
 

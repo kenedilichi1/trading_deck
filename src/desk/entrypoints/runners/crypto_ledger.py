@@ -17,6 +17,7 @@ from typing import Final
 from desk.entrypoints.runners.gate_testnet import gate_testnet_broker_from_env
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS
 from desk.market_data.infrastructure.gateio_public import GatePublicMarketData
+from desk.operations.application.research_gate_marks import mark_research_gate
 from desk.operations.application.testnet_ledger import build_testnet_trades
 from desk.operations.domain.reality_view import (
     RealityRules,
@@ -175,7 +176,7 @@ class CryptoLedgerService:
         warnings.extend(testnet.warnings)
         spot_trades, spot_opens = self._spot_ledger(warnings)
         return LedgerBuild(
-            trades=(*testnet.trades, *spot_trades),
+            trades=mark_research_gate((*testnet.trades, *spot_trades), self._journal.read_all()),
             open_trades=(*testnet.open_trades, *spot_opens),
             unresolved=testnet.unresolved,
             warnings=testnet.warnings,

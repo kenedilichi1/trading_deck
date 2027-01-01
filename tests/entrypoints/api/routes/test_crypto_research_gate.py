@@ -172,3 +172,48 @@ def test_the_same_setup_is_rejected_at_the_micro_multiple(tmp_path: Path) -> Non
     result = _run(_client(tmp_path, _spot_policy(), scale=5.0))
     assert result["outcome"] == "rejected"
     assert any("fee_gate_failed" in r and "8x" in r for r in result["reasons"])
+
+
+def test_the_dedupe_scan_is_bounded_to_the_recent_rows(tmp_path: Path) -> None:
+    raw = JsonlCryptoDecisionJournal(tmp_path / "j.jsonl")
+    journal = _ScrubbingCryptoJournal(raw, dedupe_window=2)
+    journal.record(_row())
+    for i in range(3):  # three newer rows push the first out of the window
+        journal.record(_row(client_order_id=f"d-btcusd-20260320T1{i}00-abc123"))
+    journal.record(_row())  # outside the window: written again (a safe failure)
+    journal.record(_row())  # now inside the window: dropped
+    assert len(raw.read_all()) == 5
+
+
+def test_a_kill_after_a_rejection_is_still_journaled_on_a_rerun_of_the_bar(
+    tmp_path: Path,
+) -> None:
+    client = _client(tmp_path, _spot_policy())
+    _run(client)
+    assert client.post("/api/crypto/kill-switch", json={"reason": "test halt"}).is_success
+    result = _run(client)
+    assert result["halted"] is True
+    rows = _rows(tmp_path)
+    assert len(rows) == 2
+    assert any(r.kill_switch_triggered for r in rows)
+    assert len({r.reasons[0] for r in rows}) == 2  # the halt reason differs from the fee gate
+
+
+def test_live_mode_is_refused_before_any_fee_gate_even_with_a_research_gate(
+    tmp_path: Path,
+) -> None:
+    policy = _with_gate(_spot_policy(mode="live"), "1")
+    client = _client(tmp_path, policy)
+    resp = client.post(
+        "/api/crypto/run-step",
+        json={
+            "spec": "spot_test_breakout.yaml",
+            "symbol": "BTCUSDT_SPOT",
+            "execution_mode": "spot_paper",
+            "bars_source": "stored",
+        },
+    )
+    job = _wait_job(client, resp.json()["id"])
+    assert job["status"] == "failed"
+    assert "live" in job["error"].lower()
+    assert _rows(tmp_path) == ()

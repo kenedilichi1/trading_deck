@@ -430,12 +430,14 @@ def test_the_scorecard_has_one_row_per_strategy_with_statistics_and_the_small_ac
     assert body["capital_usdt"] == 20.0
     (row,) = body["rows"]
     assert (row["desk"], row["strategy"]) == ("testnet", STRAT)
-    assert row["trades"] == 2
-    assert row["win_rate"] == 0.5
-    assert row["longest_losing_streak"] == 1
-    assert row["expectancy_r"] is not None and row["max_drawdown_r"] > 1.0
+    assert row["research_trades"] == 2
+    assert row["research_win_rate"] == 0.5
+    assert row["research_longest_losing_streak"] == 1
+    assert row["research_expectancy_r"] is not None and row["research_max_drawdown_r"] > 1.0
     assert row["placeable_rate"] == 1.0
+    assert row["research_placeable_rate"] == 1.0
     assert row["psr"] is None  # two trades are too few for a Sharpe ratio
+    assert row["research_gate_trades"] == 0 and row["fee_gate_refused_at_20"] == 0
     assert row["curve"][0]["equity_usdt"] == 20.0
     assert len(row["curve"]) == 3
     assert client.get("/api/crypto/scorecard?desk=spot_paper").json()["rows"] == []
@@ -456,3 +458,47 @@ def test_a_broken_public_api_falls_back_to_default_minimums(tmp_path: Path) -> N
     # the fallback is cached, and its warning must come with it on every request
     again = client.get("/api/crypto/ledger").json()
     assert any("default" in w.lower() for w in again["warnings"])
+
+
+def test_a_trade_admitted_only_by_the_research_gate_is_marked_and_not_promoted(
+    tmp_path: Path,
+) -> None:
+    opened = NOW - timedelta(hours=6)
+    broker = SpotPaperBroker(runtime(tmp_path) / "spot_paper_state.json")
+    broker.open_long(
+        symbol="BTCUSDT_SPOT",
+        strategy="spot_pullback_zone_1h",
+        qty=Decimal("0.0002"),
+        price=Decimal("60000"),
+        stop_loss=Decimal("59400"),
+        take_profit=Decimal("60900"),  # a 1.5% move: passes 3x the 0.4% fee, fails 8x
+        now=opened,
+    )
+    broker.mark_to_market({"BTCUSDT_SPOT": Decimal("61000")}, now=NOW - timedelta(hours=3))
+    JsonlCryptoDecisionJournal(runtime(tmp_path) / "crypto_journal.jsonl").record(
+        CryptoDecisionEntry(
+            time=opened,
+            strategy="spot_pullback_zone_1h",
+            symbol="BTCUSDT_SPOT",
+            side=Side.BUY,
+            client_order_id="d-btcusd-20260320T0500-abc123",
+            outcome="filled",
+            qty=Decimal("0.0002"),
+            entry_price=Decimal("60000"),
+            stop_loss=Decimal("59400"),
+            bull_case="spot buy",
+            bear_case="stop",
+            reasons=("fee_gate_passed: target=60900 (research gate 3x)", "risk_approved"),
+        )
+    )
+    client = client_for(tmp_path, Exchange())
+
+    (trade,) = client.get("/api/crypto/ledger?desk=spot_paper").json()["trades"]
+    assert trade["research_gate_multiple"] == "3"
+    assert trade["reality"]["fee_gate_passes"] is False
+
+    (row,) = client.get("/api/crypto/scorecard?desk=spot_paper").json()["rows"]
+    assert row["research_trades"] == 1 and row["research_gate_trades"] == 1
+    assert row["fee_gate_refused_at_20"] == 1
+    assert row["reality_trades"] == 0 and row["reality_expectancy_r"] is None
+    assert row["placeable_rate"] == 0.0 and row["trades_needed"] is None

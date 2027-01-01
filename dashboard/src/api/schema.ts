@@ -3607,6 +3607,8 @@ export interface components {
             reality: components["schemas"]["TradeRealityView"];
             /** Regime */
             regime: string | null;
+            /** Research Gate Multiple */
+            research_gate_multiple: string | null;
             /**
              * Side
              * @enum {string}
@@ -4317,12 +4319,15 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
-        /** ScorecardRowView */
+        /**
+         * ScorecardRowView
+         * @description `research_*` fields and the other untagged statistics (fee share, excursions, unpriced and
+         *     estimated counts) describe the research book: every priced trade at its actual R.
+         *     `reality_trades`, `reality_expectancy_r`, `placeable_rate`, `psr`, `min_track_record_trades`,
+         *     `trades_needed` and the curve are the promotion numbers: only trades placeable at the
+         *     reference capital that also pass the micro-mode fee gate, at their reference-capital R.
+         */
         ScorecardRowView: {
-            /** Avg Loss R */
-            avg_loss_r: number | null;
-            /** Avg Win R */
-            avg_win_r: number | null;
             /** Best Mfe R */
             best_mfe_r: number | null;
             /** Curve */
@@ -4343,36 +4348,48 @@ export interface components {
             desk: "testnet" | "spot_paper";
             /** Estimated Trades */
             estimated_trades: number;
-            /** Expectancy R */
-            expectancy_r: number | null;
+            /** Fee Gate Refused At 20 */
+            fee_gate_refused_at_20: number;
             /** Fee Share Of R */
             fee_share_of_r: number | null;
-            /** Longest Losing Streak */
-            longest_losing_streak: number;
-            /** Max Drawdown R */
-            max_drawdown_r: number;
             /** Min Track Record Trades */
             min_track_record_trades: number | null;
             /** Placeable Rate */
             placeable_rate: number | null;
-            /** Profit Factor */
-            profit_factor: number | null;
             /** Psr */
             psr: number | null;
             /** Reality Expectancy R */
             reality_expectancy_r: number | null;
             /** Reality Trades */
             reality_trades: number;
+            /** Research Avg Loss R */
+            research_avg_loss_r: number | null;
+            /** Research Avg Win R */
+            research_avg_win_r: number | null;
+            /** Research Expectancy R */
+            research_expectancy_r: number | null;
+            /** Research Gate Trades */
+            research_gate_trades: number;
+            /** Research Longest Losing Streak */
+            research_longest_losing_streak: number;
+            /** Research Max Drawdown R */
+            research_max_drawdown_r: number;
+            /** Research Placeable Rate */
+            research_placeable_rate: number | null;
+            /** Research Profit Factor */
+            research_profit_factor: number | null;
+            /** Research Psr */
+            research_psr: number | null;
+            /** Research Trades */
+            research_trades: number;
+            /** Research Win Rate */
+            research_win_rate: number | null;
             /** Strategy */
             strategy: string;
-            /** Trades */
-            trades: number;
             /** Trades Needed */
             trades_needed: number | null;
             /** Unpriced Trades */
             unpriced_trades: number;
-            /** Win Rate */
-            win_rate: number | null;
             /** Worst Mae R */
             worst_mae_r: number | null;
         };

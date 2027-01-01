@@ -98,3 +98,26 @@ def test_read_all_and_read_recent_skip_corrupt_or_truncated_lines(tmp_path: Path
     reloaded = JsonlCryptoDecisionJournal(path)
     assert reloaded.read_all() == (e2, e1)
     assert reloaded.read_recent(limit=2) == (e2, e1)
+
+
+def test_a_row_without_a_take_profit_has_no_take_profit_key(tmp_path: Path) -> None:
+    """An older build's extra="forbid" model must still read rows written without the key."""
+    import json
+
+    journal = JsonlCryptoDecisionJournal(tmp_path / "j.jsonl")
+    journal.record(_entry(0))
+    journal.record(_entry(1).model_copy(update={"take_profit": Decimal("61000")}))
+    first, second = (json.loads(line) for line in journal.path.read_text().splitlines())
+    assert "take_profit" not in first
+    assert second["take_profit"] == "61000"
+
+
+def test_read_recent_reads_only_the_tail_and_matches_read_all(tmp_path: Path) -> None:
+    journal = JsonlCryptoDecisionJournal(tmp_path / "j.jsonl")
+    for i in range(300):
+        journal.record(_entry(i))
+    with journal.path.open("a", encoding="utf-8") as fh:
+        fh.write("not json\n")
+    assert journal.read_recent(5) == journal.read_all()[:5]
+    assert journal.read_recent(1000) == journal.read_all()
+    assert len(journal.read_recent(50)) == 50

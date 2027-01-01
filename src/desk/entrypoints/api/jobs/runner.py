@@ -2506,8 +2506,11 @@ class DeskJobRunner:
 class _ScrubbingCryptoJournal:
     """Scrubs credentials from decision text before delegating to the JSONL journal."""
 
-    def __init__(self, inner: JsonlCryptoDecisionJournal, *secrets: str) -> None:
+    def __init__(
+        self, inner: JsonlCryptoDecisionJournal, *secrets: str, dedupe_window: int = 1000
+    ) -> None:
         self._inner = inner
+        self._dedupe_window = dedupe_window
         self._secrets = tuple(s for s in secrets if s)
 
     def record(self, entry: CryptoDecisionEntry) -> None:
@@ -2525,7 +2528,9 @@ class _ScrubbingCryptoJournal:
     def _already_rejected(self, entry: CryptoDecisionEntry) -> bool:
         """A rejection for the same (strategy, symbol, bar, first reason) is written once, so a
         re-run or a restart on the same bar adds no row. The bar is in the deterministic client
-        order id. Filled and emergency rows are never dropped."""
+        order id. Only the newest `dedupe_window` rows are scanned (a bar's rows are written
+        within minutes, and a miss only writes one more row). Filled and emergency rows are never
+        dropped."""
         first = scrub_credentials(entry.reasons[0], *self._secrets) if entry.reasons else None
         return any(
             row.outcome == "rejected"
@@ -2533,7 +2538,7 @@ class _ScrubbingCryptoJournal:
             and row.symbol == entry.symbol
             and row.client_order_id == entry.client_order_id
             and (row.reasons[0] if row.reasons else None) == first
-            for row in self._inner.read_all()
+            for row in self._inner.read_recent(self._dedupe_window)
         )
 
 

@@ -6068,6 +6068,17 @@
             ],
             "title": "Regime"
           },
+          "research_gate_multiple": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Gate Multiple"
+          },
           "side": {
             "enum": [
               "buy",
@@ -6119,6 +6130,7 @@
           "mfe_r",
           "mae_r",
           "regime",
+          "research_gate_multiple",
           "source",
           "close_records",
           "warnings",
@@ -8129,29 +8141,8 @@
         "type": "object"
       },
       "ScorecardRowView": {
+        "description": "`research_*` fields and the other untagged statistics (fee share, excursions, unpriced and\nestimated counts) describe the research book: every priced trade at its actual R.\n`reality_trades`, `reality_expectancy_r`, `placeable_rate`, `psr`, `min_track_record_trades`,\n`trades_needed` and the curve are the promotion numbers: only trades placeable at the\nreference capital that also pass the micro-mode fee gate, at their reference-capital R.",
         "properties": {
-          "avg_loss_r": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Avg Loss R"
-          },
-          "avg_win_r": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Avg Win R"
-          },
           "best_mfe_r": {
             "anyOf": [
               {
@@ -8209,16 +8200,9 @@
             "title": "Estimated Trades",
             "type": "integer"
           },
-          "expectancy_r": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expectancy R"
+          "fee_gate_refused_at_20": {
+            "title": "Fee Gate Refused At 20",
+            "type": "integer"
           },
           "fee_share_of_r": {
             "anyOf": [
@@ -8230,14 +8214,6 @@
               }
             ],
             "title": "Fee Share Of R"
-          },
-          "longest_losing_streak": {
-            "title": "Longest Losing Streak",
-            "type": "integer"
-          },
-          "max_drawdown_r": {
-            "title": "Max Drawdown R",
-            "type": "number"
           },
           "min_track_record_trades": {
             "anyOf": [
@@ -8260,17 +8236,6 @@
               }
             ],
             "title": "Placeable Rate"
-          },
-          "profit_factor": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Profit Factor"
           },
           "psr": {
             "anyOf": [
@@ -8298,13 +8263,102 @@
             "title": "Reality Trades",
             "type": "integer"
           },
+          "research_avg_loss_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Avg Loss R"
+          },
+          "research_avg_win_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Avg Win R"
+          },
+          "research_expectancy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Expectancy R"
+          },
+          "research_gate_trades": {
+            "title": "Research Gate Trades",
+            "type": "integer"
+          },
+          "research_longest_losing_streak": {
+            "title": "Research Longest Losing Streak",
+            "type": "integer"
+          },
+          "research_max_drawdown_r": {
+            "title": "Research Max Drawdown R",
+            "type": "number"
+          },
+          "research_placeable_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Placeable Rate"
+          },
+          "research_profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Profit Factor"
+          },
+          "research_psr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Psr"
+          },
+          "research_trades": {
+            "title": "Research Trades",
+            "type": "integer"
+          },
+          "research_win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Win Rate"
+          },
           "strategy": {
             "title": "Strategy",
             "type": "string"
-          },
-          "trades": {
-            "title": "Trades",
-            "type": "integer"
           },
           "trades_needed": {
             "anyOf": [
@@ -8321,17 +8375,6 @@
             "title": "Unpriced Trades",
             "type": "integer"
           },
-          "win_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate"
-          },
           "worst_mae_r": {
             "anyOf": [
               {
@@ -8347,25 +8390,29 @@
         "required": [
           "desk",
           "strategy",
-          "trades",
+          "research_trades",
           "unpriced_trades",
           "estimated_trades",
-          "expectancy_r",
-          "win_rate",
-          "avg_win_r",
-          "avg_loss_r",
-          "profit_factor",
-          "longest_losing_streak",
-          "max_drawdown_r",
+          "research_expectancy_r",
+          "research_win_rate",
+          "research_avg_win_r",
+          "research_avg_loss_r",
+          "research_profit_factor",
+          "research_longest_losing_streak",
+          "research_max_drawdown_r",
+          "research_psr",
           "fee_share_of_r",
           "best_mfe_r",
           "worst_mae_r",
+          "research_placeable_rate",
           "placeable_rate",
           "reality_trades",
           "reality_expectancy_r",
           "psr",
           "min_track_record_trades",
           "trades_needed",
+          "research_gate_trades",
+          "fee_gate_refused_at_20",
           "curve_start_usdt",
           "curve",
           "curve_trades_taken",

@@ -32,6 +32,8 @@ def row(
     mae: str | None = None,
     mfe: str | None = None,
     source: TradeSource = "exchange",
+    fee_gate_passes: bool = True,
+    research_gate: str | None = None,
 ) -> tuple[LedgerTrade, TradeReality]:
     opened = T0 + timedelta(days=n)
     trade = LedgerTrade(
@@ -53,6 +55,7 @@ def row(
         mae_r=None if mae is None else Decimal(mae),
         mfe_r=None if mfe is None else Decimal(mfe),
         source=source,
+        research_gate_multiple=None if research_gate is None else Decimal(research_gate),
     )
     reality = TradeReality(
         placeable=placeable,
@@ -60,7 +63,7 @@ def row(
         qty=Decimal("0.1"),
         effective_risk_pct=Decimal("1"),
         fee_share_of_r=Decimal("0.05"),
-        fee_gate_passes=True,
+        fee_gate_passes=fee_gate_passes,
         pnl_usdt=None if pnl20 is None else Decimal(pnl20),
         r_multiple=None if r20 is None else Decimal(r20),
     )
@@ -94,12 +97,12 @@ def test_scorecard_statistics_fees_placeability_and_the_small_account_curve() ->
         RULES,
     )
 
-    assert card.trades == 3
+    assert card.research_trades == 3
     assert card.unpriced_trades == 1
-    assert card.stats.expectancy_r == pytest.approx(2 / 3)
-    assert card.stats.win_rate == pytest.approx(2 / 3)
-    assert card.stats.longest_losing_streak == 1
-    assert card.stats.max_drawdown_r == pytest.approx(1.0)
+    assert card.research_stats.expectancy_r == pytest.approx(2 / 3)
+    assert card.research_stats.win_rate == pytest.approx(2 / 3)
+    assert card.research_stats.longest_losing_streak == 1
+    assert card.research_stats.max_drawdown_r == pytest.approx(1.0)
     # fees over the trade's risk (10 USDT): 0.1, 0.05, 0.05 -> mean
     assert card.fee_share_of_r == pytest.approx((0.1 + 0.05 + 0.05) / 3)
     assert card.best_mfe_r == pytest.approx(2.5)
@@ -112,14 +115,17 @@ def test_scorecard_statistics_fees_placeability_and_the_small_account_curve() ->
         Decimal("20.4"),
         Decimal("20.6"),
     ]
-    assert card.stats.min_trl == 18  # 95% confidence needs 18 trades at this Sharpe ratio
-    assert card.trades_needed == 15
+    assert card.research_stats.min_trl == 18  # 95% confidence needs 18 trades at this Sharpe ratio
+    # two $20 trades are too few for a promotion track record
+    assert card.promotion_stats.min_trl is None and card.trades_needed is None
 
 
 def test_trades_needed_counts_down_to_the_minimum_track_record() -> None:
     rs = ["1", "-1", "2", "-0.5", "1.5", "-1", "0.5", "3"]  # MinTRL 13
-    (card,) = build_scorecards([row(i, r) for i, r in enumerate(rs)], RULES)
-    assert card.stats.min_trl == 13
+    (card,) = build_scorecards(
+        [row(i, r, r20=r, pnl20=str(Decimal(r) / 10)) for i, r in enumerate(rs)], RULES
+    )
+    assert card.promotion_stats.min_trl == 13
     assert card.trades_needed == 5
 
 
@@ -133,3 +139,48 @@ def test_estimated_trades_are_counted_per_row() -> None:
         RULES,
     )
     assert card.estimated_trades == 1
+
+
+def test_trades_that_only_a_research_gate_admitted_never_count_toward_promotion() -> None:
+    """research_gate 3x admits three spot trades that fail the micro 8x gate."""
+    refused = [
+        row(
+            i,
+            "2",
+            r20="1.8",
+            pnl20="0.4",
+            fee_gate_passes=False,
+            research_gate="3",
+            desk="spot_paper",
+        )
+        for i in range(3)
+    ]
+    (card,) = build_scorecards(refused, RULES)
+    # the research book still sees them, at their actual R
+    assert card.research_trades == 3
+    assert card.research_stats.expectancy_r == pytest.approx(2.0)
+    assert card.research_placeable_rate == 1.0
+    assert card.research_gate_trades == 3
+    assert card.fee_gate_refused_at_20 == 3
+    # promotion counts none of them
+    assert card.reality_trades == 0
+    assert card.reality_expectancy_r is None
+    assert card.placeable_rate == 0.0
+    assert card.promotion_stats.trades == 0
+    assert card.promotion_stats.psr is None and card.trades_needed is None
+
+
+def test_promotion_fields_keep_only_trades_placeable_and_passing_the_micro_gate() -> None:
+    (card,) = build_scorecards(
+        [
+            row(0, "2", r20="1.8", pnl20="0.4"),
+            row(1, "2", r20="1.8", pnl20="0.4", fee_gate_passes=False, research_gate="3"),
+            row(2, "1", placeable=False),
+        ],
+        RULES,
+    )
+    assert card.reality_trades == 1
+    assert card.reality_expectancy_r == pytest.approx(1.8)
+    assert card.placeable_rate == pytest.approx(1 / 3)
+    assert card.research_placeable_rate == pytest.approx(2 / 3)
+    assert card.fee_gate_refused_at_20 == 1 and card.research_gate_trades == 1

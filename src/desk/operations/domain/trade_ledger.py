@@ -46,6 +46,8 @@ class LedgerTrade(Record):
     source: TradeSource
     close_records: int = 1
     warnings: tuple[str, ...] = ()
+    # The research fee multiple the trade was admitted under (None = the micro-mode gate).
+    research_gate_multiple: Decimal | None = None
 
 
 class OpenTrade(Record):
