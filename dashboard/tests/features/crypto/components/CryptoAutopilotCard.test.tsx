@@ -393,4 +393,50 @@ describe("CryptoAutopilotCard", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(calls.length).toBe(after);
   });
+
+  it("shows a calm network note on a desk with failed cycles, not an error banner", async () => {
+    mockApi({
+      "GET /api/crypto/autopilot": {
+        body: {
+          ...fx.cryptoAutopilot,
+          testnet: {
+            ...fx.cryptoAutopilotTestnetRunning,
+            network_failures: 3,
+            degraded_since: "2024-01-05T14:06:00Z",
+          },
+        },
+      },
+      ...CATALOGUE,
+    });
+    renderAt(card(), "/crypto");
+    const p = await panel("testnet");
+    const note = await p.findByTestId("autopilot-network-testnet");
+    expect(note).toHaveTextContent(
+      "Network unavailable since 14:06 UTC (3 cycles). Still running — it retries at each bar; it halts if this lasts over 6 hours.",
+    );
+    expect(note).toHaveAttribute("role", "status");
+    expect(p.queryByText(/Halted/)).toBeNull();
+    const other = await panel("spot_paper");
+    expect(other.queryByTestId("autopilot-network-spot_paper")).toBeNull();
+  });
+
+  it("uses the singular for one failed cycle and hides the note at zero", async () => {
+    mockApi({
+      "GET /api/crypto/autopilot": {
+        body: {
+          ...fx.cryptoAutopilot,
+          spot_paper: {
+            ...fx.cryptoAutopilotSpotRunning,
+            network_failures: 1,
+            degraded_since: "2024-01-05T14:06:00Z",
+          },
+        },
+      },
+      ...CATALOGUE,
+    });
+    renderAt(card(), "/crypto");
+    const p = await panel("spot_paper");
+    expect(await p.findByTestId("autopilot-network-spot_paper")).toHaveTextContent(/\(1 cycle\)/);
+    expect((await panel("testnet")).queryByTestId("autopilot-network-testnet")).toBeNull();
+  });
 });

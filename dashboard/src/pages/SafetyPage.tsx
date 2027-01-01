@@ -31,6 +31,7 @@ import { Empty, Loaded } from "@/components/States";
 import { runWords } from "@/utils/mode";
 import { SessionNotice, useSession } from "@/providers/session";
 import { useApi } from "@/hooks/useApi";
+import { AlertsCard } from "@/features/safety/components/AlertsCard";
 import { MarketKillSwitchesCard } from "@/features/safety/components/MarketKillSwitchesCard";
 
 const CLEAR_WORD = "CLEAR";
@@ -289,6 +290,8 @@ export function SafetyPage() {
           }}
         </Loaded>
       )}
+
+      <AlertsCard hasSession={hasSession} />
 
       {/* Locked safety guarantees */}
       <Card>

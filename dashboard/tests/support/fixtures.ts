@@ -1,3 +1,4 @@
+import type { AlertStatus } from "@/types/alerts";
 import type { BarsView, DecisionDetail, DecisionRow, DecisionsPage, EquityCurve, Overview, RunInfo, SystemView, TradesView, TradeView } from "@/types/api";
 import type {
   CryptoAccountResponse,
@@ -1148,6 +1149,8 @@ function stoppedDesk(desk: "testnet" | "spot_paper"): CryptoAutopilotStatus {
     trades_filled: 0,
     trades_rejected: 0,
     consecutive_errors: 0,
+    network_failures: 0,
+    degraded_since: null,
     halt_reason: null,
     last_error: null,
     lanes: [],
@@ -1546,4 +1549,18 @@ export const cryptoStrategyPauses: CryptoStrategyPauses = {
   data_holds: 0,
   attention: null,
   warnings: [],
+};
+
+export const alertsOn: AlertStatus = {
+  configured: true,
+  channel: "telegram",
+  last_sent_at: "2024-01-05T09:30:00Z",
+  last_error: null,
+};
+
+export const alertsOff: AlertStatus = {
+  configured: false,
+  channel: null,
+  last_sent_at: null,
+  last_error: null,
 };
