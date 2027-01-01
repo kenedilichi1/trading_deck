@@ -104,6 +104,126 @@
         "title": "AuditEntry",
         "type": "object"
       },
+      "AutopilotConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "bar_close_buffer_seconds": {
+            "default": 15,
+            "minimum": 0.0,
+            "title": "Bar Close Buffer Seconds",
+            "type": "integer"
+          },
+          "enable_spot_paper": {
+            "default": true,
+            "title": "Enable Spot Paper",
+            "type": "boolean"
+          },
+          "enable_testnet": {
+            "default": true,
+            "title": "Enable Testnet",
+            "type": "boolean"
+          },
+          "max_consecutive_errors": {
+            "default": 3,
+            "minimum": 1.0,
+            "title": "Max Consecutive Errors",
+            "type": "integer"
+          }
+        },
+        "title": "AutopilotConfig",
+        "type": "object"
+      },
+      "AutopilotLane": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_mode": {
+            "enum": [
+              "testnet",
+              "spot_paper"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "spec": {
+            "title": "Spec",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "$ref": "#/components/schemas/Timeframe"
+          }
+        },
+        "required": [
+          "spec",
+          "symbol",
+          "timeframe",
+          "execution_mode"
+        ],
+        "title": "AutopilotLane",
+        "type": "object"
+      },
+      "AutopilotLaneStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "lane": {
+            "$ref": "#/components/schemas/AutopilotLane"
+          },
+          "last_bar_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Bar Time"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          }
+        },
+        "required": [
+          "lane"
+        ],
+        "title": "AutopilotLaneStatus",
+        "type": "object"
+      },
       "BacktestJob": {
         "properties": {
           "kind": {
@@ -931,6 +1051,133 @@
           "account_mode"
         ],
         "title": "CryptoAccountResponse",
+        "type": "object"
+      },
+      "CryptoAutopilotStartRequest": {
+        "properties": {
+          "enable_spot_paper": {
+            "default": true,
+            "title": "Enable Spot Paper",
+            "type": "boolean"
+          },
+          "enable_testnet": {
+            "default": true,
+            "title": "Enable Testnet",
+            "type": "boolean"
+          }
+        },
+        "title": "CryptoAutopilotStartRequest",
+        "type": "object"
+      },
+      "CryptoAutopilotStatusResponse": {
+        "additionalProperties": false,
+        "description": "The autopilot's state, counters, next bar close and lanes.",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/AutopilotConfig"
+          },
+          "consecutive_errors": {
+            "default": 0,
+            "title": "Consecutive Errors",
+            "type": "integer"
+          },
+          "cycles_completed": {
+            "default": 0,
+            "title": "Cycles Completed",
+            "type": "integer"
+          },
+          "halt_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halt Reason"
+          },
+          "lanes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AutopilotLaneStatus"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "last_cycle_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Cycle At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "default": "stopped",
+            "enum": [
+              "stopped",
+              "starting",
+              "running",
+              "halted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trades_filled": {
+            "default": 0,
+            "title": "Trades Filled",
+            "type": "integer"
+          },
+          "trades_rejected": {
+            "default": 0,
+            "title": "Trades Rejected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "config"
+        ],
+        "title": "CryptoAutopilotStatusResponse",
         "type": "object"
       },
       "CryptoBacktestJob": {
@@ -8866,6 +9113,165 @@
         "summary": "Get Crypto Account"
       }
     },
+    "/api/crypto/autopilot": {
+      "get": {
+        "operationId": "get_crypto_autopilot_api_crypto_autopilot_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoAutopilotStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Crypto Autopilot"
+      }
+    },
+    "/api/crypto/autopilot/start": {
+      "post": {
+        "operationId": "start_crypto_autopilot_api_crypto_autopilot_start_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CryptoAutopilotStartRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoAutopilotStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Crypto Autopilot"
+      }
+    },
+    "/api/crypto/autopilot/stop": {
+      "post": {
+        "operationId": "stop_crypto_autopilot_api_crypto_autopilot_stop_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CryptoAutopilotStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Crypto Autopilot"
+      }
+    },
     "/api/crypto/backtest": {
       "post": {
         "description": "Queue a crypto strategy backtest job (Strategies A & C).",
@@ -9542,7 +9948,7 @@
     },
     "/api/crypto/market-map": {
       "get": {
-        "description": "Compute causal MarketMap (swings, BOS/CHoCH, S/R zones, volume, positioning, momentum).",
+        "description": "Compute causal MarketMap (swings, BOS/CHoCH, zones, volume, positioning, momentum).",
         "operationId": "get_crypto_market_map_api_crypto_market_map_get",
         "parameters": [
           {

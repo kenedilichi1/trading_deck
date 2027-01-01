@@ -13,6 +13,7 @@ import type {
   CryptoPreflightResponse,
   CryptoRunStepResult,
   CryptoSpotRulesResponse,
+  CryptoAutopilotStatus,
   CryptoStatusResponse,
   CryptoValidateJobResult,
 } from "@/types/crypto";
@@ -1124,4 +1125,51 @@ export const cryptoMarketMap: CryptoMarketMapResponse = {
     reason: "D1, H4, and H1 structure aligned up",
   },
   warning: null,
+};
+
+export const cryptoAutopilot: CryptoAutopilotStatus = {
+  state: "stopped",
+  config: {
+    enable_testnet: true,
+    enable_spot_paper: true,
+    bar_close_buffer_seconds: 15,
+    max_consecutive_errors: 3,
+  },
+  started_at: null,
+  next_run_at: null,
+  last_cycle_at: null,
+  cycles_completed: 0,
+  trades_filled: 0,
+  trades_rejected: 0,
+  consecutive_errors: 0,
+  halt_reason: null,
+  last_error: null,
+  lanes: [],
+};
+
+export const cryptoAutopilotRunning: CryptoAutopilotStatus = {
+  ...cryptoAutopilot,
+  state: "running",
+  started_at: "2024-01-05T00:00:00Z",
+  next_run_at: "2024-01-05T04:00:15Z",
+  last_cycle_at: "2024-01-05T00:00:20Z",
+  cycles_completed: 2,
+  trades_filled: 1,
+  trades_rejected: 3,
+  lanes: [
+    {
+      lane: { spec: "crypto/a.yaml", symbol: "BTCUSDT_SPOT", timeframe: "H4", execution_mode: "spot_paper" },
+      last_bar_time: "2024-01-05T00:00:00Z",
+      last_run_at: "2024-01-05T00:00:20Z",
+      last_outcome: "no_signal",
+      last_error: null,
+    },
+    {
+      lane: { spec: "crypto/b.yaml", symbol: "BTCUSDT", timeframe: "H4", execution_mode: "testnet" },
+      last_bar_time: "2024-01-05T00:00:00Z",
+      last_run_at: "2024-01-05T00:00:21Z",
+      last_outcome: "filled",
+      last_error: null,
+    },
+  ],
 };

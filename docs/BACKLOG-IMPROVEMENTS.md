@@ -84,7 +84,55 @@ Tags:
 - [ ] **[No broker needed]** **Automated calendar & rate refresh:** Reduce reliance on manual CSV/JSON calendar uploads using official free release schedules (Fed, BLS, ECB, Eurostat).
 - [ ] **[Needs cTrader approval]** **Slippage & spread drift report:** Compare expected price vs actual demo fill price and feed real broker spread/commission/slippage/swap back into the backtester.
 - [ ] **[Needs cTrader approval]** **Stored broker quotes:** Enable per-position unrealised P&L and tightened-stop history on the dashboard.
+- [ ] **[Owner action]** **Position ownership per strategy (crypto).**
+  - The crypto runner finds an open position by symbol only (`runner.py` `_crypto_run_step_inner` and `_crypto_run_step_spot_paper`).
+  - When two strategies trade the same symbol, strategy B's exit and trailing rules can close or tighten strategy A's trade. Sizing can't grow (no second entry, `max_open_positions` still applies), but live results then match neither strategy's backtest.
+  - The M10 autopilot runs 2 testnet and 4 spot strategies per symbol, so this now happens routinely (risk-officer finding N2).
+  - Owner to choose: one strategy per symbol, or tag positions with their owning strategy.
 - [ ] **[No broker needed]** **Drawdown throttling:** Gradually lower `size_multiplier` inside drawdown bands before hitting the hard 10% kill switch (Rule 4 compliant).
+
+---
+
+## 7. Refactoring for Maintainability & Scalability
+
+Behaviour-preserving refactors: the suite stays green, with no new features mixed in. Start after the M10 autopilot PR merges (it touches `routes/crypto.py` and `app.py`). Ship them in PRs of 2–3 items: 1+2, then 3–6, then 7–9.
+
+**Priority 1: structural**
+- [ ] **[No broker needed]** **Move crypto trading logic out of the job runner.**
+  - [runner.py](../src/desk/entrypoints/api/jobs/runner.py) is 2,579 lines. `_crypto_run_step_inner` (~900 lines) and `_crypto_run_step_spot_paper` (~745 lines) hold position management, stop tightening, the fee/R:R gate, the risk call and journaling. That is use-case logic in `entrypoints/`, where import-linter can't guard it.
+  - Both paths repeat the same pipeline: kill check → mark → manage position → signal → gate → risk → execute → journal.
+  - **Fix:** move it into `operations/application/` as futures-cycle and spot-paper-cycle use cases that share those steps, next to `CryptoExecutor` and `CryptoLiveRunner`. This also shrinks what the risk-officer must audit.
+- [ ] **[No broker needed]** **Split `DeskJobRunner` by job family** (forex data/research, intelligence, crypto).
+  - Its constructor takes ~20 parameters and it dispatches 13 job kinds in one `match`.
+  - **Fix:** one handler per family, looked up by job kind. Split [jobs/models.py](../src/desk/entrypoints/api/jobs/models.py) (528 lines) the same way.
+- [ ] **[No broker needed]** **Split [routes/crypto.py](../src/desk/entrypoints/api/routes/crypto.py)** (1,899 lines, 38 inline response models) into `routes/crypto/`: `market.py` (status, bars, market map, stream, funding), `execution.py` (account, positions, preflight, run step), `paper.py` (paper desk, deposits, spot rules) and `views.py` (response models).
+- [ ] **[No broker needed]** **One home for the kill-switch endpoints.**
+  - `/api/kill-switch` is in [app.py](../src/desk/entrypoints/api/app.py), while the forex, crypto and global switches are in `routes/crypto.py`.
+  - `_append_audit` and the kill-switch request models are copied in both files.
+  - **Fix:** a single `routes/kill_switches.py`.
+- [ ] **[No broker needed]** **One Gate.io testnet broker helper.**
+  - Reading `GATE_TESTNET_API_KEY`/`SECRET` and building the broker is copy-pasted 4 times in `routes/crypto.py` and once in the runner.
+  - **Fix:** one helper that returns a broker or a typed "not configured" error. The preflight part was already extracted in M10 (`run_gateio_testnet_preflight`).
+- [ ] **[No broker needed]** **Make `app.py` wiring-only** (579 lines): move the inline run, data, session and kill-switch route groups into `routes/` modules.
+
+**Priority 2: duplication that will drift**
+- [ ] **[No broker needed]** **Shared crypto metrics.**
+  - `_max_drawdown_pct` is copied in `crypto_backtest.py`, `funding_capture.py` and `crypto_validation.py`; `_cagr_pct` is copied in two of them.
+  - **Fix:** one metrics module in `research/domain/`, alongside the existing forex `metrics.py`.
+- [ ] **[No broker needed]** **One `useJob(jobId)` dashboard hook.**
+  - Job polling is copied in `CryptoBacktestCard`, `CryptoRunStepCard` and `FundingPanel`, each with its own 60 × 500 ms limit.
+  - So a job longer than 30 s looks like a timeout on screen while it keeps running on the server.
+  - **Fix:** one hook that polls until the job reaches a terminal status.
+- [ ] **[No broker needed]** **One source for crypto symbols.** The backend has `CRYPTO_INSTRUMENTS`, `CryptoBacktestCard` hard-codes `PERP_SYMBOLS`/`ALL_CRYPTO_SYMBOLS`, and the autopilot lanes list them again. Adding a pair is an owner decision and should mean one edit; the dashboard should read the list from the generated API types.
+- [ ] **[Owner action]** **Dashboard data fetching.**
+  - Cards refresh each other through a drilled `refreshKey` prop, and 18 files fetch in `useEffect` with their own timers.
+  - Options: a small shared polling/refresh hook, or TanStack Query. Adding a library is the owner's call.
+
+**Priority 3: oversized files**
+- [ ] **[No broker needed]** `tests/entrypoints/api/routes/test_crypto.py` (5,487 lines): mirror the routes split, shared fixtures in `conftest.py`.
+- [ ] **[No broker needed]** `CryptoBacktestCard.tsx` (931 lines, 17 `useState`): split into its three tools (backtest, funding capture, validate) plus hooks.
+- [ ] **[No broker needed]** `gateio_broker.py` (1,031 lines): HTTP/signing client, orders, account/permissions. `gateio_public.py` (821 lines): bars, funding, spot rules.
+- [ ] **[No broker needed]** `CryptoMicroPaperCard.tsx` (705 lines) into sections plus a hook; `Shell.tsx` (476 lines): badges, sign-in banner and theme button into their own components.
 
 ---
 

@@ -1,0 +1,140 @@
+"""Crypto autopilot: lanes, status and the bar-close scheduling rules (pure, no I/O)."""
+
+from collections.abc import Collection, Iterable, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Final, Literal
+
+from pydantic import Field
+
+from desk.market_data.domain.bar import Timeframe
+from desk.shared.domain.record import Record
+from desk.shared.domain.time import UtcDatetime
+
+AutopilotState = Literal["stopped", "starting", "running", "halted"]
+AutopilotMode = Literal["testnet", "spot_paper"]
+
+
+class AutopilotLane(Record):
+    spec: str
+    symbol: str
+    timeframe: Timeframe
+    execution_mode: AutopilotMode
+
+
+class AutopilotConfig(Record):
+    enable_testnet: bool = True
+    enable_spot_paper: bool = True
+    bar_close_buffer_seconds: int = Field(default=15, ge=0)
+    max_consecutive_errors: int = Field(default=3, ge=1)
+
+
+class AutopilotLaneStatus(Record):
+    lane: AutopilotLane
+    last_bar_time: UtcDatetime | None = None
+    last_run_at: UtcDatetime | None = None
+    last_outcome: str | None = None
+    last_error: str | None = None
+
+
+class AutopilotStatus(Record):
+    state: AutopilotState = "stopped"
+    config: AutopilotConfig
+    started_at: UtcDatetime | None = None
+    next_run_at: UtcDatetime | None = None
+    last_cycle_at: UtcDatetime | None = None
+    cycles_completed: int = 0
+    trades_filled: int = 0
+    trades_rejected: int = 0
+    consecutive_errors: int = 0
+    halt_reason: str | None = None
+    last_error: str | None = None
+    lanes: tuple[AutopilotLaneStatus, ...] = ()
+
+
+_SYMBOLS: Final = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+_TESTNET_SPECS: Final = (
+    ("crypto_trend_4h.yaml", Timeframe.H4),
+    ("crypto_range_1h.yaml", Timeframe.H1),
+)
+_SPOT_SPECS: Final = (
+    ("spot_trend_continuation_4h.yaml", Timeframe.H4),
+    ("spot_pullback_zone_1h.yaml", Timeframe.H1),
+    ("spot_range_reversion_1h.yaml", Timeframe.H1),
+    ("spot_momentum_breakout_1h.yaml", Timeframe.H1),
+)
+
+
+def lane_key(lane: AutopilotLane) -> str:
+    return f"{lane.execution_mode}:{lane.spec}:{lane.symbol}"
+
+
+def default_autopilot_lanes(config: AutopilotConfig) -> tuple[AutopilotLane, ...]:
+    """The candidate lanes the toggles switch on: 6 testnet futures lanes, 12 spot paper lanes.
+    `tradable_lanes` then keeps the ones each spec's `pairs` allow."""
+    lanes: list[AutopilotLane] = []
+    if config.enable_testnet:
+        lanes += [
+            AutopilotLane(spec=spec, symbol=sym, timeframe=tf, execution_mode="testnet")
+            for spec, tf in _TESTNET_SPECS
+            for sym in _SYMBOLS
+        ]
+    if config.enable_spot_paper:
+        lanes += [
+            AutopilotLane(
+                spec=spec, symbol=f"{sym}_SPOT", timeframe=tf, execution_mode="spot_paper"
+            )
+            for spec, tf in _SPOT_SPECS
+            for sym in _SYMBOLS
+        ]
+    return tuple(lanes)
+
+
+def tradable_lanes(
+    lanes: Iterable[AutopilotLane], pairs_by_spec: Mapping[str, Collection[str]]
+) -> tuple[AutopilotLane, ...]:
+    """The lanes whose spec lists their symbol in its `pairs` (a spec not in the map has none)."""
+    return tuple(lane for lane in lanes if lane.symbol in pairs_by_spec.get(lane.spec, ()))
+
+
+def _as_utc(moment: datetime) -> datetime:
+    if moment.tzinfo is None:
+        raise ValueError("autopilot times must be timezone-aware")
+    return moment.astimezone(UTC)
+
+
+def latest_closed_bar_utc(now: datetime, timeframe: Timeframe) -> datetime:
+    """The close time of the newest bar that has closed by `now` (bars align to 00:00 UTC)."""
+    moment = _as_utc(now)
+    step = int(timeframe.duration.total_seconds())
+    return datetime.fromtimestamp(int(moment.timestamp()) // step * step, tz=UTC)
+
+
+def next_bar_close_utc(
+    now: datetime, timeframes: Iterable[Timeframe], buffer_seconds: int = 15
+) -> datetime:
+    """The next moment (a bar close plus the buffer) strictly after `now`, for any timeframe."""
+    buffer = timedelta(seconds=buffer_seconds)
+    moment = _as_utc(now)
+    candidates = [
+        latest_closed_bar_utc(moment - buffer, tf) + tf.duration + buffer for tf in timeframes
+    ]
+    if not candidates:
+        raise ValueError("at least one timeframe is needed")
+    return min(candidates)
+
+
+def due_lanes(
+    now: datetime,
+    lanes: Iterable[AutopilotLane],
+    last_bar_by_lane: Mapping[str, datetime],
+    buffer_seconds: int = 0,
+) -> tuple[AutopilotLane, ...]:
+    """The lanes whose newest closed bar (after the buffer) is newer than the last one run."""
+    settled = _as_utc(now) - timedelta(seconds=buffer_seconds)
+    due: list[AutopilotLane] = []
+    for lane in lanes:
+        latest = latest_closed_bar_utc(settled, lane.timeframe)
+        last = last_bar_by_lane.get(lane_key(lane))
+        if last is None or latest > last:
+            due.append(lane)
+    return tuple(due)

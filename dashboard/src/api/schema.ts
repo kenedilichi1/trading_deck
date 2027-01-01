@@ -92,6 +92,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/crypto/autopilot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Autopilot */
+        get: operations["get_crypto_autopilot_api_crypto_autopilot_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/autopilot/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Crypto Autopilot */
+        post: operations["start_crypto_autopilot_api_crypto_autopilot_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/crypto/autopilot/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Crypto Autopilot */
+        post: operations["stop_crypto_autopilot_api_crypto_autopilot_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/crypto/backtest": {
         parameters: {
             query?: never;
@@ -276,7 +327,7 @@ export interface paths {
         };
         /**
          * Get Crypto Market Map
-         * @description Compute causal MarketMap (swings, BOS/CHoCH, S/R zones, volume, positioning, momentum).
+         * @description Compute causal MarketMap (swings, BOS/CHoCH, zones, volume, positioning, momentum).
          */
         get: operations["get_crypto_market_map_api_crypto_market_map_get"];
         put?: never;
@@ -1162,6 +1213,54 @@ export interface components {
             /** Time */
             time: string;
         };
+        /** AutopilotConfig */
+        AutopilotConfig: {
+            /**
+             * Bar Close Buffer Seconds
+             * @default 15
+             */
+            bar_close_buffer_seconds: number;
+            /**
+             * Enable Spot Paper
+             * @default true
+             */
+            enable_spot_paper: boolean;
+            /**
+             * Enable Testnet
+             * @default true
+             */
+            enable_testnet: boolean;
+            /**
+             * Max Consecutive Errors
+             * @default 3
+             */
+            max_consecutive_errors: number;
+        };
+        /** AutopilotLane */
+        AutopilotLane: {
+            /**
+             * Execution Mode
+             * @enum {string}
+             */
+            execution_mode: "testnet" | "spot_paper";
+            /** Spec */
+            spec: string;
+            /** Symbol */
+            symbol: string;
+            timeframe: components["schemas"]["Timeframe"];
+        };
+        /** AutopilotLaneStatus */
+        AutopilotLaneStatus: {
+            lane: components["schemas"]["AutopilotLane"];
+            /** Last Bar Time */
+            last_bar_time?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Outcome */
+            last_outcome?: string | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+        };
         /** BacktestJob */
         BacktestJob: {
             /**
@@ -1456,6 +1555,67 @@ export interface components {
             total?: string | null;
             /** Unrealised Pnl */
             unrealised_pnl?: string | null;
+        };
+        /** CryptoAutopilotStartRequest */
+        CryptoAutopilotStartRequest: {
+            /**
+             * Enable Spot Paper
+             * @default true
+             */
+            enable_spot_paper: boolean;
+            /**
+             * Enable Testnet
+             * @default true
+             */
+            enable_testnet: boolean;
+        };
+        /**
+         * CryptoAutopilotStatusResponse
+         * @description The autopilot's state, counters, next bar close and lanes.
+         */
+        CryptoAutopilotStatusResponse: {
+            config: components["schemas"]["AutopilotConfig"];
+            /**
+             * Consecutive Errors
+             * @default 0
+             */
+            consecutive_errors: number;
+            /**
+             * Cycles Completed
+             * @default 0
+             */
+            cycles_completed: number;
+            /** Halt Reason */
+            halt_reason?: string | null;
+            /**
+             * Lanes
+             * @default []
+             */
+            lanes: components["schemas"]["AutopilotLaneStatus"][];
+            /** Last Cycle At */
+            last_cycle_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Next Run At */
+            next_run_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * State
+             * @default stopped
+             * @enum {string}
+             */
+            state: "stopped" | "starting" | "running" | "halted";
+            /**
+             * Trades Filled
+             * @default 0
+             */
+            trades_filled: number;
+            /**
+             * Trades Rejected
+             * @default 0
+             */
+            trades_rejected: number;
         };
         /** CryptoBacktestJob */
         CryptoBacktestJob: {
@@ -4438,6 +4598,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CryptoAccountResponse"];
+                };
+            };
+        };
+    };
+    get_crypto_autopilot_api_crypto_autopilot_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoAutopilotStatusResponse"];
+                };
+            };
+        };
+    };
+    start_crypto_autopilot_api_crypto_autopilot_start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CryptoAutopilotStartRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoAutopilotStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_crypto_autopilot_api_crypto_autopilot_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Desk-CSRF"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                desk_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoAutopilotStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
