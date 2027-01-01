@@ -103,6 +103,7 @@ from desk.research.infrastructure.split_file import (
     ResearchSplitError,
     load_research_split,
 )
+from desk.research.infrastructure.trial_store import JsonlTrialStore
 from desk.risk.domain.crypto_policy import CryptoRiskPolicy
 from desk.risk.domain.policy import RiskPolicy
 from desk.risk.infrastructure.crypto_policy_file import load_crypto_risk_policy
@@ -206,6 +207,7 @@ class AppConfig:
     crypto_policy_loader: Callable[[], CryptoRiskPolicy] = load_crypto_risk_policy
     gateio_preflight_factory: Callable[[GateCredentials], GateBroker] | None = None
     crypto_journal_path: Path | None = None
+    trials_path: Path | None = None  # default: runtime_dir/research_trials.jsonl
     env_path: Path = REPO_ROOT / ".env"
     require_sign_in: bool = False
     alert_sink: TextAlertSink | None = None  # None: Telegram from the env file, else no alerts
@@ -550,6 +552,8 @@ def _install_job_routers(
         ),
     )
 
+    trial_store = JsonlTrialStore(cfg.trials_path or cfg.runtime_dir / "research_trials.jsonl")
+
     def desk_runner() -> DeskJobRunner:
         return DeskJobRunner(
             strategies_root=cfg.strategies_root,
@@ -572,6 +576,7 @@ def _install_job_routers(
             env_path=cfg.env_path,
             strategy_pauses=pauses,
             notifier=notifier,
+            trial_store=trial_store,
         )
 
     runner = cfg.job_runner or desk_runner()
@@ -720,7 +725,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         live_charts_router(cfg.policy_loader, REPO_ROOT / ".env", cfg.strategies_root)
     )
     app.include_router(
-        research_lab_router(lambda: store, cfg.registry_factory, cfg.strategies_root)
+        research_lab_router(
+            lambda: store,
+            cfg.registry_factory,
+            cfg.strategies_root,
+            JsonlTrialStore(cfg.trials_path or cfg.runtime_dir / "research_trials.jsonl"),
+        )
     )
     the_run = _run_resolver(catalog)
     _install_session_routes(app, sessions, cfg.require_sign_in)

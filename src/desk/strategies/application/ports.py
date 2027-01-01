@@ -1,6 +1,11 @@
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
+
+import pandas as pd
+
+from desk.market_data.domain.bar import Timeframe
 
 
 class SpecFileError(Exception):
@@ -15,3 +20,15 @@ class SpecFiles(Protocol):
     def load(self, path: Path) -> object:
         """The parsed content of one spec file. Raises SpecFileError."""
         ...
+
+
+class BarReader(Protocol):
+    """The read side of market_data's BarStore port, as the consistency checks use it."""
+
+    def read(
+        self,
+        symbol: str,
+        timeframe: Timeframe,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> pd.DataFrame: ...

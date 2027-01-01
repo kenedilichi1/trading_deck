@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, Field, JsonValue, model_validator
 
-from desk.entrypoints.api.spec_views import SpecFileView
+from desk.entrypoints.api.spec_views import ConsistencyCheckView, SpecFileView
 from desk.market_data.domain.instrument import CRYPTO_INSTRUMENTS, INSTRUMENTS
 from desk.market_data.infrastructure.csv_source import CsvFormat
 from desk.research.domain.crypto_ablation import (
@@ -479,6 +479,10 @@ class CryptoValidateJobResult(BaseModel):
     ablation: list[AblationItem]
     promotion_gate_passed: bool
     gate_reasons: list[str]
+    # Look-ahead and warm-up checks of the strategy on these stored bars. A failing look-ahead
+    # check means the strategy uses future data; the promotion gate above is not changed by it.
+    consistency: list[ConsistencyCheckView] = []
+    consistency_on: str | None = None
 
 
 JobResult = Annotated[

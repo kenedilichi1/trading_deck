@@ -92,3 +92,34 @@ def test_an_invalid_spec_is_a_problem_with_its_errors(root: Path) -> None:
     assert outcome.failed
     assert all(isinstance(e, Problem) for e in outcome.events)
     assert "invalid spec" in outcome.events[0].text  # type: ignore[union-attr]
+
+
+def test_validate_with_bars_runs_the_consistency_checks_and_a_leak_makes_a_file_invalid(
+    tmp_path: Path,
+) -> None:
+    from desk.market_data.domain.bar import Timeframe
+    from tests.bar_fixtures import random_walk_bars
+    from tests.strategies.domain.test_consistency import REGISTRY
+
+    inbox = tmp_path / "strategies" / "inbox"
+    inbox.mkdir(parents=True)
+    (tmp_path / "strategies" / "baselines").mkdir()
+    for name, entry in (("leaky", "leaky_entry"), ("clean", "sma_cross")):
+        (inbox / f"{name}.yaml").write_text(
+            f"name: {name}\nversion: 1\nsource: test\npairs: [EURUSD]\ntimeframe: H1\n"
+            f"direction: both\nentry: {{block: {entry}, params: {{period: 20}}}}\n"
+            "stop: {block: stop, params: {}}\nexits:\n  - {block: hold, params: {}}\n"
+            "tunable:\n  entry.params.period: [3, 500]\n"
+        )
+
+    class Bars:
+        def read(self, symbol: str, timeframe: Timeframe, start: object = None, end: object = None):  # type: ignore[no-untyped-def]
+            return random_walk_bars(2500, seed=11, volatility=0.0010, freq="1h")
+
+    reports = validate_specs(
+        [inbox], registry=REGISTRY, strategies_root=tmp_path / "strategies", bars=Bars()
+    )
+    by_name = {r.path.stem: r for r in reports}
+    assert not by_name["leaky"].ok
+    assert any("future data" in e for e in by_name["leaky"].errors)
+    assert by_name["clean"].ok and len(by_name["clean"].checks) == 2

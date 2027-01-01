@@ -2,10 +2,20 @@
 routes and the strategy-validate job."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 
 from desk.strategies.application.validate_inbox import FileReport
+
+
+class ConsistencyCheckView(BaseModel):
+    """One look-ahead or warm-up check: pass, warn, fail (fails validation) or skipped."""
+
+    name: Literal["lookahead", "warmup"]
+    status: Literal["pass", "warn", "fail", "skipped"]
+    summary: str
+    details: list[str]
 
 
 class SpecFileView(BaseModel):
@@ -22,6 +32,8 @@ class SpecFileView(BaseModel):
     missing_blocks: list[str]
     unmet_data: list[str]
     baselines_to_beat: dict[str, list[str]]  # per pair: the baselines on the same timeframe
+    checks: list[ConsistencyCheckView] = []  # only when validated against stored bars
+    checked_on: str | None = None  # the bars the checks ran on
 
 
 def spec_file_view(report: FileReport, root: Path) -> SpecFileView:
@@ -38,6 +50,13 @@ def spec_file_view(report: FileReport, root: Path) -> SpecFileView:
         missing_blocks=list(report.missing_blocks),
         unmet_data=list(report.unmet_data),
         baselines_to_beat={pair: list(names) for pair, names in report.baselines.items()},
+        checks=[
+            ConsistencyCheckView(
+                name=c.name, status=c.status, summary=c.summary, details=list(c.details)
+            )
+            for c in report.checks
+        ],
+        checked_on=report.checked_on,
     )
 
 

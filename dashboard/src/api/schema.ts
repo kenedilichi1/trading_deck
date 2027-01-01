@@ -1193,6 +1193,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/research/honesty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Research Honesty */
+        get: operations["get_research_honesty_api_research_honesty_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/research/stress": {
         parameters: {
             query?: never;
@@ -1729,6 +1746,26 @@ export interface components {
             confirmation: "CLEAR";
             /** Reason */
             reason: string;
+        };
+        /**
+         * ConsistencyCheckView
+         * @description One look-ahead or warm-up check: pass, warn, fail (fails validation) or skipped.
+         */
+        ConsistencyCheckView: {
+            /** Details */
+            details: string[];
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "lookahead" | "warmup";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pass" | "warn" | "fail" | "skipped";
+            /** Summary */
+            summary: string;
         };
         /** CryptoAccountResponse */
         CryptoAccountResponse: {
@@ -2941,6 +2978,13 @@ export interface components {
             ablation: components["schemas"]["AblationItem"][];
             /** Bars Count */
             bars_count: number;
+            /**
+             * Consistency
+             * @default []
+             */
+            consistency: components["schemas"]["ConsistencyCheckView"][];
+            /** Consistency On */
+            consistency_on?: string | null;
             /** Funding Count */
             funding_count: number;
             /** Gate Reasons */
@@ -3463,6 +3507,31 @@ export interface components {
              * Format: date-time
              */
             time: string;
+        };
+        /** FamilyHonesty */
+        FamilyHonesty: {
+            /** Best N Obs */
+            best_n_obs: number | null;
+            /** Best Sharpe */
+            best_sharpe: number | null;
+            /** Best Trial */
+            best_trial: string | null;
+            /** Dsr */
+            dsr: number | null;
+            /** Pbo */
+            pbo: number | null;
+            /** Pbo Note */
+            pbo_note: string | null;
+            /** Pbo Variants */
+            pbo_variants: number | null;
+            /** Strategy */
+            strategy: string;
+            /** Trials */
+            trials: number;
+            /** Usable Trials */
+            usable_trials: number;
+            /** Verdict */
+            verdict: string;
         };
         /** FillView */
         FillView: {
@@ -4269,6 +4338,18 @@ export interface components {
             version: number | null;
         };
         /**
+         * ResearchHonestyResponse
+         * @description How much of each strategy's best result could be luck, from the recorded trials.
+         */
+        ResearchHonestyResponse: {
+            /** Families */
+            families: components["schemas"]["FamilyHonesty"][];
+            /** Note */
+            note: string;
+            /** Trials Recorded */
+            trials_recorded: number;
+        };
+        /**
          * ResearchSplit
          * @description Anti-overfitting date boundaries. All dates are inclusive UTC calendar dates.
          */
@@ -4777,6 +4858,13 @@ export interface components {
             baselines_to_beat: {
                 [key: string]: string[];
             };
+            /** Checked On */
+            checked_on?: string | null;
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ConsistencyCheckView"][];
             /** Errors */
             errors: string[];
             /** Missing Blocks */
@@ -4818,6 +4906,13 @@ export interface components {
             baselines_to_beat: {
                 [key: string]: string[];
             };
+            /** Checked On */
+            checked_on?: string | null;
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ConsistencyCheckView"][];
             /** Errors */
             errors: string[];
             /**
@@ -7222,6 +7317,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResearchSplit"] | null;
+                };
+            };
+        };
+    };
+    get_research_honesty_api_research_honesty_get: {
+        parameters: {
+            query?: {
+                strategy?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchHonestyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

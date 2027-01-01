@@ -1049,6 +1049,48 @@
         "title": "ClearKillSwitchRequest",
         "type": "object"
       },
+      "ConsistencyCheckView": {
+        "description": "One look-ahead or warm-up check: pass, warn, fail (fails validation) or skipped.",
+        "properties": {
+          "details": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "name": {
+            "enum": [
+              "lookahead",
+              "warmup"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "warn",
+              "fail",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "summary",
+          "details"
+        ],
+        "title": "ConsistencyCheckView",
+        "type": "object"
+      },
       "CryptoAccountResponse": {
         "properties": {
           "account_mode": {
@@ -4171,6 +4213,25 @@
             "title": "Bars Count",
             "type": "integer"
           },
+          "consistency": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyCheckView"
+            },
+            "title": "Consistency",
+            "type": "array"
+          },
+          "consistency_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consistency On"
+          },
           "funding_count": {
             "title": "Funding Count",
             "type": "integer"
@@ -5441,6 +5502,119 @@
           "detail"
         ],
         "title": "EventView",
+        "type": "object"
+      },
+      "FamilyHonesty": {
+        "additionalProperties": false,
+        "properties": {
+          "best_n_obs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best N Obs"
+          },
+          "best_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Sharpe"
+          },
+          "best_trial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Trial"
+          },
+          "dsr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dsr"
+          },
+          "pbo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pbo"
+          },
+          "pbo_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pbo Note"
+          },
+          "pbo_variants": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pbo Variants"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer"
+          },
+          "usable_trials": {
+            "title": "Usable Trials",
+            "type": "integer"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy",
+          "trials",
+          "usable_trials",
+          "best_sharpe",
+          "best_trial",
+          "best_n_obs",
+          "dsr",
+          "pbo",
+          "pbo_variants",
+          "pbo_note",
+          "verdict"
+        ],
+        "title": "FamilyHonesty",
         "type": "object"
       },
       "FillView": {
@@ -7765,6 +7939,34 @@
         "title": "ReportSummary",
         "type": "object"
       },
+      "ResearchHonestyResponse": {
+        "additionalProperties": false,
+        "description": "How much of each strategy's best result could be luck, from the recorded trials.",
+        "properties": {
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyHonesty"
+            },
+            "title": "Families",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "trials_recorded": {
+            "title": "Trials Recorded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "families",
+          "trials_recorded",
+          "note"
+        ],
+        "title": "ResearchHonestyResponse",
+        "type": "object"
+      },
       "ResearchSplit": {
         "additionalProperties": false,
         "description": "Anti-overfitting date boundaries. All dates are inclusive UTC calendar dates.",
@@ -9340,6 +9542,25 @@
             "title": "Baselines To Beat",
             "type": "object"
           },
+          "checked_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked On"
+          },
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyCheckView"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
           "errors": {
             "items": {
               "type": "string"
@@ -9483,6 +9704,25 @@
             },
             "title": "Baselines To Beat",
             "type": "object"
+          },
+          "checked_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked On"
+          },
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyCheckView"
+            },
+            "title": "Checks",
+            "type": "array"
           },
           "errors": {
             "items": {
@@ -14412,6 +14652,52 @@
           }
         },
         "summary": "Get Research Split"
+      }
+    },
+    "/api/research/honesty": {
+      "get": {
+        "operationId": "get_research_honesty_api_research_honesty_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "strategy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchHonestyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Research Honesty"
       }
     },
     "/api/research/stress": {

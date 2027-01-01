@@ -67,6 +67,14 @@ def crypto_equity_by_utc_date(equity: pd.Series) -> pd.DataFrame:
     return frame.groupby(level=0, sort=True).last()
 
 
+def crypto_daily_returns(equity: pd.Series) -> pd.Series:
+    """Returns per UTC date of an equity curve that starts with the starting equity and then
+    has one value per bar close, indexed by UTC date."""
+    day_ends = crypto_equity_by_utc_date(equity.iloc[1:])["equity"]
+    daily = np.concatenate([[float(equity.iloc[0])], day_ends.to_numpy(dtype=np.float64)])
+    return pd.Series(daily[1:] / daily[:-1] - 1.0, index=day_ends.index, name="return")
+
+
 def crypto_sharpe(equity: pd.Series) -> float:
     """Annualised Sharpe ratio from UTC daily equity returns (sqrt(365)).
 
@@ -74,9 +82,7 @@ def crypto_sharpe(equity: pd.Series) -> float:
     """
     if len(equity) < 2:
         return 0.0
-    day_ends = crypto_equity_by_utc_date(equity.iloc[1:])["equity"].to_numpy(dtype=np.float64)
-    daily = np.concatenate([[float(equity.iloc[0])], day_ends])
-    returns = daily[1:] / daily[:-1] - 1.0
+    returns = crypto_daily_returns(equity).to_numpy(dtype=np.float64)
     if len(returns) < 2:
         return 0.0
     std = float(returns.std(ddof=1))

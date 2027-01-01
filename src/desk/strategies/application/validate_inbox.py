@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from desk.market_data.domain.bar import Timeframe
 from desk.strategies.application.ports import SpecFileError, SpecFiles
 from desk.strategies.domain.blocks.base import BlockDefinition
+from desk.strategies.domain.consistency import ConsistencyCheck
 from desk.strategies.domain.spec import SpecReport, StrategySpec, validate_spec
 
 NO_BASELINE: Final = "none on this timeframe"
@@ -21,18 +22,21 @@ class FileReport:
     report: SpecReport
     # Per pair of the spec: the baselines with the same pair and timeframe (empty: none).
     baselines: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # Bar-by-bar look-ahead and warm-up checks on stored bars (with_consistency_checks).
+    checks: tuple[ConsistencyCheck, ...] = ()
+    checked_on: str | None = None  # the bars they ran on, e.g. "EURUSD H4, 6000 bars"
 
     @property
     def ok(self) -> bool:
-        return self.report.ok
+        return self.report.ok and not any(c.status == "fail" for c in self.checks)
 
     @property
     def errors(self) -> tuple[str, ...]:
-        return self.report.errors
+        return self.report.errors + _check_errors(self.checks)
 
     @property
     def warnings(self) -> tuple[str, ...]:
-        return self.report.warnings
+        return self.report.warnings + _check_warnings(self.checks)
 
     @property
     def missing_blocks(self) -> tuple[str, ...]:
@@ -50,6 +54,14 @@ class FileReport:
             f"{pair} {spec.timeframe}: {', '.join(names) or NO_BASELINE}"
             for pair, names in self.baselines.items()
         ]
+
+
+def _check_errors(checks: Sequence[ConsistencyCheck]) -> tuple[str, ...]:
+    return tuple(f"{c.name} check failed: {c.summary}" for c in checks if c.status == "fail")
+
+
+def _check_warnings(checks: Sequence[ConsistencyCheck]) -> tuple[str, ...]:
+    return tuple(f"{c.name} check: {c.summary}" for c in checks if c.status == "warn")
 
 
 @dataclass(frozen=True)

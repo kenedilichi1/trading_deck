@@ -61,10 +61,16 @@ def equity_by_trade_date(equity: pd.Series) -> pd.DataFrame:
     return frame.groupby(level=0, sort=True).last()
 
 
+def daily_returns(equity: pd.Series) -> pd.Series:
+    """Returns per FX trade date (17:00 New York roll) of an equity curve that starts with
+    the starting equity and then has one value per bar close, indexed by trade date."""
+    day_ends = equity_by_trade_date(equity.iloc[1:])["equity"]
+    daily = np.concatenate([[float(equity.iloc[0])], day_ends.to_numpy(dtype=np.float64)])
+    return pd.Series(daily[1:] / daily[:-1] - 1, index=day_ends.index, name="return")
+
+
 def _sharpe(equity: pd.Series) -> float:
-    day_ends = equity_by_trade_date(equity.iloc[1:])["equity"].to_numpy(dtype=np.float64)
-    daily = np.concatenate([[float(equity.iloc[0])], day_ends])
-    returns = daily[1:] / daily[:-1] - 1
+    returns = daily_returns(equity).to_numpy(dtype=np.float64)
     if len(returns) < 2:
         return 0.0
     std = float(returns.std(ddof=1))

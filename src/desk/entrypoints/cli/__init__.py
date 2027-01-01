@@ -9,6 +9,7 @@ from pathlib import Path
 from desk.entrypoints.cli import dashboard, data, kill, live, news, replay, research
 from desk.market_data.infrastructure.parquet_store import DEFAULT_DATA_ROOT, ParquetBarStore
 from desk.research.infrastructure.report import REPORTS_DIR
+from desk.research.infrastructure.trial_store import JsonlTrialStore
 from desk.risk.infrastructure.policy_file import (
     RISK_POLICY_PATH,
     RiskPolicyError,
@@ -20,6 +21,7 @@ from desk.shared.infrastructure.database import DEFAULT_DB_PATH, connect, migrat
 from desk.strategies.domain.blocks.registry import BLOCKS
 
 DATA_ROOT = DEFAULT_DATA_ROOT
+TRIALS_PATH = DEFAULT_DB_PATH.parent / "research_trials.jsonl"
 
 
 def _check(args: argparse.Namespace) -> int:
@@ -78,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         registry_factory=lambda: BLOCKS,
         store_factory=lambda: ParquetBarStore(DATA_ROOT),
         reports_dir=REPORTS_DIR,
+        trial_store=JsonlTrialStore(TRIALS_PATH),
     )
     replay.register(
         commands,

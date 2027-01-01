@@ -9,6 +9,8 @@ from fastapi import APIRouter, Query
 from desk.market_data.application.ports import BarStore
 from desk.market_data.domain.bar import Timeframe
 from desk.market_data.domain.instrument import INSTRUMENTS
+from desk.research.application.honesty import FamilyHonesty, family_reports
+from desk.research.application.ports import TrialStore
 from desk.research.domain.config import BacktestConfig
 from desk.research.domain.regimes import RegimeBucketStats, compute_regime_breakdown
 from desk.research.domain.stress import (
@@ -41,12 +43,43 @@ class ResearchStressResponse(Record):
     warnings: tuple[str, ...]
 
 
+class ResearchHonestyResponse(Record):
+    """How much of each strategy's best result could be luck, from the recorded trials."""
+
+    families: tuple[FamilyHonesty, ...]
+    trials_recorded: int
+    note: str
+
+
+_HONESTY_NOTE = (
+    "Every backtest, walk-forward, ablation and variant run is recorded as one try. The more"
+    " tries of a strategy, the less its best Sharpe can be trusted: the deflated Sharpe ratio"
+    " says how likely that best result is real skill. Evidence only; it changes no promotion."
+)
+_NO_TRIALS_NOTE = "No runs recorded yet: run a backtest from Research or Crypto to start the count."
+
+
 def research_lab_router(
     store_factory: Callable[[], BarStore],
     registry_factory: Callable[[], Mapping[str, BlockDefinition]],
     strategies_root: Path,
+    trial_store: TrialStore | None = None,
 ) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/api/research/honesty")
+    def get_research_honesty(
+        strategy: Annotated[str | None, Query()] = None,
+    ) -> ResearchHonestyResponse:
+        trials = [] if trial_store is None else trial_store.all()
+        families = family_reports(trials)
+        if strategy is not None:
+            families = [f for f in families if f.strategy == strategy.strip()]
+        return ResearchHonestyResponse(
+            families=tuple(families),
+            trials_recorded=len(trials),
+            note=_HONESTY_NOTE if trials else _NO_TRIALS_NOTE,
+        )
 
     @router.get("/api/research/stress")
     def get_research_stress(

@@ -52,7 +52,7 @@ from desk.entrypoints.api.jobs.models import (
     StrategyValidateResult,
 )
 from desk.entrypoints.api.spec_paths import resolve_inside
-from desk.entrypoints.api.spec_views import spec_file_view
+from desk.entrypoints.api.spec_views import ConsistencyCheckView, spec_file_view
 from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
@@ -100,21 +100,29 @@ from desk.operations.infrastructure.crypto_risk_book_store import (
     CryptoRiskBookStoreError,
     JsonCryptoRiskBookStore,
 )
+from desk.research.application.ports import TrialStore
+from desk.research.application.trials import TrialRecorder
 from desk.research.domain.crypto_ablation import (
     run_ablation_study,
     run_random_entry_benchmark,
 )
 from desk.research.domain.crypto_backtest import (
     CryptoBacktestConfig,
+    CryptoBacktestResult,
     CryptoCostModel,
     run_crypto_backtest,
 )
 from desk.research.domain.crypto_benchmark import (
+    CRYPTO_DAYS_PER_YEAR,
     compare_against_benchmark,
+    crypto_daily_returns,
     run_buy_and_hold_benchmark,
 )
 from desk.research.domain.crypto_validation import run_crypto_validation
+from desk.research.domain.fingerprint import bars_hash
 from desk.research.domain.funding_capture import FundingCaptureConfig, run_funding_capture
+from desk.research.domain.trial import config_hash
+from desk.research.infrastructure.trial_store import JsonlTrialStore
 from desk.risk.domain.crypto_policy import (
     CryptoOpenPosition as RiskOpenPosition,
 )
@@ -136,10 +144,11 @@ from desk.shared.domain.money import Money
 from desk.shared.domain.primitives import Side
 from desk.shared.infrastructure.database import connect, migrate
 from desk.shared.infrastructure.paths import REPO_ROOT
+from desk.strategies.application.consistency_checks import consistency_on_bars
 from desk.strategies.application.ports import SpecFileError
 from desk.strategies.domain.blocks.base import BlockDefinition, TradeState
 from desk.strategies.domain.session import SessionState, StrategySession
-from desk.strategies.domain.spec import build_strategy, validate_spec
+from desk.strategies.domain.spec import StrategySpec, build_strategy, validate_spec
 from desk.strategies.domain.structure import build_market_map
 from desk.strategies.infrastructure.spec_file import load_spec_file
 from desk.trading.application.crypto_ports import (
@@ -194,6 +203,7 @@ class DeskJobRunner:
         env_path: Path = REPO_ROOT / ".env",
         strategy_pauses: StrategyPauseService,
         notifier: Notifier | None = None,
+        trial_store: TrialStore | None = None,
     ) -> None:
         self._strategies = strategies_root
         self._data_root = data_root
@@ -214,6 +224,9 @@ class DeskJobRunner:
         self._env_path = env_path
         self._pauses = strategy_pauses
         self._notifier = notifier
+        self._trials = TrialRecorder(
+            trial_store or JsonlTrialStore(replays_dir.parent / "research_trials.jsonl"), clock
+        )
         self._backtests = BacktestRunner(
             registry_factory=registry_factory,
             store_factory=lambda: ParquetBarStore(data_root),
@@ -222,6 +235,7 @@ class DeskJobRunner:
             clock=clock,
             data_source=None,
             policy_loader=policy_loader,
+            trials=self._trials,
         )
         self._replays = ReplayRunner(
             registry_factory=registry_factory,
@@ -346,7 +360,10 @@ class DeskJobRunner:
             resolve_inside(self._strategies, raw, folders=True) for raw in request.params.paths
         ]
         reports = validate_specs(
-            paths, registry=self._registry_factory(), strategies_root=self._strategies
+            paths,
+            registry=self._registry_factory(),
+            strategies_root=self._strategies,
+            bars=ParquetBarStore(self._data_root),
         )
         reporter.progress(1.0)
         files = [spec_file_view(r, self._strategies) for r in reports]
@@ -563,6 +580,7 @@ class DeskJobRunner:
             strategy_max_drawdown_pct=bt.metrics.max_drawdown_pct,
             benchmark=benchmark,
         )
+        self._record_crypto_backtest(spec, p.symbol, bars, bt, config)
         m = bt.metrics
         reporter.log(
             f"{spec.name} on {p.symbol} {spec.timeframe}: {m.trades} trades, "
@@ -639,6 +657,24 @@ class DeskJobRunner:
             spot_instrument=spot_inst,
             perp_instrument=perp_inst,
             config=config,
+        )
+        self._trials.named(
+            "funding_capture",
+            config_hash(config.model_dump(mode="json")),
+            p.perp_symbol,
+            p.timeframe,
+            kind="funding_capture",
+            returns=crypto_daily_returns(fc.equity),
+            periods_per_year=float(CRYPTO_DAYS_PER_YEAR),
+            data_hash=bars_hash(perp_bars),
+            start=perp_bars.index[0].to_pydatetime(),
+            end=perp_bars.index[-1].to_pydatetime(),
+            params={
+                "start_equity": config.start_equity,
+                "allocation_pct": config.allocation_pct,
+                "entry_annualized_pct": config.entry_annualized_pct,
+                "exit_annualized_pct": config.exit_annualized_pct,
+            },
         )
         m = fc.metrics
         reporter.log(
@@ -743,6 +779,28 @@ class DeskJobRunner:
             registry=registry,
         )
 
+        full = run_crypto_backtest(strategy, bars, inst, config, funding_rates=funding_rates)
+        self._record_crypto_backtest(spec, p.symbol, bars, full, config)
+        self._trials.curve(
+            spec,
+            p.symbol,
+            kind="walk_forward",
+            data_hash=bars_hash(bars),
+            start=bars.index[0].to_pydatetime(),
+            end=bars.index[-1].to_pydatetime(),
+            params={"n_folds": p.n_folds, **_crypto_config_params(config)},
+        )
+        for item in ablation_report.items:
+            self._trials.curve(
+                spec,
+                p.symbol,
+                kind="ablation",
+                data_hash=bars_hash(bars),
+                start=bars.index[0].to_pydatetime(),
+                end=bars.index[-1].to_pydatetime(),
+                params={"without": item.block_name, **_crypto_config_params(config)},
+            )
+        checks, checked_on = consistency_on_bars(spec, p.symbol, bars, registry, CRYPTO_INSTRUMENTS)
         reporter.log(
             f"{spec.name} on {p.symbol} {tf}: {p.n_folds} folds, "
             f"{validation.walk_forward.total_oos_trades} OOS trades, "
@@ -763,8 +821,35 @@ class DeskJobRunner:
             ablation=list(ablation_report.items),
             promotion_gate_passed=validation.promotion_gate_passed,
             gate_reasons=list(validation.gate_reasons),
+            consistency=[
+                ConsistencyCheckView(
+                    name=c.name, status=c.status, summary=c.summary, details=list(c.details)
+                )
+                for c in checks
+            ],
+            consistency_on=checked_on,
         )
         return JobOutcome(result, None)
+
+    def _record_crypto_backtest(
+        self,
+        spec: StrategySpec,
+        symbol: str,
+        bars: pd.DataFrame,
+        result: CryptoBacktestResult,
+        config: CryptoBacktestConfig,
+    ) -> None:
+        self._trials.curve(
+            spec,
+            symbol,
+            kind="backtest",
+            returns=crypto_daily_returns(result.equity),
+            periods_per_year=float(CRYPTO_DAYS_PER_YEAR),
+            data_hash=bars_hash(bars),
+            start=bars.index[0].to_pydatetime(),
+            end=bars.index[-1].to_pydatetime(),
+            params=_crypto_config_params(config),
+        )
 
     def _make_gate_broker(
         self,
@@ -2926,6 +3011,14 @@ def _to_risk_positions(
             )
         )
     return tuple(risk_positions)
+
+
+def _crypto_config_params(config: CryptoBacktestConfig) -> dict[str, float]:
+    return {
+        "start_equity": config.start_equity,
+        "risk_pct": config.risk_pct,
+        "max_leverage": config.max_leverage,
+    }
 
 
 def _resolve_crypto_spec(strategies_root: Path, raw: str) -> Path:

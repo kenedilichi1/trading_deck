@@ -1,7 +1,7 @@
 """Backtest use cases: run a spec on stored or given bars, and compare it with the baselines."""
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -287,10 +287,11 @@ def compare_with_baselines(
     *,
     policy: RiskPolicy,
     rate_differential: FloatArray | None = None,
+    on_run: Callable[[BacktestRun], None] | None = None,
 ) -> BaselineComparison:
     """Run each baseline with the run's pair and timeframe on the same bars; the best by net
     P&L is the one to beat. Baselines needing unavailable data are left out. The baselines
-    run under the same risk ceiling as the candidate."""
+    run under the same risk ceiling as the candidate. `on_run` sees each baseline's run."""
     check_risk(config, policy)
     has_rates = rate_differential is not None
     nets: dict[str, float] = {}
@@ -307,6 +308,8 @@ def compare_with_baselines(
             rate_differential=rate_differential,
         )
         nets[baseline.name] = result.result.metrics.net_pnl
+        if on_run is not None:
+            on_run(result)
     best = max(sorted(nets), key=lambda name: nets[name], default=None)
     candidate_net = run.result.metrics.net_pnl
     return BaselineComparison(

@@ -15,6 +15,7 @@ from desk.research.domain.crypto_benchmark import (
     CryptoBenchmarkResult,
     compare_against_benchmark,
     crypto_calmar,
+    crypto_daily_returns,
     crypto_equity_by_utc_date,
     crypto_sharpe,
     run_buy_and_hold_benchmark,
@@ -387,3 +388,15 @@ def test_buy_and_hold_rejects_invalid_or_non_finite_cost_and_equity_params(
     bars = bars_from_ohlc([(50_000.0, 51_000.0, 49_000.0, 50_500.0)], spread=10.0, freq="1D")
     with pytest.raises(ValueError):
         run_buy_and_hold_benchmark(bars, BTCUSDT, **kwargs)  # type: ignore[arg-type]
+
+
+def test_crypto_daily_returns_are_per_utc_day_and_match_the_sharpe() -> None:
+    # 6-hour bars: two closes on 2024-01-01 and two on 01-02; a close at 00:00 ends the day before.
+    equity = _curve([1000, 1010, 1020, 1030, 1040, 1050], step=timedelta(hours=12))
+    returns = crypto_daily_returns(equity)
+    day_ends = crypto_equity_by_utc_date(equity.iloc[1:])["equity"].to_numpy()
+    expected = np.concatenate([[1000.0], day_ends])
+    assert list(returns.to_numpy()) == pytest.approx(list(expected[1:] / expected[:-1] - 1))
+    assert crypto_sharpe(equity) == pytest.approx(
+        returns.mean() / returns.std(ddof=1) * math.sqrt(CRYPTO_DAYS_PER_YEAR)
+    )

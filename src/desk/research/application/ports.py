@@ -4,6 +4,7 @@ from typing import Protocol
 import pandas as pd
 
 from desk.market_data.domain.bar import Timeframe
+from desk.research.domain.trial import Trial
 
 
 class BarReader(Protocol):
@@ -26,3 +27,13 @@ class BarReader(Protocol):
     ) -> set[str]:
         """Where the stored minute bars in [start, end) came from, e.g. {"dukascopy"}."""
         ...
+
+
+class TrialStore(Protocol):
+    """The trial registry: append-only and idempotent (see research.domain.trial)."""
+
+    def record(self, trial: Trial) -> bool:
+        """Store `trial` unless its id is already there. True when it was added."""
+        ...
+
+    def all(self) -> list[Trial]: ...
