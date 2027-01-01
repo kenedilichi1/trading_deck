@@ -19,6 +19,9 @@ import type {
   CryptoLedgerResponse,
   CryptoScorecardResponse,
   CryptoScorecardRow,
+  CryptoShadowResponse,
+  CryptoShadowSignal,
+  CryptoShadowSummary,
   CryptoStatusResponse,
   CryptoValidateJobResult,
 } from "@/types/crypto";
@@ -1361,4 +1364,100 @@ export const cryptoLedger: CryptoLedgerResponse = {
       },
     },
   ],
+};
+
+export const shadowSummary: CryptoShadowSummary = {
+  reasons: [
+    {
+      reason: "fee_gate",
+      label: "Fee gate",
+      blocked: 2,
+      resolved: 2,
+      pending: 0,
+      avg_net_r: -1.5,
+      blocked_winners: 0,
+      blocked_losers: 2,
+      text: "The fee gate blocked 2 signals; 2 resolved, averaging -1.50R net, so blocking them saved you money.",
+    },
+    {
+      reason: "cooldown",
+      label: "Cooldown",
+      blocked: 4,
+      resolved: 3,
+      pending: 1,
+      avg_net_r: 0.8,
+      blocked_winners: 2,
+      blocked_losers: 1,
+      text: "The cooldown blocked 4 signals; 3 resolved, averaging +0.80R net, so blocking them cost you good trades.",
+    },
+  ],
+  strategies: [
+    {
+      desk: "testnet",
+      strategy: "crypto_trend_4h",
+      signals: 5,
+      resolved: 4,
+      pending: 1,
+      expectancy_net_r: -0.25,
+      win_rate: 0.5,
+    },
+    {
+      desk: "testnet",
+      strategy: "crypto_meanrev_4h",
+      signals: 1,
+      resolved: 0,
+      pending: 1,
+      expectancy_net_r: null,
+      win_rate: null,
+    },
+  ],
+  warnings: [],
+};
+
+export function shadowSignal(overrides: Partial<CryptoShadowSignal> = {}): CryptoShadowSignal {
+  return {
+    signal_id: "sh-1",
+    desk: "testnet",
+    bar_time: "2024-01-05T00:00:00Z",
+    journaled_at: "2024-01-05T00:00:05Z",
+    strategy: "crypto_trend_4h",
+    symbol: "BTCUSDT",
+    side: "buy",
+    entry_price: "64000.00",
+    stop_loss: "62500.00",
+    take_profit: "67000.00",
+    reason: "fee_gate",
+    reason_label: "Fee gate",
+    reason_text: "Fees would eat the trade.",
+    status: "resolved",
+    exit_reason: "stop",
+    exit_price: "62500.00",
+    exit_time: "2024-01-05T08:00:00Z",
+    bars_seen: 2,
+    gross_r: -1.0,
+    cost_r: 0.5,
+    net_r: -1.5,
+    ...overrides,
+  };
+}
+
+export const shadowSignals: CryptoShadowResponse = {
+  count: 2,
+  signals: [
+    shadowSignal(),
+    shadowSignal({
+      signal_id: "sh-2",
+      symbol: "ETHUSDT",
+      side: "sell",
+      status: "pending",
+      exit_reason: null,
+      exit_price: null,
+      exit_time: null,
+      gross_r: null,
+      cost_r: null,
+      net_r: null,
+      take_profit: null,
+    }),
+  ],
+  warnings: [],
 };

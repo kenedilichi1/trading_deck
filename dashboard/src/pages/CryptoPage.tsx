@@ -15,6 +15,7 @@ import { CryptoRunStepCard } from "@/features/crypto/components/CryptoRunStepCar
 import { CryptoStatusCard } from "@/features/crypto/components/CryptoStatusCard";
 import { CryptoStrategiesCard } from "@/features/crypto/components/CryptoStrategiesCard";
 import { ScorecardCard } from "@/features/crypto/components/ScorecardCard";
+import { ShadowCard } from "@/features/crypto/components/ShadowCard";
 import { FundingPanel } from "@/features/crypto/components/FundingPanel";
 import { useApi } from "@/hooks/useApi";
 import { SessionNotice, useSession } from "@/providers/session";
@@ -79,6 +80,7 @@ export function CryptoPage() {
       />
 
       <ScorecardCard refreshKey={cycleRefreshKey} />
+      <ShadowCard refreshKey={cycleRefreshKey} />
 
       <Loaded state={statusApi.state}>
         {(status) => {

@@ -109,6 +109,20 @@ describe("CryptoPage", () => {
     expect(autopilot.compareDocumentPosition(scorecard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("shows the blocked-trades card below the strategy scorecard", async () => {
+    mockApi(
+      cryptoRoutes({
+        "GET /api/crypto/scorecard": { body: fx.cryptoScorecard },
+        "GET /api/crypto/shadow/summary": { body: fx.shadowSummary },
+      }),
+    );
+    renderAt(<App />, "/crypto");
+    const shadow = await screen.findByTestId("shadow-card");
+    expect(await within(shadow).findByTestId("shadow-reason-fee_gate")).toBeInTheDocument();
+    const scorecard = await screen.findByTestId("scorecard-card");
+    expect(scorecard.compareDocumentPosition(shadow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("switches funding symbol from BTCUSDT to ETHUSDT", async () => {
     const user = userEvent.setup();
     const calls = mockApi(cryptoRoutes());
