@@ -45,6 +45,7 @@ def run_step_result(
     outcome: str | None = None,
     halted: bool = False,
     kill: bool = False,
+    kill_engage_failed: bool = False,
     halt_reason: str | None = None,
     reasons: list[str] | None = None,
     warming_up: bool = False,
@@ -68,6 +69,7 @@ def run_step_result(
         signal_found=outcome is not None,
         outcome=outcome,
         kill_switch_triggered=kill,
+        kill_engage_failed=kill_engage_failed,
     )
 
 
@@ -115,6 +117,9 @@ class FakeJobs:
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
+
+    def recent(self, limit: int = 50) -> list[Job]:
+        return list(self._jobs.values())[-limit:]
 
     def cancel(self, job_id: str) -> Job | None:
         self.cancelled.append(job_id)

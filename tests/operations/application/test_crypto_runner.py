@@ -58,6 +58,7 @@ def _policy(*, account_mode: Literal["paper", "testnet", "live"] = "testnet") ->
         exposure=CryptoExposure(
             max_open_positions=2,
             max_group_risk_pct=Decimal("2.0"),
+            correlated_groups={"majors": ("BTCUSDT", "ETHUSDT")},
         ),
         kill_switch=CryptoKillSwitch(
             flag_file=Path("runtime/KILL_CRYPTO"),

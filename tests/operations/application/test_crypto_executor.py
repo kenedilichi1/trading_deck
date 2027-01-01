@@ -58,7 +58,7 @@ def _policy(*, account_mode: Literal["paper", "testnet", "live"] = "testnet") ->
         exposure=CryptoExposure(
             max_open_positions=2,
             max_group_risk_pct=Decimal("2.0"),
-            correlated_groups={"majors": ("BTCUSDT", "ETHUSDT")},
+            correlated_groups={"majors": ("BTCUSDT", "ETHUSDT", "BTCUSDT_SPOT")},
         ),
         kill_switch=CryptoKillSwitch(
             flag_file=Path("runtime/KILL_CRYPTO"),
@@ -137,6 +137,8 @@ class FakeCryptoBroker:
         self._emergency_error = emergency_error
         self.placed_requests: list[CryptoOrderRequest] = []
         self.emergency_calls: int = 0
+        self.position_calls: int = 0
+        self.events: list[str] | None = None
 
     @property
     def account_mode(self) -> CryptoAccountMode:
@@ -147,6 +149,7 @@ class FakeCryptoBroker:
 
     def open_positions(self, category: CryptoCategory = "linear") -> tuple[CryptoOpenPosition, ...]:
         del category
+        self.position_calls += 1
         if self.placed_requests:
             if self._positions_error_after_place is not None:
                 raise self._positions_error_after_place
@@ -182,6 +185,8 @@ class FakeCryptoBroker:
     ) -> EmergencyCloseReport:
         del category
         self.emergency_calls += 1
+        if self.events is not None:
+            self.events.append("close")
         if self._emergency_error is not None:
             raise self._emergency_error
         return EmergencyCloseReport(
@@ -921,15 +926,22 @@ def _unknown_executor(
     broker: FakeCryptoBroker,
     journal: FakeJournal,
     kills: list[tuple[str, datetime]],
+    sleeps: list[float] | None = None,
 ) -> CryptoExecutor:
+    def kill(r: str, t: datetime) -> None:
+        kills.append((r, t))
+        if broker.events is not None:
+            broker.events.append("kill")
+
     return CryptoExecutor(
         policy=_policy(),
         broker=broker,
         crypto_kill_check=lambda: False,
         global_kill_check=lambda: False,
-        engage_crypto_kill=lambda r, t: kills.append((r, t)),
+        engage_crypto_kill=kill,
         journal=journal,
         clock=lambda: FIXED_NOW,
+        sleep=(sleeps if sleeps is not None else []).append,
     )
 
 
@@ -985,7 +997,8 @@ def test_unknown_entry_outcome_with_no_fill_is_journaled_and_does_not_kill() -> 
     assert broker.emergency_calls == 0
     assert kills == []
     assert any(r.startswith("entry_outcome_unknown") for r in outcome.reasons)
-    assert any("no fill" in r for r in outcome.reasons)
+    assert any("no fill seen after 3 position checks" in r for r in outcome.reasons)
+    assert not any("confirmed" in r for r in outcome.reasons)
     assert journal.entries[0].outcome == "rejected"
 
 
@@ -1058,9 +1071,196 @@ def test_a_failing_kill_flag_write_still_attempts_the_emergency_close() -> None:
         journal=journal,
         clock=lambda: FIXED_NOW,
     )
-    with pytest.raises(OSError, match="disk full"):
-        executor.execute(_signal(), _book(), client_order_id="cid-flag-fail")
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-flag-fail")
+    assert outcome.outcome == "emergency_closed"
+    assert outcome.kill_switch_triggered is True
+    assert outcome.kill_engage_error is not None and "disk full" in outcome.kill_engage_error
     assert broker.emergency_calls == 1
     assert len(journal.entries) == 1
     assert journal.entries[0].outcome == "emergency_closed"
     assert any("kill flag write failed" in r for r in journal.entries[0].reasons)
+
+
+# ---- re-checks, shorts, flips, partial fills, ordering (risk-officer follow-ups) ----
+
+
+def _btc_short(qty: str) -> CryptoOpenPosition:
+    return CryptoOpenPosition(
+        symbol="BTCUSDT",
+        side=Side.SELL,
+        qty=Decimal(qty),
+        avg_price=Decimal("60000"),
+        stop_loss=None,
+        unrealised_pnl=Decimal(0),
+    )
+
+
+def test_a_fill_that_shows_up_on_a_later_recheck_kills_and_closes() -> None:
+    journal = FakeJournal()
+    kills: list[tuple[str, datetime]] = []
+    sleeps: list[float] = []
+
+    class _Late(FakeCryptoBroker):
+        def open_positions(
+            self, category: CryptoCategory = "linear"
+        ) -> tuple[CryptoOpenPosition, ...]:
+            self.position_calls += 1
+            # call 1 = the pre-order snapshot, calls 2 and 3 see nothing, call 4 sees the fill
+            return (_btc_long("0.01"),) if self.position_calls >= 4 else ()
+
+    broker = _Late(place_error=CryptoOrderOutcomeUnknownError("504"))
+    outcome = _unknown_executor(broker, journal, kills, sleeps).execute(
+        _signal(), _book(), client_order_id="cid-late"
+    )
+    assert outcome.outcome == "emergency_closed"
+    assert broker.emergency_calls == 1 and len(kills) == 1
+    assert len(sleeps) == 2  # it waited between the checks it made
+
+
+def test_the_no_fill_verdict_needs_every_recheck_and_waits_between_them() -> None:
+    journal = FakeJournal()
+    sleeps: list[float] = []
+    broker = FakeCryptoBroker(place_error=CryptoOrderOutcomeUnknownError("timeout"))
+    outcome = _unknown_executor(broker, journal, [], sleeps).execute(
+        _signal(), _book(), client_order_id="cid-n"
+    )
+    assert outcome.outcome == "rejected"
+    assert broker.position_calls == 1 + 3  # the pre-order snapshot plus three checks
+    assert len(sleeps) == 2 and all(x > 0 for x in sleeps)
+
+
+def test_a_short_entry_with_an_unknown_outcome_and_a_fill_kills_and_closes() -> None:
+    kills: list[tuple[str, datetime]] = []
+    broker = FakeCryptoBroker(
+        place_error=CryptoOrderOutcomeUnknownError("timeout"),
+        positions_after_failed_place=(_btc_short("0.01"),),
+    )
+    signal = _signal(
+        side=Side.SELL,
+        entry_price=Decimal("60000"),
+        stop_loss=Decimal("61000"),
+        take_profit=Decimal("58000"),
+    )
+    outcome = _unknown_executor(broker, FakeJournal(), kills).execute(
+        signal, _book(), client_order_id="cid-short"
+    )
+    assert outcome.outcome == "emergency_closed"
+    assert broker.emergency_calls == 1 and len(kills) == 1
+
+
+def test_a_flip_with_an_unknown_outcome_kills_and_closes() -> None:
+    kills: list[tuple[str, datetime]] = []
+    broker = FakeCryptoBroker(
+        place_error=CryptoOrderOutcomeUnknownError("timeout"),
+        positions=(_btc_long("0.01", "59000"),),
+        positions_after_failed_place=(_btc_short("0.02"),),
+    )
+    signal = _signal(
+        side=Side.SELL,
+        entry_price=Decimal("60000"),
+        stop_loss=Decimal("61000"),
+        take_profit=Decimal("58000"),
+    )
+    outcome = _unknown_executor(broker, FakeJournal(), kills).execute(
+        signal, _book(), client_order_id="cid-flip"
+    )
+    assert outcome.outcome == "emergency_closed"
+    assert broker.emergency_calls == 1
+
+
+def test_a_partial_fill_with_an_unknown_outcome_kills_and_closes() -> None:
+    kills: list[tuple[str, datetime]] = []
+    broker = FakeCryptoBroker(
+        place_error=CryptoOrderOutcomeUnknownError("timeout"),
+        positions=(_btc_long("0.01", "59000"),),
+        positions_after_failed_place=(_btc_long("0.012", "59000"),),  # grew by a part of the order
+    )
+    outcome = _unknown_executor(broker, FakeJournal(), kills).execute(
+        _signal(), _book(), client_order_id="cid-part"
+    )
+    assert outcome.outcome == "emergency_closed"
+
+
+def test_the_kill_is_engaged_before_the_close_in_every_emergency_path() -> None:
+    for error in (
+        CryptoOrderOutcomeUnknownError("timeout"),
+        CryptoUnprotectedPositionError("no stop"),
+    ):
+        events: list[str] = []
+        broker = FakeCryptoBroker(
+            place_error=error, positions_after_failed_place=(_btc_long("0.01"),)
+        )
+        broker.events = events
+        _unknown_executor(broker, FakeJournal(), []).execute(
+            _signal(), _book(), client_order_id="cid-order"
+        )
+        assert events == ["kill", "close"]
+
+
+def test_an_unverified_stop_rollback_resolves_to_kill_when_the_position_did_not_return() -> None:
+    # the broker raised unknown after a confirmed fill (stop failed, rollback looked fine)
+    kills: list[tuple[str, datetime]] = []
+    broker = FakeCryptoBroker(
+        place_error=CryptoOrderOutcomeUnknownError("entry order_id=111 ... rollback=succeeded"),
+        positions_after_failed_place=(_btc_long("0.01"),),  # the close did not take
+    )
+    outcome = _unknown_executor(broker, FakeJournal(), kills).execute(
+        _signal(), _book(), client_order_id="cid-h1"
+    )
+    assert outcome.outcome == "emergency_closed" and len(kills) == 1
+
+
+def test_the_pre_order_position_query_never_blocks_a_dry_run() -> None:
+    journal = FakeJournal()
+    broker = FakeCryptoBroker(dry_run=True, positions_error=RuntimeError("positions down"))
+    outcome = _unknown_executor(broker, journal, []).execute(
+        _signal(), _book(), client_order_id="cid-dry2"
+    )
+    assert outcome.outcome == "dry_run"
+    assert broker.position_calls >= 1  # the snapshot was attempted
+    assert broker.emergency_calls == 0
+
+
+def test_a_failed_kill_write_is_reported_on_the_outcome_for_the_caller_to_alert() -> None:
+    broker = FakeCryptoBroker(place_error=CryptoUnprotectedPositionError("no stop"))
+
+    def boom(_r: str, _t: datetime) -> None:
+        raise OSError("disk full")
+
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=broker,
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=boom,
+        journal=FakeJournal(),
+        clock=lambda: FIXED_NOW,
+    )
+    outcome = executor.execute(_signal(), _book(), client_order_id="cid-alert")
+    assert outcome.outcome == "emergency_closed"
+    assert outcome.kill_switch_triggered is True
+    assert outcome.kill_engage_error == "OSError: disk full"
+    assert broker.emergency_calls == 1
+
+
+def test_a_failed_kill_write_on_a_drawdown_breach_still_journals_the_rejection() -> None:
+    journal = FakeJournal()
+
+    def boom(_r: str, _t: datetime) -> None:
+        raise OSError("disk full")
+
+    executor = CryptoExecutor(
+        policy=_policy(),
+        broker=FakeCryptoBroker(),
+        crypto_kill_check=lambda: False,
+        global_kill_check=lambda: False,
+        engage_crypto_kill=boom,
+        journal=journal,
+        clock=lambda: FIXED_NOW,
+    )
+    outcome = executor.execute(
+        _signal(), _book(equity=Decimal("8900")), client_order_id="cid-dd-fail"
+    )
+    assert outcome.outcome == "rejected" and outcome.kill_switch_triggered is True
+    assert outcome.kill_engage_error == "OSError: disk full"
+    assert len(journal.entries) == 1

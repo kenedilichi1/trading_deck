@@ -28,6 +28,7 @@ from desk.entrypoints.api.jobs.models import (
     Job,
     JobRequest,
 )
+from desk.entrypoints.runners.network import ExchangeUnreachable
 from desk.operations.application.ports import Notifier
 from desk.operations.domain.crypto_autopilot import (
     DESK_TITLES,
@@ -91,6 +92,7 @@ class AutopilotJobs(Protocol):
     def submit(self, request: JobRequest) -> Job: ...
     def get(self, job_id: str) -> Job | None: ...
     def cancel(self, job_id: str) -> Job | None: ...
+    def recent(self, limit: int = 50) -> list[Job]: ...
 
 
 class CryptoAutopilot:
@@ -156,7 +158,9 @@ class CryptoAutopilot:
         self._halt_reason: str | None = None
         self._last_error: str | None = None
         self._last_stop_check: datetime | None = None
+        self._last_stop_check_ok = True
         self._stop_check_failures = 0
+        self._stop_degraded_since: datetime | None = None
 
     # --- the API used by the routes -----------------------------------------------------------
 
@@ -386,7 +390,8 @@ class CryptoAutopilot:
         if reason is not None:
             self._halt(reason)
             return None
-        if not self._positions_protected():
+        stops = self._positions_protected()
+        if stops == "halt":
             return None
         with self._lock:
             if self._state not in _ACTIVE:  # stopped or halted while the guards ran
@@ -396,6 +401,8 @@ class CryptoAutopilot:
             last_bar = dict(self._last_bar)
         now = self._clock()
         buffer = config.bar_close_buffer_seconds
+        if stops == "skip":  # the stops could not be verified: no lane trades this tick
+            return self._schedule_next(now, lanes, buffer)
         due = due_lanes(now, lanes, last_bar, buffer_seconds=buffer)
         if due:
             results: list[LaneResult] = []
@@ -413,50 +420,121 @@ class CryptoAutopilot:
                 return None
         return self._schedule_next(now, lanes, buffer)
 
-    def _positions_protected(self) -> bool:
-        """Testnet desk: at most once per STOP_CHECK_INTERVAL_SECONDS, check that every open
-        position on the account (covered by a lane or not) has a stop on its losing side. A
-        missing stop engages the crypto kill switch and halts. A failed query never kills: it
-        counts as a failed check and repeated failures halt the autopilot. False: not active."""
-        if self._desk != "testnet" or self._stop_check is None:
+    def _crypto_job_busy(self) -> bool:
+        """A crypto run step is queued or running (it may sit between an entry and its stop).
+        Fail closed for the check's purposes: a queue that cannot be read counts as busy."""
+        try:
+            return any(
+                j.kind == "crypto_run_step" and j.status in ("queued", "running")
+                for j in self._jobs.recent(200)
+            )
+        except Exception:
             return True
+
+    def _positions_protected(self) -> Literal["ok", "skip", "halt"]:
+        """Testnet desk: at most once per STOP_CHECK_INTERVAL_SECONDS, check that every open
+        position on the account (covered by a lane or not) has a stop on its losing side.
+        - a missing stop engages the crypto kill switch and halts ("halt");
+        - a check that failed (or whose answer is still the last failure) skips the lanes for
+          the tick ("skip"): transport failures count as a network outage (degraded mode, with
+          the same backstop as the lanes), other failures count toward the error limit;
+        - while a crypto run step is queued or running the check is skipped and not counted,
+          because a position may sit between its entry and its stop;
+        - otherwise "ok"."""
+        if self._desk != "testnet" or self._stop_check is None:
+            return "ok"
         now = self._clock()
         with self._lock:
             last = self._last_stop_check
             if last is not None and (now - last).total_seconds() < STOP_CHECK_INTERVAL_SECONDS:
-                return True
-            self._last_stop_check = now
+                return "ok" if self._last_stop_check_ok else "skip"
             limit = self._config.max_consecutive_errors
+        if self._crypto_job_busy():
+            return "ok" if self._last_stop_check_ok else "skip"
+        with self._lock:
+            self._last_stop_check = now
         try:
             missing = self._stop_check()
         except Exception as exc:
+            return self._stop_check_failed(exc, now, limit)
+        if missing and self._crypto_job_busy():  # a run step began while the query ran
             with self._lock:
-                self._stop_check_failures += 1
-                failures = self._stop_check_failures
-                self._last_error = f"position stop check failed: {exc}"
-            if failures >= limit:
-                self._halt(
-                    f"{failures} position stop checks in a row failed ({exc}). "
-                    "Check the exchange connection, then start again."
-                )
-                return False
-            return True
-        with self._lock:
-            self._stop_check_failures = 0
+                self._last_stop_check = None  # look again at the next tick
+            return "ok"
+        recovered = self._stop_check_succeeded(now)
+        if recovered is not None:
+            self._announce(recovered)
         if not missing:
-            return True
+            return "ok"
         reason = (
             f"position_stop_missing: {', '.join(missing)} has no stop-loss on its losing side; "
             "use Safety → Flatten, then Resume Crypto"
         )
+        engage_error: str | None = None
         try:
             if self._engage_kill is not None:
                 self._engage_kill(reason, now)
-        except Exception:
+        except Exception as exc:
             log.exception("could not engage the crypto kill switch")
-        finally:
+            engage_error = f"{type(exc).__name__}: {exc}"
+        if engage_error is None:
             self._halt(f"{reason}. The crypto kill switch was engaged.")
-        return False
+        else:
+            self._halt(f"{reason}. The crypto kill switch could not be engaged ({engage_error}).")
+        return "halt"
+
+    def _stop_check_succeeded(self, now: datetime) -> str | None:
+        with self._lock:
+            self._last_stop_check_ok = True
+            self._stop_check_failures = 0
+            since = self._stop_degraded_since
+            if since is None:
+                return None
+            self._stop_degraded_since = None
+            self._network_failures = 0
+            self._degraded_since = None
+            minutes = int((now - since).total_seconds() // 60)
+        return f"{DESK_TITLES[self._desk]}: connection back after {minutes} min"
+
+    def _stop_check_failed(
+        self, exc: Exception, now: datetime, limit: int
+    ) -> Literal["ok", "skip", "halt"]:
+        outage_note: str | None = None
+        halt: str | None = None
+        with self._lock:
+            self._last_stop_check_ok = False
+            if isinstance(exc, ExchangeUnreachable):
+                self._network_failures += 1
+                if self._stop_degraded_since is None:
+                    self._stop_degraded_since = now
+                    self._degraded_since = self._degraded_since or now
+                    outage_note = (
+                        f"{DESK_TITLES[self._desk]}: Gate.io unreachable since {now:%H:%M} UTC; "
+                        "positions' stops cannot be checked, lanes paused, retrying"
+                    )
+                self._last_error = NETWORK_DOWN_MESSAGE
+                if now - self._stop_degraded_since > MAX_NETWORK_OUTAGE:
+                    hours = MAX_NETWORK_OUTAGE.total_seconds() / 3600
+                    halt = (
+                        f"The exchange has been unreachable for more than {hours:g} hours "
+                        f"(since {self._stop_degraded_since:%Y-%m-%d %H:%M} UTC), so the open "
+                        "positions' stops could not be checked. Existing positions keep their "
+                        "exchange stops. Check the network and the positions, then start again."
+                    )
+            else:
+                self._stop_check_failures += 1
+                self._last_error = f"position stop check failed: {exc}"
+                if self._stop_check_failures >= limit:
+                    halt = (
+                        f"{self._stop_check_failures} position stop checks in a row failed "
+                        f"({exc}). Check the exchange connection, then start again."
+                    )
+        if outage_note is not None:
+            self._announce(outage_note)
+        if halt is not None:
+            self._halt(halt)
+            return "halt"
+        return "skip"
 
     def _schedule_next(self, now: datetime, lanes: tuple[AutopilotLane, ...], buffer: int) -> float:
         upcoming = next_bar_close_utc(now, {lane.timeframe for lane in lanes}, buffer)
@@ -559,7 +637,13 @@ class CryptoAutopilot:
             )
             shown_bar = result.last_closed_bar_time or shown_bar
             detail = result.halt_reason or "the run step reported a halt"
-            if result.kill_switch_triggered:
+            if result.kill_engage_failed:
+                halt = (
+                    f"{lane.spec} {lane.symbol} needed the kill switch ({detail}) but it could "
+                    "not be engaged: the flag file was not written. Check the open positions "
+                    "and use Safety → Flatten now."
+                )
+            elif result.kill_switch_triggered:
                 halt = (
                     f"{lane.spec} {lane.symbol} engaged the kill switch: {detail}. "
                     f"Use {CRYPTO_RESUME_HINT}."

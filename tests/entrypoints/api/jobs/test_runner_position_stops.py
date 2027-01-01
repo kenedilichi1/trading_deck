@@ -111,3 +111,30 @@ def test_engaging_writes_the_flag_scrubs_secrets_and_alerts_once(tmp_path: Path)
     assert len(alerts.messages) == 1 and "SOLUSDT" in alerts.messages[0]
     runner.engage_crypto_kill_switch("again", NOW)  # already engaged: no second alert
     assert len(alerts.messages) == 1
+
+
+def test_a_transport_failure_of_the_query_is_an_unreachable_exchange(tmp_path: Path) -> None:
+    from desk.entrypoints.runners.network import ExchangeUnreachable
+    from desk.trading.infrastructure.gateio_broker import GateTransportError
+
+    def down(method: str, url: str, headers: dict[str, str], data: Any) -> Any:
+        raise GateTransportError("Gate.io HTTP 503 SECRETVALUE")
+
+    with pytest.raises(ExchangeUnreachable) as exc_info:
+        _runner(tmp_path, down).open_positions_missing_stop()
+    assert "SECRETVALUE" not in str(exc_info.value)
+
+
+def test_a_failed_flag_write_alerts_that_the_switch_is_not_engaged_and_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cannot_write(path: Path, reason: str, now: datetime) -> bool:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("desk.entrypoints.api.jobs.runner.write_flag", cannot_write)
+    alerts = _Alerts()
+    runner = _runner(tmp_path, _http(set()), notifier=alerts)
+    with pytest.raises(OSError):
+        runner.engage_crypto_kill_switch("position_stop_missing: SOLUSDT", NOW)
+    assert len(alerts.messages) == 1
+    assert "could not be engaged" in alerts.messages[0] and "SOLUSDT" in alerts.messages[0]

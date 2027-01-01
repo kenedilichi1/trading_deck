@@ -9,6 +9,7 @@ Safety invariants:
 - Every decision (filled, dry_run, rejected, emergency_closed) is journaled (Rule 10).
 """
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -107,6 +108,9 @@ class CryptoExecutionOutcome(Record):
     order_result: CryptoOrderResult | None = None
     emergency_report: EmergencyCloseReport | None = None
     kill_switch_triggered: bool = False
+    # Set when engaging the kill switch raised (the close was still attempted). The caller must
+    # alert the owner and halt at once: the switch is NOT engaged.
+    kill_engage_error: str | None = None
 
 
 class CryptoExecutor:
@@ -124,7 +128,15 @@ class CryptoExecutor:
         clock: Callable[[], datetime] = _default_utc_now,
         stop_tolerance_pct: Decimal = Decimal("0.5"),
         strategy_open_risk_usdt: Decimal | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        unknown_recheck_attempts: int = 3,
+        unknown_recheck_interval_seconds: float = 2.0,
     ) -> None:
+        if unknown_recheck_attempts < 1:
+            raise ValueError("unknown_recheck_attempts must be >= 1")
+        self._sleep = sleep
+        self._recheck_attempts = unknown_recheck_attempts
+        self._recheck_interval = unknown_recheck_interval_seconds
         if not stop_tolerance_pct.is_finite() or stop_tolerance_pct < Decimal(0):
             raise ValueError(
                 f"stop_tolerance_pct must be finite and >= 0, got {stop_tolerance_pct}"
@@ -230,13 +242,9 @@ class CryptoExecutor:
         full_reason: str,
         order_result: CryptoOrderResult | None,
     ) -> CryptoExecutionOutcome:
-        # The close is always attempted, even when writing the kill flag fails; the flag error
-        # is journaled and re-raised afterwards so it is never silent.
-        flag_error: Exception | None = None
-        try:
-            self._engage_crypto_kill(full_reason, now)
-        except Exception as flag_exc:
-            flag_error = flag_exc
+        # The close is always attempted, even when writing the kill flag fails; the failure is
+        # reported on the outcome (and journaled) so the caller alerts and halts at once.
+        flag_error = self._try_engage(full_reason, now)
         try:
             report = self._broker.emergency_cancel_and_close_all()
         except Exception as emg_exc:
@@ -247,7 +255,13 @@ class CryptoExecutor:
             )
         if flag_error is not None:
             report = report.model_copy(
-                update={"errors": (*report.errors, f"kill flag write failed: {flag_error}")}
+                update={
+                    "errors": (
+                        *report.errors,
+                        f"kill flag write failed ({flag_error}): the crypto kill switch is "
+                        "NOT engaged",
+                    )
+                }
             )
         emg_reasons: tuple[str, ...] = (full_reason, *report.errors)
         self._record_decision(
@@ -267,10 +281,17 @@ class CryptoExecutor:
             order_result=order_result,
             emergency_report=report,
             kill_switch_triggered=True,
+            kill_engage_error=flag_error,
         )
-        if flag_error is not None:
-            raise flag_error
         return result
+
+    def _try_engage(self, reason: str, now: datetime) -> str | None:
+        """Engage the crypto kill switch; the error text when that raised (never propagates)."""
+        try:
+            self._engage_crypto_kill(reason, now)
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return None
 
     def _net_position_qty(self, signal: CryptoSignal) -> Decimal | None:
         """Signed open quantity on the signal's symbol, or None when it cannot be read."""
@@ -293,27 +314,35 @@ class CryptoExecutor:
         """An entry order's fate is unknown: check the exchange, and fail closed unless it is
         confirmed that nothing filled."""
         prefix = f"entry_outcome_unknown: {cause}"
-        try:
-            after: Decimal | None = _net_qty(self._broker.open_positions(), signal.symbol)
-        except Exception as exc:
-            return self._emergency_close(
-                now=now,
-                signal=signal,
-                client_order_id=client_order_id,
-                qty=qty,
-                full_reason=f"{prefix}; position query failed: {exc}",
-                order_result=None,
-            )
-        if after != Decimal(0) if before is None else after != before:
-            return self._emergency_close(
-                now=now,
-                signal=signal,
-                client_order_id=client_order_id,
-                qty=qty,
-                full_reason=f"{prefix}; a position appeared or changed (possible unprotected fill)",
-                order_result=None,
-            )
-        reasons = (f"{prefix}; confirmed no fill on the exchange",)
+        checks = self._recheck_attempts
+        for attempt in range(checks):
+            try:
+                after = _net_qty(self._broker.open_positions(), signal.symbol)
+            except Exception as exc:
+                return self._emergency_close(
+                    now=now,
+                    signal=signal,
+                    client_order_id=client_order_id,
+                    qty=qty,
+                    full_reason=f"{prefix}; position query failed: {exc}",
+                    order_result=None,
+                )
+            changed = after != Decimal(0) if before is None else after != before
+            if changed:
+                return self._emergency_close(
+                    now=now,
+                    signal=signal,
+                    client_order_id=client_order_id,
+                    qty=qty,
+                    full_reason=(
+                        f"{prefix}; a position appeared or changed (possible unprotected fill)"
+                    ),
+                    order_result=None,
+                )
+            if attempt < checks - 1:
+                self._sleep(self._recheck_interval)
+        # Positions can lag an accepted order, so this is "not seen", never "proven".
+        reasons = (f"{prefix}; no fill seen after {checks} position checks",)
         self._record_decision(
             now=now,
             signal=signal,
@@ -357,8 +386,9 @@ class CryptoExecutor:
             strategy_open_risk_usdt=self._strategy_open_risk_usdt,
         )
 
+        dd_kill_error: str | None = None
         if verdict.triggers_kill_switch:
-            self._engage_crypto_kill("crypto max drawdown breached", now)
+            dd_kill_error = self._try_engage("crypto max drawdown breached", now)
 
         if not verdict.approved:
             self._record_decision(
@@ -376,6 +406,7 @@ class CryptoExecutor:
                 qty=Decimal(0),
                 reasons=verdict.reasons,
                 kill_switch_triggered=verdict.triggers_kill_switch,
+                kill_engage_error=dd_kill_error,
             )
 
         before = self._net_position_qty(signal)

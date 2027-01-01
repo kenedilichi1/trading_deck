@@ -57,7 +57,7 @@ from desk.entrypoints.runners.crypto_pauses import StrategyPauseService
 from desk.entrypoints.runners.data import fetch_history, import_csv_history, rebuild_history
 from desk.entrypoints.runners.env import read_dotenv, scrub_credentials
 from desk.entrypoints.runners.intelligence import default_intelligence_feeds
-from desk.entrypoints.runners.network import is_network_error
+from desk.entrypoints.runners.network import ExchangeUnreachable, is_network_error
 from desk.entrypoints.runners.progress import Cancelled, NetworkRunFailed, Reporter, RunFailed
 from desk.entrypoints.runners.replay import ReplayRunner
 from desk.entrypoints.runners.research import (
@@ -153,6 +153,7 @@ from desk.trading.infrastructure.gateio_broker import (
     GateBroker,
     GateBrokerError,
     GateCredentials,
+    GateTransportError,
 )
 from desk.trading.infrastructure.spot_paper_broker import (
     SpotPaperBroker,
@@ -805,6 +806,8 @@ class DeskJobRunner:
             raise RuntimeError("The position stop check refuses live mode")
         try:
             return positions_missing_stop(broker.open_positions("linear"))
+        except GateTransportError as exc:
+            raise ExchangeUnreachable(scrub_credentials(str(exc), api_secret, api_key)) from exc
         except GateBrokerError as exc:
             raise GateBrokerError(scrub_credentials(str(exc), api_secret, api_key)) from exc
 
@@ -818,8 +821,25 @@ class DeskJobRunner:
         self, reason: str, when: datetime, api_secret: str, api_key: str
     ) -> None:
         clean = scrub_credentials(reason, api_secret, api_key)
-        if write_flag(self._crypto_flag, clean, when):  # False: it was already engaged
+        try:
+            written = write_flag(self._crypto_flag, clean, when)
+        except Exception as exc:
+            self._announce_kill_failed(clean, scrub_credentials(str(exc), api_secret, api_key))
+            raise
+        if written:  # False: it was already engaged
             self._announce_kill(clean)
+
+    def _announce_kill_failed(self, reason: str, error: str) -> None:
+        """Tell the owner the kill switch was needed but could NOT be engaged."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.notify(
+                f"The crypto kill switch could not be engaged ({error}); it was needed: "
+                f"{reason}. Check the open positions and use Safety → Flatten now."
+            )
+        except Exception:
+            log.exception("could not send the owner alert")
 
     def _announce_kill(self, reason: str) -> None:
         """Tell the owner the desk engaged the crypto kill switch. Never affects the run."""
@@ -1825,6 +1845,9 @@ class DeskJobRunner:
                 reasons=reasons,
                 kill_switch_triggered=(
                     exec_outcome.kill_switch_triggered if exec_outcome is not None else False
+                ),
+                kill_engage_failed=(
+                    exec_outcome is not None and exec_outcome.kill_engage_error is not None
                 ),
             ),
             None,

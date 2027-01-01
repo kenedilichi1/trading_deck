@@ -461,6 +461,9 @@ class CryptoRunStepResult(BaseModel):
     client_order_id: str | None = None
     reasons: list[str] = Field(default_factory=list)
     kill_switch_triggered: bool = False
+    # True when engaging the kill switch failed (the flag could not be written): the switch is
+    # NOT engaged, so the autopilot halts at once and the owner is alerted.
+    kill_engage_failed: bool = False
 
 
 class CryptoValidateJobResult(BaseModel):

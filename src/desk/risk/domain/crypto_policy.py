@@ -208,6 +208,19 @@ class CryptoRiskPolicy(Record):
             raise ValueError(f"unknown or non-crypto pairs in allowed_pairs: {unknown}")
         return self
 
+    @model_validator(mode="after")
+    def _every_pair_is_in_a_correlated_group(self) -> Self:
+        """The group risk cap only counts grouped symbols, so an ungrouped pair would escape
+        the cap that bounds total open risk."""
+        grouped = {s for members in self.exposure.correlated_groups.values() for s in members}
+        ungrouped = sorted(set(self.allowed_pairs) - grouped)
+        if ungrouped:
+            raise ValueError(
+                f"allowed_pairs not in any correlated_groups entry (the group risk cap would "
+                f"not bound them): {ungrouped}"
+            )
+        return self
+
 
 class CryptoOpenPosition(Record):
     symbol: str

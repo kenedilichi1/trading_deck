@@ -136,6 +136,7 @@ def test_allowed_pairs_rejects_fx_unknown_and_empty(pairs: list[str]) -> None:
 def test_allowed_pairs_accepts_all_known_crypto_instruments() -> None:
     raw = valid_raw_policy()
     raw["allowed_pairs"] = sorted(CRYPTO_INSTRUMENTS)
+    raw["exposure"]["correlated_groups"] = {"all": sorted(CRYPTO_INSTRUMENTS)}
     policy = CryptoRiskPolicy.model_validate(raw)
     assert set(policy.allowed_pairs) == set(CRYPTO_INSTRUMENTS)
 
@@ -1248,3 +1249,28 @@ def test_total_open_risk_never_exceeds_the_group_cap_when_filling_six_slots() ->
         held += _held((sym,), "50")
     total = sum((p.risk_amount for p in held), Decimal(0))
     assert total <= Decimal("300")
+
+
+# ---- every allowed pair is in a correlated group (the group cap bounds total open risk) ----
+
+
+def test_an_allowed_pair_outside_every_correlated_group_is_rejected() -> None:
+    raw = valid_raw_policy()
+    raw["allowed_pairs"] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]  # SOLUSDT is in no group
+    with pytest.raises(ValidationError, match="SOLUSDT"):
+        CryptoRiskPolicy.model_validate(raw)
+
+
+def test_a_policy_with_no_groups_at_all_is_rejected() -> None:
+    raw = valid_raw_policy()
+    raw["exposure"]["correlated_groups"] = {}
+    with pytest.raises(ValidationError, match="correlated"):
+        CryptoRiskPolicy.model_validate(raw)
+
+
+def test_the_committed_config_still_loads() -> None:
+    from desk.risk.infrastructure.crypto_policy_file import load_crypto_risk_policy
+
+    policy = load_crypto_risk_policy()
+    grouped = {s for g in policy.exposure.correlated_groups.values() for s in g}
+    assert set(policy.allowed_pairs) <= grouped

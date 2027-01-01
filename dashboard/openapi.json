@@ -3592,6 +3592,11 @@
             "title": "Halted",
             "type": "boolean"
           },
+          "kill_engage_failed": {
+            "default": false,
+            "title": "Kill Engage Failed",
+            "type": "boolean"
+          },
           "kill_switch_triggered": {
             "default": false,
             "title": "Kill Switch Triggered",
