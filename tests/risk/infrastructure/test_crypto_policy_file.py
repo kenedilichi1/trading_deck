@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -35,9 +36,12 @@ def test_committed_crypto_policy_loads_in_testnet_mode() -> None:
         "SOLUSDT_SPOT",
     )
     assert set(policy.allowed_pairs) <= set(CRYPTO_INSTRUMENTS)
+    # The owner tunes the numbers (e.g. the testnet capital cap); the committed file must stay a
+    # valid, non-live policy with micro mode defined, whatever values the owner picks.
     assert policy.micro_mode.enabled is True
-    assert policy.micro_mode.capital_cap_usdt == Decimal("20")
-    assert policy.micro_mode.equity_threshold_usdt == Decimal("100")
+    assert policy.micro_mode.capital_cap_usdt is not None
+    assert policy.micro_mode.capital_cap_usdt > 0
+    assert policy.micro_mode.equity_threshold_usdt > 0
     assert policy.kill_switch.flag_file == Path("runtime/KILL_CRYPTO")
     assert policy.kill_switch.global_flag_file == Path("runtime/KILL")
 
@@ -175,9 +179,17 @@ def test_unreadable_global_flag_location_counts_as_engaged(tmp_path: Path) -> No
         locked.chmod(0o700)
 
 
+def _without_block(text: str, key: str) -> str:
+    """The policy text with one top-level block (the key line and its indented lines) removed."""
+    return re.sub(rf"(?m)^{key}:.*\n(?:[ \t]+.*\n|[ \t]*\n)*", "", text)
+
+
 def test_reality_view_is_optional_in_the_file(tmp_path: Path) -> None:
-    assert "reality_view" not in committed_text()
-    assert load_crypto_risk_policy().reality_view.capital_usdt == Decimal("20")
-    text = committed_text() + "\nreality_view:\n  capital_usdt: 30\n"
+    without = _without_block(committed_text(), "reality_view")
+    assert "reality_view" not in without
+    assert load_crypto_risk_policy(
+        write_policy(tmp_path, without)
+    ).reality_view.capital_usdt == Decimal("20")
+    text = without + "\nreality_view:\n  capital_usdt: 30\n"
     policy = load_crypto_risk_policy(write_policy(tmp_path, text))
     assert policy.reality_view.capital_usdt == Decimal("30")

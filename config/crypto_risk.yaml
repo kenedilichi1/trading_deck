@@ -27,8 +27,8 @@ loss_limits:
   max_drawdown_pct: 15.0       # from equity peak; triggers the crypto kill switch
 
 exposure:
-  max_open_positions: 2        # max concurrent crypto positions
-  max_group_risk_pct: 1.5      # combined open risk across any correlated group
+  max_open_positions: 2        # max concurrent crypto positions (the policy code caps this at 2)
+  max_group_risk_pct: 3.0      # combined open risk across any correlated group (was 1.5; owner, 2027-01-01)
   correlated_groups:
     btc_eth_sol:
       - BTCUSDT
@@ -41,7 +41,7 @@ exposure:
 micro_mode:
   enabled: true
   equity_threshold_usdt: 100
-  capital_cap_usdt: 20
+  capital_cap_usdt: 1000       # testnet research book (was 20; owner, 2027-01-01). Above the 100 threshold, so micro mode is off; the $20 reality view still models it
   base_risk_pct: 1.5
   max_risk_pct: 3.0
   daily_loss_pct: 6.0
@@ -51,6 +51,12 @@ micro_mode:
   anti_martingale_dd_pct: 10.0
   min_fee_multiple: 8
   min_reward_risk: 1.5
+
+research_gate:                 # testnet/paper only; live always uses micro_mode.min_fee_multiple (owner, 2027-01-01)
+  min_fee_multiple: 3
+
+reality_view:                  # promotion to live is judged as if traded on this capital
+  capital_usdt: 20
 
 kill_switch:
   flag_file: runtime/KILL_CRYPTO   # halts crypto only

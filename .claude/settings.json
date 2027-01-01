@@ -8,7 +8,14 @@
       "Bash(*desk kill --clear*)",
       "Bash(*kill*--clear*)",
       "Bash(*rm *runtime/KILL*)",
-      "Bash(*kill-switch/clear*)"
+      "Bash(*kill-switch/clear*)",
+      "Edit(**/config/crypto_risk.yaml)",
+      "Write(**/config/crypto_risk.yaml)",
+      "Edit(**/runtime/KILL_CRYPTO)",
+      "Write(**/runtime/KILL_CRYPTO)",
+      "Edit(**/runtime/crypto_strategy_pauses.json)",
+      "Write(**/runtime/crypto_strategy_pauses.json)",
+      "Bash(*strategies/*/resume*)"
     ]
   }
 }

@@ -37,7 +37,10 @@ from desk.risk.domain.crypto_policy import (
     CryptoPerTrade,
     CryptoRiskPolicy,
 )
-from desk.risk.infrastructure.crypto_policy_file import CryptoRiskPolicyError
+from desk.risk.infrastructure.crypto_policy_file import (
+    CryptoRiskPolicyError,
+    load_crypto_risk_policy,
+)
 from desk.shared.domain.primitives import Side
 from desk.trading.infrastructure.gateio_broker import (
     GateBroker,
@@ -4267,14 +4270,16 @@ def test_crypto_status_exposes_micro_mode_policy_summary(tmp_path: Path) -> None
     resp = client.get("/api/crypto/status")
     assert resp.status_code == 200
     pol = resp.json()["policy"]
-    assert pol["micro_mode_enabled"] is True
-    assert pol["micro_equity_threshold_usdt"] == 100.0
-    assert pol["micro_capital_cap_usdt"] == 20.0
-    assert pol["micro_base_risk_pct"] == 1.5
-    assert pol["micro_max_risk_pct"] == 3.0
-    assert pol["micro_daily_loss_pct"] == 6.0
-    assert pol["micro_weekly_loss_pct"] == 12.0
-    assert pol["micro_max_drawdown_pct"] == 30.0
+    # The summary mirrors whatever the committed policy says (the owner tunes the numbers).
+    micro = load_crypto_risk_policy().micro_mode
+    assert pol["micro_mode_enabled"] is micro.enabled
+    assert pol["micro_equity_threshold_usdt"] == float(micro.equity_threshold_usdt)
+    assert pol["micro_capital_cap_usdt"] == float(micro.capital_cap_usdt or 0)
+    assert pol["micro_base_risk_pct"] == float(micro.base_risk_pct)
+    assert pol["micro_max_risk_pct"] == float(micro.max_risk_pct)
+    assert pol["micro_daily_loss_pct"] == float(micro.daily_loss_pct)
+    assert pol["micro_weekly_loss_pct"] == float(micro.weekly_loss_pct)
+    assert pol["micro_max_drawdown_pct"] == float(micro.max_drawdown_pct)
 
 
 def test_crypto_spot_rules_live_and_offline_fallback(tmp_path: Path) -> None:
