@@ -82,17 +82,27 @@ export function gapSentences(gaps: {
   return out;
 }
 
+/** A fee-gate multiple as shown to the owner: 8 -> "8×", 2.5 -> "2.5×". */
+export function fmtMultiple(value: number): string {
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}\u00d7`;
+}
+
 /**
  * Why some trades do not count toward going live; empty when none depend on the research gate.
- * Promotion is judged only on trades that pass the live 8x fee gate at the reference capital.
+ * Promotion is judged only on trades that pass the live fee gate (`gate`, e.g. "8×") at `cap`.
  */
-export function researchGateNote(gateTrades: number, refused: number, cap: string): string {
+export function researchGateNote(
+  gateTrades: number,
+  refused: number,
+  cap: string,
+  gate: string,
+): string {
   if (gateTrades <= 0 && refused <= 0) return "";
   const parts: string[] = [];
   if (gateTrades > 0)
     parts.push(`${count(gateTrades, "trade", "trades")} only passed the research gate`);
   if (refused > 0)
-    parts.push(`${refused} would be refused by the 8\u00d7 gate at ${cap}`);
+    parts.push(`${refused} would be refused by the ${gate} gate at ${cap}`);
   return `${parts.join("; ")}. They don't count toward going live.`;
 }
 

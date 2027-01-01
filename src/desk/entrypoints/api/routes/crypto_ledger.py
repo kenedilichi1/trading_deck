@@ -143,6 +143,7 @@ class ScorecardRowView(BaseModel):
 
 class ScorecardResponse(BaseModel):
     capital_usdt: float
+    live_fee_multiple: float  # the micro fee gate the promotion numbers are judged by
     curve_model: str
     unresolved: int
     unpriced_trades: int
@@ -325,6 +326,7 @@ def crypto_ledger_router(
         cards = build_scorecards(service.price(trades, policy, rules, warnings), rules)
         return ScorecardResponse(
             capital_usdt=float(rules.capital_usdt),
+            live_fee_multiple=float(rules.min_fee_multiple),
             curve_model=curve_model_text(rules),
             unresolved=build.unresolved if desk in (None, "testnet") else 0,
             unpriced_trades=sum(c.unpriced_trades for c in cards),

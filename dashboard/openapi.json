@@ -8107,6 +8107,10 @@
             "title": "Curve Model",
             "type": "string"
           },
+          "live_fee_multiple": {
+            "title": "Live Fee Multiple",
+            "type": "number"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/ScorecardRowView"
@@ -8132,6 +8136,7 @@
         },
         "required": [
           "capital_usdt",
+          "live_fee_multiple",
           "curve_model",
           "unresolved",
           "unpriced_trades",

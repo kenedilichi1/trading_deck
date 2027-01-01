@@ -1268,6 +1268,7 @@ export function scorecardRow(overrides: Partial<CryptoScorecardRow> = {}): Crypt
 
 export const cryptoScorecard: CryptoScorecardResponse = {
   capital_usdt: 20,
+  live_fee_multiple: 8,
   curve_model: "fixed $20 size; micro drawdown, daily and weekly loss stops; no concurrency or group-risk limits",
   unresolved: 0,
   unpriced_trades: 0,

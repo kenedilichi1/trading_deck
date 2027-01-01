@@ -345,6 +345,7 @@ def test_the_scorecard_reports_what_it_models_and_what_is_missing(tmp_path: Path
 
     assert "no concurrency or group-risk limits" in body["curve_model"]
     assert "$20" in body["curve_model"]
+    assert body["live_fee_multiple"] == 8  # the micro (live) gate the promotion numbers use
     assert body["unresolved"] == 1
     assert body["unpriced_trades"] == 1
     (row,) = body["rows"]

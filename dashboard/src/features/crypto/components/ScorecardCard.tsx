@@ -12,6 +12,7 @@ import {
   confidenceLabel,
   fmtR,
   fmtCapital,
+  fmtMultiple,
   gapSentences,
   pctLabel,
   rColor,
@@ -59,6 +60,7 @@ function ScorecardTable({
   onOpen: (row: CryptoScorecardRow) => void;
 }) {
   const cap = fmtCapital(data.capital_usdt);
+  const gate = fmtMultiple(data.live_fee_multiple);
   return (
     <Table.ScrollContainer minWidth={900}>
       <Table highlightOnHover verticalSpacing={6}>
@@ -69,7 +71,7 @@ function ScorecardTable({
               Research book (all trades)
             </Table.Th>
             <Table.Th colSpan={4} data-testid="scorecard-group-live">
-              Counts for going live (at {cap}, 8{"\u00d7"} fee gate)
+              Counts for going live (at {cap}, {gate} fee gate)
             </Table.Th>
           </Table.Tr>
           <Table.Tr>
@@ -90,7 +92,12 @@ function ScorecardTable({
         </Table.Thead>
         <Table.Tbody>
           {data.rows.map((r) => {
-            const gateNote = researchGateNote(r.research_gate_trades, r.fee_gate_refused_at_20, cap);
+            const gateNote = researchGateNote(
+              r.research_gate_trades,
+              r.fee_gate_refused_at_20,
+              cap,
+              gate,
+            );
             return (
             <Table.Tr
               key={`${r.desk}-${r.strategy}`}

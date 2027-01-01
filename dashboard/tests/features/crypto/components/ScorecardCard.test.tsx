@@ -242,4 +242,24 @@ describe("ScorecardCard", () => {
       "Curve model: fixed $20 size; micro drawdown, daily and weekly loss stops; no concurrency or group-risk limits",
     );
   });
+
+  it("labels the going-live gate with the multiple from the config, not a fixed 8x", async () => {
+    mockApi(
+      routes({
+        "GET /api/crypto/scorecard": {
+          body: {
+            ...fx.cryptoScorecard,
+            live_fee_multiple: 6,
+            rows: [fx.scorecardRow({ research_gate_trades: 1, fee_gate_refused_at_20: 2 })],
+          },
+        },
+      }),
+    );
+    renderAt(<ScorecardCard />, "/crypto");
+    const card = await screen.findByTestId("scorecard-card");
+    expect(
+      await within(card).findByText("Counts for going live (at $20, 6\u00d7 fee gate)"),
+    ).toBeInTheDocument();
+    expect(card).toHaveTextContent("2 would be refused by the 6\u00d7 gate at $20");
+  });
 });

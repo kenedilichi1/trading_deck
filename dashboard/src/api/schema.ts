@@ -4310,6 +4310,8 @@ export interface components {
             capital_usdt: number;
             /** Curve Model */
             curve_model: string;
+            /** Live Fee Multiple */
+            live_fee_multiple: number;
             /** Rows */
             rows: components["schemas"]["ScorecardRowView"][];
             /** Unpriced Trades */
