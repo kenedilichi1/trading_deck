@@ -171,6 +171,7 @@ def test_a_stop_on_the_wrong_side_is_refused() -> None:
         ("daily_loss limit (3.0%) hit: equity 95 vs day start 100", "loss_limit"),
         ("crypto max drawdown breached", "loss_limit"),
         ("strategy_paused: drawdown 10.20R from peak >= 10R", "paused"),
+        ("data_hold: trade history unavailable since 2026-06-01 08:00 UTC", "data_hold"),
         ("global_kill_switch", "kill_switch"),
         ("crypto_kill_switch", "kill_switch"),
         ("halted: crypto kill switch engaged", "kill_switch"),
@@ -279,6 +280,7 @@ def test_rows_are_separated_by_desk_and_strategy_and_ordered_by_desk_then_volume
         ("held_by_owner", "The one-owner rule"),
         ("fee_gate_research", "The research fee gate"),
         ("paused", "Auto-pause"),
+        ("data_hold", "Data hold (safety stop)"),
         ("kill_switch", "The kill switch"),
         ("loss_limit", "Loss limits (safety stop)"),
         ("max_open_positions_reached", "Risk rule: max open positions reached"),
@@ -311,7 +313,7 @@ def test_a_barrier_exit_counts_only_the_bars_walked_up_to_it() -> None:
 
 
 def test_safety_stop_rows_keep_counts_but_carry_no_verdict_or_r() -> None:
-    for key in ("kill_switch", "loss_limit"):
+    for key in ("kill_switch", "loss_limit", "data_hold"):
         row = summarize_shadow(
             [scored("-1", reason=key, n=1), scored("2", reason=key, n=2)]
         ).reasons[0]
@@ -329,9 +331,10 @@ def test_safety_stop_signals_stay_out_of_strategy_expectancy_and_win_rate() -> N
             scored("-1", reason="loss_limit", n=2),
             scored("-1", reason="kill_switch", n=3),
             scored(None, reason="kill_switch", n=4),
+            scored("-1", reason="data_hold", n=5),
         ]
     )
     (row,) = summary.strategies
-    assert row.signals == 4 and row.safety_stop_signals == 2 + 1  # a pending halted one counts too
+    assert row.signals == 5 and row.safety_stop_signals == 3 + 1  # a pending halted one counts too
     assert (row.resolved, row.pending) == (1, 0)
     assert row.expectancy_net_r == D("2") and row.win_rate == D(1)

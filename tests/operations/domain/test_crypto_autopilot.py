@@ -281,6 +281,14 @@ def _reason(**over: object) -> str:
             "paused: drawdown 10.20R from peak >= 10R",
         ),
         (
+            {
+                "signal_found": True,
+                "outcome": "rejected",
+                "reasons": ["data_hold: trade history unavailable since 2026-06-01 08:00 UTC"],
+            },
+            "held: trade history unavailable",
+        ),
+        (
             {"reasons": ["strategy_paused: pause state unreadable"]},
             "paused: pause state unreadable",
         ),

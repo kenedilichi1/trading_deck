@@ -14,7 +14,7 @@ from desk.market_data.domain.bar import Timeframe
 from desk.market_data.infrastructure.gateio_public import GateMarketDataError, GatePublicMarketData
 from desk.market_data.infrastructure.parquet_store import ParquetBarStore
 from desk.operations.domain.crypto_autopilot import AutopilotDesk
-from desk.operations.domain.strategy_pause import paused_entry
+from desk.operations.domain.strategy_pause import paused_entry, unjudged_entry
 from desk.operations.infrastructure.crypto_journal import JsonlCryptoDecisionJournal
 from desk.operations.infrastructure.strategy_pause_store import JsonStrategyPauseStore
 from desk.risk.domain.crypto_policy import CryptoAutoPause, CryptoRiskPolicy, CryptoStrategySleeves
@@ -375,3 +375,113 @@ def test_the_run_step_reads_the_ledger_fresh(
     )
     client.get("/api/crypto/strategies/pauses")
     assert seen and not any(seen)  # a dashboard read keeps the cache
+
+
+# ---- data hold: a strategy whose trade history cannot be read -----------------------------
+
+
+def streak(tmp_path: Path, desk: AutopilotDesk, strategy: str, failed: int) -> None:
+    """A saved streak of `failed` unjudged H4 bars, the last one four hours ago."""
+    entry = None
+    for i in range(failed):
+        entry, _ = unjudged_entry(
+            entry,
+            desk=desk,
+            strategy=strategy,
+            now=NOW - timedelta(hours=4 * (failed - i)),
+            bar=timedelta(hours=4),
+        )
+    assert entry is not None
+    JsonStrategyPauseStore(tmp_path / "runtime" / "crypto_strategy_pauses.json").save(entry)
+
+
+def saved(tmp_path: Path, desk: AutopilotDesk, strategy: str) -> Any:
+    return JsonStrategyPauseStore(tmp_path / "runtime" / "crypto_strategy_pauses.json").get(
+        desk, strategy
+    )
+
+
+def ledger_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(self: CryptoLedgerService, desk: Any, policy: Any, warnings: Any, **kw: Any) -> Any:
+        warnings.append("Exchange close history could not be fetched")
+        return None
+
+    monkeypatch.setattr(CryptoLedgerService, "closed_trades", down)
+
+
+def test_testnet_the_sixth_unjudged_check_holds_the_entry_and_journals_it_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 5)
+    exchange = Exchange(open_long=False)
+    client = tn_client(tmp_path, exchange, entry_bars())
+    res = run_step(client)
+    assert res["outcome"] == "rejected" and res["signal_found"] is True
+    assert res["reasons"][0].startswith("data_hold: trade history unavailable since ")
+    assert order_writes(exchange) == []
+    run_step(client)  # the same bar again adds no row
+    (row,) = journal(client)
+    assert row["outcome"] == "rejected" and row["qty"] == "0"
+    assert row["reasons"][0].startswith("data_hold: trade history unavailable since ")
+    assert "lifts by itself" in row["bear_case"] and "Resume" not in row["bear_case"]
+    assert Decimal(row["entry_price"]) > 0 and Decimal(row["stop_loss"]) > 0
+    held = saved(tmp_path, "testnet", RUN_STRATEGY)
+    assert held.data_hold is True and held.paused is False
+
+
+def test_testnet_five_unjudged_checks_still_trade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 4)
+    exchange = Exchange(open_long=False)
+    res = run_step(tn_client(tmp_path, exchange, entry_bars()))  # this is the fifth
+    assert res["outcome"] == "filled"
+    assert saved(tmp_path, "testnet", RUN_STRATEGY).failed_checks == 5
+
+
+def test_testnet_a_held_strategy_still_manages_and_exits_its_open_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 6)
+    exchange = Exchange()
+    client = tn_client(tmp_path, exchange, exit_bars())
+    seed(tmp_path / "runtime", RUN_STRATEGY, 20)
+    res = run_step(client)
+    assert res["position_action"] == "closed"
+    assert len(order_writes(exchange)) == 1
+
+
+def test_a_dry_run_is_not_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "testnet", RUN_STRATEGY, 6)
+    client = tn_client(tmp_path, Exchange(open_long=False), entry_bars())
+    res = run_step(client, mode="dry_run")
+    assert res["outcome"] == "dry_run"
+    assert saved(tmp_path, "testnet", RUN_STRATEGY).failed_checks == 6  # no check was made
+
+
+def test_spot_the_sixth_unjudged_check_holds_the_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_down(monkeypatch)
+    streak(tmp_path, "spot_paper", SPOT_STRATEGY, 5)
+    client = spot_client(tmp_path)
+    res = spot_step(client)
+    assert res["outcome"] == "rejected"
+    assert res["reasons"][0].startswith("data_hold: trade history unavailable since ")
+    assert client.get("/api/crypto/paper").json()["positions"] == []
+    assert saved(tmp_path, "spot_paper", SPOT_STRATEGY).data_hold is True
+
+
+def test_spot_the_hold_lifts_by_itself_when_the_history_is_readable(tmp_path: Path) -> None:
+    streak(tmp_path, "spot_paper", SPOT_STRATEGY, 6)
+    held = saved(tmp_path, "spot_paper", SPOT_STRATEGY)
+    assert held.data_hold is True
+    client = spot_client(tmp_path)
+    res = spot_step(client)  # the spot ledger reads fine: no owner action, the normal rule applies
+    assert res["outcome"] == "filled"
+    cleared = saved(tmp_path, "spot_paper", SPOT_STRATEGY)
+    assert cleared.data_hold is False and cleared.failed_checks == 0

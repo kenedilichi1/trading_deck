@@ -6,6 +6,7 @@ entry. `sleeve_open_risk` works out the open risk of the positions a strategy ow
 manager's per-strategy sleeve is judged against. Nothing here places an order."""
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -36,6 +37,34 @@ from desk.shared.domain.primitives import Side
 from desk.trading.application.crypto_ports import CryptoOpenPosition as BrokerOpenPosition
 
 
+@dataclass(frozen=True)
+class EntryBlock:
+    """Why a strategy may not open new positions: an owner pause (`kind="pause"`) or a data hold
+    (`kind="data_hold"`, which lifts by itself)."""
+
+    kind: Literal["pause", "data_hold"]
+    reason: str
+
+    @property
+    def journal_reason(self) -> str:
+        prefix = "strategy_paused" if self.kind == "pause" else "data_hold"
+        return f"{prefix}: {self.reason}"
+
+    @property
+    def bear_case(self) -> str:
+        if self.kind == "data_hold":
+            return (
+                f"No entry placed: the strategy is on a data hold ({self.reason}). It keeps "
+                "managing any open position; the hold lifts by itself when the trade history "
+                "can be read again"
+            )
+        return (
+            f"No entry placed: the strategy is auto-paused ({self.reason}). It keeps managing "
+            "any open position; only the owner resumes it, from Crypto \u2192 Auto-pause "
+            "\u2192 Resume"
+        )
+
+
 def pause_reason(
     pauses: StrategyPauseService,
     desk: Literal["testnet", "spot_paper"],
@@ -43,14 +72,17 @@ def pause_reason(
     policy: CryptoRiskPolicy,
     reporter: Reporter,
     secrets: Iterable[str],
-) -> str | None:
+    timeframe: Timeframe,
+) -> EntryBlock | None:
     """Why `strategy` may not open new positions on `desk` now, else None. The ledger is read
     fresh (not from the dashboard's 60 s cache). Warnings (an incomplete ledger, which changes
     nothing) are logged with credentials scrubbed."""
-    check = pauses.check(desk, strategy, policy, fresh=True)
+    check = pauses.check(desk, strategy, policy, fresh=True, bar=timeframe.duration)
     for warning in check.warnings:
         reporter.log(scrub_credentials(f"warning: {warning}", *secrets))
-    return (check.reason or "paused") if check.paused else None
+    if not check.paused:
+        return None
+    return EntryBlock(kind=check.kind, reason=check.reason or "paused")
 
 
 def testnet_sleeve_open_risk(
@@ -103,14 +135,15 @@ def paused_entry_outcome(
     entry: Decimal,
     stop: Decimal,
     target: Decimal | None,
-    pause_reason: str,
+    block: EntryBlock,
     halted: bool,
     halt_reason: str | None,
 ) -> JobOutcome:
-    """A paused strategy's entry signal: nothing is placed. Rule 10: one `rejected` row carries
-    the proposed entry and stop (and the planned target) so the shadow ledger can score what the
-    pause cost or saved. The journal writes one row per bar, so a re-run adds none."""
-    reasons = [f"strategy_paused: {pause_reason}"]
+    """An entry signal from a paused or data-held strategy: nothing is placed. Rule 10: one
+    `rejected` row carries the proposed entry and stop (and the planned target) so the shadow
+    ledger can score what the block cost or saved. The journal writes one row per bar, so a
+    re-run adds none."""
+    reasons = [block.journal_reason]
     if halt_reason:
         reasons.insert(0, halt_reason)
     journal.record(
@@ -129,18 +162,14 @@ def paused_entry_outcome(
                 f"bar close {last_closed_bar_time.isoformat()}"
             ),
             take_profit=target,
-            bear_case=(
-                f"No entry placed: {spec_name} is auto-paused ({pause_reason}). It keeps "
-                "managing any open position; only the owner resumes it, from "
-                "Crypto → Auto-pause → Resume"
-            ),
+            bear_case=f"{spec_name}: {block.bear_case}",
             reasons=tuple(reasons),
             kill_switch_triggered=halted,
         )
     )
     reporter.log(
         f"{spec_name} on {params.symbol} {timeframe} ({params.execution_mode}): "
-        f"auto-paused ({pause_reason}); no entry"
+        f"{block.journal_reason}; no entry"
     )
     reporter.progress(1.0)
     return JobOutcome(
