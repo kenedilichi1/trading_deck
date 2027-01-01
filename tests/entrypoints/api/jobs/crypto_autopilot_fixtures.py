@@ -18,6 +18,7 @@ from desk.entrypoints.api.jobs.models import (
     JobRequest,
     JobResult,
 )
+from desk.operations.application.ports import Notifier
 from desk.operations.domain.crypto_autopilot import (
     AutopilotConfig,
     AutopilotDesk,
@@ -84,6 +85,9 @@ class FakeJobs:
 
     def __init__(self, handler: Handler = ok_handler) -> None:
         self.handler = handler
+        # which failed jobs carry the typed "network" failure kind (none by default)
+        self.network_failure: Callable[[JobRequest], bool] = lambda request: False
+        self.typed = True  # False: failed jobs carry no kind, like jobs saved by an older runner
         self.requests: list[JobRequest] = []
         self._jobs: dict[str, Job] = {}
         self.cancelled: list[str] = []
@@ -98,10 +102,16 @@ class FakeJobs:
             status=status,
             result=result,
             error=error,
+            failure_kind=self._kind(status, request),
             created_at=T0,
         )
         self._jobs[job.id] = job
         return job
+
+    def _kind(self, status: str, request: JobRequest) -> Literal["network", "error"] | None:
+        if status != "failed" or not self.typed:
+            return None
+        return "network" if self.network_failure(request) else "error"
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
@@ -187,9 +197,11 @@ class Rig:
         account_mode: str = "testnet",
         spec_pairs: Callable[[str], frozenset[str]] = all_pairs,
         jobs: FakeJobs | None = None,
+        notifier: Notifier | None = None,
         job_timeout_seconds: float = 900.0,
         join_timeout_seconds: float = 10.0,
     ) -> None:
+        self.notifier = notifier
         self.desk: AutopilotDesk = desk
         self.clock = FakeClock()
         self.jobs = jobs or FakeJobs(handler)
@@ -227,6 +239,7 @@ class Rig:
             join_timeout_seconds=join_timeout_seconds,
             poll_seconds=0.001,
             use_thread=False,
+            notifier=self.notifier,
         )
 
     def _counted_preflight(self) -> PreflightOutcome:

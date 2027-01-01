@@ -190,3 +190,33 @@ def test_history_survives_a_restart_and_interrupted_jobs_are_marked_failed(
         saved = json.loads((jobs_dir / f"{name}.json").read_text())
         assert saved["status"] == "failed"  # the correction is written back
     assert isinstance(second.get(done.id), Job)
+
+
+def test_a_network_failure_is_recorded_as_a_network_failure_kind(
+    jobs_dir: Path, started: list[JobManager]
+) -> None:
+    from desk.entrypoints.runners.progress import NetworkRunFailed
+
+    class Offline(FakeRunner):
+        def run(self, request, reporter):  # type: ignore[no-untyped-def]
+            raise NetworkRunFailed("Live Gate.io bars unavailable: unreachable")
+
+    m = make(jobs_dir, Offline(), started)
+    job = m.submit(fetch_request())
+    assert m.wait_idle(10)
+    done = m.get(job.id)
+    assert done is not None and done.status == "failed" and done.failure_kind == "network"
+    saved = json.loads((jobs_dir / f"{job.id}.json").read_text())
+    assert saved["failure_kind"] == "network"
+
+
+def test_an_ordinary_failure_is_recorded_as_an_error_kind(
+    jobs_dir: Path, started: list[JobManager]
+) -> None:
+    runner = FakeRunner()
+    runner.fail_with = "bad spec"
+    m = make(jobs_dir, runner, started)
+    job = m.submit(fetch_request())
+    assert m.wait_idle(10)
+    done = m.get(job.id)
+    assert done is not None and done.status == "failed" and done.failure_kind == "error"

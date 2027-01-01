@@ -15,7 +15,8 @@
       "Write(**/runtime/KILL_CRYPTO)",
       "Edit(**/runtime/crypto_strategy_pauses.json)",
       "Write(**/runtime/crypto_strategy_pauses.json)",
-      "Bash(*strategies/*/resume*)"
+      "Bash(*strategies/*/resume*)",
+      "Bash(*api/alerts/test*)"
     ]
   }
 }

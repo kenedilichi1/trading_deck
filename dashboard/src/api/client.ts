@@ -1,3 +1,4 @@
+import type { AlertStatus } from "@/types/alerts";
 import type { AuditEntry, BarsView, CalendarImportRequest, CalendarImportResponse, CalendarListResponse, DashboardPreferences, DataStatus, DecisionDetail, DecisionsPage, EquityCurve, GetResponse, IntelligenceSummaryResponse, Job, JobRequest, KillSwitchState, NewsListResponse, Overview, ReportDetail, ReportSummary, ResearchSplit, RiskChanges, RiskPreview, RiskSaved, RiskSettingsView, SessionStatus, StagedFileResponse, StrategiesView, SystemView, TradesView } from "@/types/api";
 import type { ChartBarsQuery, LiveTimeframe, LiveChartView, ChartBarsView } from "@/types/charts";
 import type {
@@ -235,6 +236,8 @@ export const api = {
     write<Job>("/api/crypto/funding-capture", params),
   runCryptoStep: (params: CryptoRunStepParams) =>
     write<Job>("/api/crypto/run-step", params),
+  getAlertStatus: () => request<AlertStatus>("/api/alerts/status"),
+  sendTestAlert: () => write<AlertStatus>("/api/alerts/test", {}),
   getCryptoAutopilot: () =>
     request<CryptoAutopilotDesks>("/api/crypto/autopilot"),
   getCryptoAutopilotCatalogue: () =>

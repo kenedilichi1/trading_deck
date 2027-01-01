@@ -44,3 +44,7 @@ class SilentReporter:
 
 
 SILENT = SilentReporter()
+
+
+class NetworkRunFailed(RunFailed):
+    """The run failed because the exchange or data source could not be reached."""

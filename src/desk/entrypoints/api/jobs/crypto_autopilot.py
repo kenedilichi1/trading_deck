@@ -7,12 +7,13 @@ lives in memory only, so a fresh app always starts stopped.
 """
 
 import contextlib
+import logging
 import threading
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -25,6 +26,7 @@ from desk.entrypoints.api.jobs.models import (
     Job,
     JobRequest,
 )
+from desk.operations.application.ports import Notifier
 from desk.operations.domain.crypto_autopilot import (
     DESK_TITLES,
     AutopilotConfig,
@@ -44,13 +46,18 @@ from desk.operations.domain.crypto_autopilot import (
 )
 from desk.risk.infrastructure.kill_switch import flag_engaged
 
+log = logging.getLogger(__name__)
+
 GLOBAL_RESUME_HINT: Final = "Safety → Resume Global"
 CRYPTO_RESUME_HINT: Final = "Safety → Resume Crypto"
 WARM_UP_TIMEFRAMES: Final = ("H1", "H4", "D1")
 MAX_IDLE_WAIT_SECONDS: Final = 2.0  # re-check the kill flags at least this often
 JOB_TIMEOUT_SECONDS: Final = 900.0
 JOIN_TIMEOUT_SECONDS: Final = 10.0
+MAX_NETWORK_OUTAGE: Final = timedelta(hours=6)  # longer than this blind, the owner decides
+NETWORK_DOWN_MESSAGE: Final = "network unavailable; will retry at the next bar"
 _ACTIVE: Final = ("starting", "running")
+LaneResult = Literal["ok", "network", "error"]
 
 
 class PreflightCheckView(BaseModel):
@@ -99,6 +106,7 @@ class CryptoAutopilot:
         join_timeout_seconds: float = JOIN_TIMEOUT_SECONDS,
         poll_seconds: float = 0.25,
         use_thread: bool = True,
+        notifier: Notifier | None = None,
     ) -> None:
         self._desk: AutopilotDesk = desk
         self._jobs = jobs
@@ -112,6 +120,7 @@ class CryptoAutopilot:
         self._join_timeout = join_timeout_seconds
         self._poll = poll_seconds
         self._use_thread = use_thread
+        self._notifier = notifier
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self.worker: threading.Thread | None = None
@@ -130,6 +139,8 @@ class CryptoAutopilot:
         self._filled = 0
         self._rejected = 0
         self._consecutive_errors = 0
+        self._network_failures = 0
+        self._degraded_since: datetime | None = None
         self._halt_reason: str | None = None
         self._last_error: str | None = None
 
@@ -147,6 +158,8 @@ class CryptoAutopilot:
                 trades_filled=self._filled,
                 trades_rejected=self._rejected,
                 consecutive_errors=self._consecutive_errors,
+                network_failures=self._network_failures,
+                degraded_since=self._degraded_since,
                 halt_reason=self._halt_reason,
                 last_error=self._last_error,
                 lanes=tuple(
@@ -185,6 +198,7 @@ class CryptoAutopilot:
             self._lanes = lanes
             self._started_at = now
             self._lane_status = {lane_key(lane): AutopilotLaneStatus(lane=lane) for lane in lanes}
+            self._reset_repeat_guard()
             self._wake = threading.Event()
             if self._use_thread:
                 self.worker = threading.Thread(
@@ -347,7 +361,7 @@ class CryptoAutopilot:
         buffer = config.bar_close_buffer_seconds
         due = due_lanes(now, lanes, last_bar, buffer_seconds=buffer)
         if due:
-            failed = False
+            results: list[LaneResult] = []
             for lane in due:
                 if not self._active():
                     return None
@@ -355,11 +369,10 @@ class CryptoAutopilot:
                 if reason is not None:
                     self._halt(reason)
                     return None
-                if not self._run_lane(lane, now, buffer):
-                    failed = True
+                results.append(self._run_lane(lane, now, buffer))
                 if not self._active():
                     return None
-            if not self._finish_cycle(failed, config):
+            if not self._finish_cycle(results, config):
                 return None
         return self._schedule_next(now, lanes, buffer)
 
@@ -370,16 +383,57 @@ class CryptoAutopilot:
                 self._next_run_at = upcoming
         return max((upcoming - now).total_seconds(), 0.05)
 
-    def _finish_cycle(self, failed: bool, config: AutopilotConfig) -> bool:
+    def _finish_cycle(self, results: list[LaneResult], config: AutopilotConfig) -> bool:
+        """Close a cycle. A cycle whose every failed lane could not reach the exchange does not
+        count toward `max_consecutive_errors` (the autopilot keeps running and tries again at the
+        next bar), but it stops the desk if the outage lasts past `MAX_NETWORK_OUTAGE`."""
+        real = "error" in results
+        offline = "network" in results
+        backstop: str | None = None
+        outage_note: str | None = None
+        exhausted = False
         with self._lock:
             if self._state not in _ACTIVE:
                 return False
+            now = self._clock()
             self._cycles += 1
-            self._last_cycle_at = self._clock()
-            self._consecutive_errors = self._consecutive_errors + 1 if failed else 0
-            if not failed:
-                self._last_error = None
+            self._last_cycle_at = now
+            if real:
+                self._consecutive_errors += 1
+            elif not offline:
+                self._consecutive_errors = 0
+            if offline:
+                self._network_failures += 1
+                if self._degraded_since is None:
+                    self._degraded_since = now
+                    outage_note = (
+                        f"{DESK_TITLES[self._desk]}: Gate.io unreachable since {now:%H:%M} UTC; "
+                        "still running, retrying each bar"
+                    )
+                if not real:
+                    self._last_error = NETWORK_DOWN_MESSAGE
+                if now - self._degraded_since > MAX_NETWORK_OUTAGE:
+                    hours = MAX_NETWORK_OUTAGE.total_seconds() / 3600
+                    backstop = (
+                        f"The exchange has been unreachable for more than {hours:g} hours "
+                        f"(since {self._degraded_since:%Y-%m-%d %H:%M} UTC). Existing positions "
+                        "keep their exchange stops. Check the network and the open positions, "
+                        "then start again."
+                    )
+            else:
+                if self._degraded_since is not None:
+                    minutes = int((now - self._degraded_since).total_seconds() // 60)
+                    outage_note = f"{DESK_TITLES[self._desk]}: connection back after {minutes} min"
+                self._network_failures = 0
+                self._degraded_since = None
+                if not real:
+                    self._last_error = None
             exhausted = self._consecutive_errors >= config.max_consecutive_errors
+        if outage_note is not None:
+            self._announce(outage_note)
+        if backstop is not None:
+            self._halt(backstop)
+            return False
         if exhausted:
             self._halt(
                 f"{config.max_consecutive_errors} cycles in a row had a failed lane. "
@@ -388,8 +442,9 @@ class CryptoAutopilot:
             return False
         return True
 
-    def _run_lane(self, lane: AutopilotLane, now: datetime, buffer: int) -> bool:
-        """Run one lane's step. Returns False when its job failed. May halt the autopilot."""
+    def _run_lane(self, lane: AutopilotLane, now: datetime, buffer: int) -> LaneResult:
+        """Run one lane's step. Says whether it worked, failed for a real reason, or failed
+        because the exchange could not be reached. May halt the autopilot."""
         bar = latest_closed_bar_utc(now - timedelta(seconds=buffer), lane.timeframe)
         request = CryptoRunStepJob(
             kind="crypto_run_step",
@@ -402,7 +457,7 @@ class CryptoAutopilot:
         )
         job, error = self._submit_and_wait(request)
         if not self._active():  # stopped or halted while the job ran: nothing to record
-            return True
+            return "ok"
         shown_bar = bar - lane.timeframe.duration  # the desk labels bars by open time
         outcome: str | None = None
         reason: str | None = "error" if error is not None else None
@@ -453,7 +508,10 @@ class CryptoAutopilot:
                 self._last_error = f"{lane.spec} {lane.symbol}: {error}"
         if halt is not None:
             self._halt(halt)
-        return error is None
+        if error is None:
+            return "ok"
+        # fail closed: only a typed network kind is an outage; no kind counts as an error
+        return "network" if job is not None and job.failure_kind == "network" else "error"
 
     # --- jobs ---------------------------------------------------------------------------------
 
@@ -498,6 +556,25 @@ class CryptoAutopilot:
             self._halt_reason = reason
             self._next_run_at = None
         self._wake.set()
+        self._announce(f"{DESK_TITLES[self._desk]} autopilot halted: {reason}")
+
+    def _reset_repeat_guard(self) -> None:
+        """A fresh start may send a message the last run sent too (the same halt, days later)."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.reset_repeat_guard()
+        except Exception:
+            log.exception("could not reset the alert repeat guard")
+
+    def _announce(self, message: str) -> None:
+        """Tell the owner after the state change; an alert problem never touches the autopilot."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.notify(message)
+        except Exception:
+            log.exception("could not send the owner alert")
 
     def _note_error(self, message: str) -> None:
         with self._lock:

@@ -63,6 +63,57 @@
         "title": "AblationItem",
         "type": "object"
       },
+      "AlertStatusResponse": {
+        "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "const": "telegram",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          }
+        },
+        "required": [
+          "configured",
+          "channel",
+          "last_sent_at",
+          "last_error"
+        ],
+        "title": "AlertStatusResponse",
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "backup": {
@@ -1192,6 +1243,18 @@
             "title": "Cycles Completed",
             "type": "integer"
           },
+          "degraded_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Since"
+          },
           "halt_reason": {
             "anyOf": [
               {
@@ -1233,6 +1296,11 @@
               }
             ],
             "title": "Last Error"
+          },
+          "network_failures": {
+            "default": 0,
+            "title": "Network Failures",
+            "type": "integer"
           },
           "next_run_at": {
             "anyOf": [
@@ -5663,6 +5731,21 @@
               }
             ],
             "title": "Error"
+          },
+          "failure_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "network",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Kind"
           },
           "finished_at": {
             "anyOf": [
@@ -10364,6 +10447,87 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/alerts/status": {
+      "get": {
+        "operationId": "status_api_alerts_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Status"
+      }
+    },
+    "/api/alerts/test": {
+      "post": {
+        "description": "Owner-only: send one test message. Without Telegram nothing is sent.",
+        "operationId": "send_test_api_alerts_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Desk-CSRF",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Desk-Csrf"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "desk_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desk Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Test"
+      }
+    },
     "/api/bars": {
       "get": {
         "operationId": "get_bars_api_bars_get",

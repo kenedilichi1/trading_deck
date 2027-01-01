@@ -47,6 +47,7 @@ JobKind = Literal[
     "crypto_run_step",
     "crypto_validate",
 ]
+FailureKind = Literal["network", "error"]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 
 
@@ -522,6 +523,10 @@ class Job(BaseModel):
     log: list[str] = Field(default_factory=list)  # the last lines
     result: JobResult | None = None
     error: str | None = None
+    # Why a failed job failed, as a typed signal so callers need not read the error text:
+    # "network" (the exchange or data source could not be reached) or "error" (anything else).
+    # None for a job that did not fail, and for jobs saved before this field existed.
+    failure_kind: FailureKind | None = None
     cancel_requested: bool = False
     created_at: datetime
     started_at: datetime | None = None

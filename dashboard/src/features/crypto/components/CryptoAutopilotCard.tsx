@@ -14,6 +14,7 @@ import {
   IconAlertTriangle,
   IconPlayerPlay,
   IconPlayerStop,
+  IconWifiOff,
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Stat } from "@/components/ui/Layout";
@@ -41,6 +42,12 @@ export interface CryptoAutopilotCardProps {
   onCycle: () => void;
   activeIntervalMs?: number;
   idleIntervalMs?: number;
+}
+
+function networkNote(failures: number, since: string | null | undefined): string {
+  const when = since ? ` since ${utcLabel(since).split(" ").slice(2).join(" ")}` : "";
+  const cycles = `${String(failures)} ${failures === 1 ? "cycle" : "cycles"}`;
+  return `Network unavailable${when} (${cycles}). Still running — it retries at each bar; it halts if this lasts over 6 hours.`;
 }
 
 function useNow(): Date {
@@ -120,6 +127,17 @@ function DeskPanel({
       {status.halt_reason && (
         <Alert color="red" variant="light" role="alert" icon={<IconAlertTriangle size={16} />}>
           Halted: {status.halt_reason}
+        </Alert>
+      )}
+      {status.network_failures > 0 && (
+        <Alert
+          color="orange"
+          variant="light"
+          role="status"
+          data-testid={`autopilot-network-${desk}`}
+          icon={<IconWifiOff size={16} />}
+        >
+          {networkNote(status.network_failures, status.degraded_since)}
         </Alert>
       )}
       {status.last_error && (

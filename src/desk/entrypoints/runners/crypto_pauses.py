@@ -10,6 +10,7 @@ incomplete ledger (the exchange history could not be fetched) changes nothing: t
 stands, so a strategy is never paused or un-paused on partial data."""
 
 import json
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -17,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Protocol
 
+from desk.operations.application.ports import Notifier
 from desk.operations.domain.crypto_autopilot import AUTOPILOT_DESKS, AutopilotDesk
 from desk.operations.domain.strategy_pause import (
     PauseWindow,
@@ -35,6 +37,8 @@ from desk.operations.infrastructure.strategy_pause_store import (
     StrategyPauseStoreError,
 )
 from desk.risk.domain.crypto_policy import CryptoAutoPause, CryptoRiskPolicy
+
+log = logging.getLogger(__name__)
 
 UNREADABLE = (
     "Pause records can't be read; every strategy is held for safety until a developer repairs them"
@@ -136,12 +140,14 @@ class StrategyPauseService:
         clock: Callable[[], datetime],
         audit_path: Path,
         known_strategies: Callable[[AutopilotDesk], Iterable[str]] = lambda desk: (),
+        notifier: Notifier | None = None,
     ) -> None:
         self._trades = trades
         self._store = store
         self._clock = clock
         self._audit_path = audit_path
         self._known = known_strategies
+        self._notifier = notifier
 
     def check(
         self,
@@ -184,7 +190,9 @@ class StrategyPauseService:
             self._store.save(paused)
         except StrategyPauseStoreError as exc:
             warnings.append(f"The pause of {strategy} could not be saved ({exc}).")
+            self._announce(f"{strategy} on {desk} was auto-paused: {verdict.pause_reason}")
             return PauseCheck(True, verdict.pause_reason, tuple(warnings))
+        self._announce(f"{strategy} on {desk} was auto-paused: {verdict.pause_reason}")
         self._audit(
             {
                 "time": now.isoformat(),
@@ -219,6 +227,7 @@ class StrategyPauseService:
             return PauseCheck(True, UNSAVED_HOLD, tuple(warnings), kind="data_hold")
         else:
             if newly_held:
+                self._announce(f"{strategy} on {desk} is on a data hold (no new entries): {reason}")
                 self._audit(
                     {
                         "time": now.isoformat(),
@@ -248,6 +257,10 @@ class StrategyPauseService:
             )
             return cleared  # a pause built from this must not carry the stale hold fields
         if lifted:
+            self._announce(
+                f"Data hold lifted for {entry.strategy} on {entry.desk}: "
+                "trade history readable again"
+            )
             self._audit(
                 {
                     "time": now.isoformat(),
@@ -404,6 +417,15 @@ class StrategyPauseService:
             unjudged_since=entry.unjudged_since if entry is not None else None,
             failed_checks=entry.failed_checks if entry is not None else 0,
         )
+
+    def _announce(self, message: str) -> None:
+        """Tell the owner after the state change. An alert problem never touches the pause."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.notify(message)
+        except Exception:
+            log.exception("could not send the owner alert")
 
     def _audit(self, entry: dict[str, str], warnings: list[str]) -> None:
         try:

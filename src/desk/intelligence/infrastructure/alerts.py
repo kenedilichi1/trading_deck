@@ -19,6 +19,9 @@ class NullAlertSink:
     def send(self, alert: ShockAlert) -> None:
         del alert
 
+    def send_text(self, message: str) -> None:
+        del message
+
 
 def format_shock_alert_text(alert: ShockAlert) -> str:
     """Format a ShockAlert as a clean plain-text message without secrets."""
@@ -60,11 +63,14 @@ class TelegramAlertSink:
         return cls(bot_token=token, chat_id=chat_id)
 
     def send(self, alert: ShockAlert) -> None:
+        self._post(format_shock_alert_text(alert), "shock alert")
+
+    def send_text(self, message: str) -> None:
+        self._post(message, "message")
+
+    def _post(self, text: str, what: str) -> None:
         url = f"{TELEGRAM_API_BASE}/bot{self._bot_token}/sendMessage"
-        payload = {
-            "chat_id": self._chat_id,
-            "text": format_shock_alert_text(alert),
-        }
+        payload = {"chat_id": self._chat_id, "text": text}
         try:
             if self._client is not None:
                 response = self._client.post(url, json=payload, timeout=self._timeout)
@@ -76,7 +82,7 @@ class TelegramAlertSink:
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             raise TelegramDeliveryError(
-                f"Telegram API returned HTTP {status} while sending shock alert"
+                f"Telegram API returned HTTP {status} while sending {what}"
             ) from None
         except httpx.HTTPError as exc:
             raise TelegramDeliveryError(

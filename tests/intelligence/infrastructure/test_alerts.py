@@ -90,3 +90,29 @@ def test_telegram_alert_sink_http_500_does_not_leak_bot_token() -> None:
 
     assert secret not in str(exc_info.value)
     assert "500" in str(exc_info.value)
+
+
+def test_null_alert_sink_send_text_is_noop() -> None:
+    NullAlertSink().send_text("hello")
+
+
+def test_telegram_send_text_posts_the_plain_message() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"ok": True})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        TelegramAlertSink(bot_token="1:T", chat_id="42", client=client).send_text("Desk halted")
+    assert captured["body"] == {"chat_id": "42", "text": "Desk halted"}
+
+
+def test_telegram_send_text_failure_does_not_leak_the_token() -> None:
+    secret = "99999:DO_NOT_LEAK_THIS_TOKEN"
+    transport = httpx.MockTransport(lambda req: httpx.Response(502, text="bad gateway"))
+    with httpx.Client(transport=transport) as client:
+        sink = TelegramAlertSink(bot_token=secret, chat_id="42", client=client)
+        with pytest.raises(RuntimeError) as exc_info:
+            sink.send_text("x")
+    assert secret not in str(exc_info.value) and "502" in str(exc_info.value)

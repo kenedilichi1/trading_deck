@@ -94,3 +94,9 @@ class AlertSink(Protocol):
     """Pluggable alert dispatch channel (e.g. Telegram in M4c, NullAlertSink in tests)."""
 
     def send(self, alert: ShockAlert) -> None: ...
+
+
+class TextAlertSink(Protocol):
+    """A channel that delivers a short plain-text message (desk events, not shock alerts)."""
+
+    def send_text(self, message: str) -> None: ...
