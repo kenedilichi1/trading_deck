@@ -20,6 +20,8 @@ import type {
   CryptoFundingResponse,
   CryptoJournalOutcome,
   CryptoJournalResponse,
+  CryptoLedgerResponse,
+  CryptoScorecardResponse,
   CryptoMarketMapQuery,
   CryptoMarketMapResponse,
   CryptoPaperResetRequest,
@@ -246,6 +248,10 @@ export const api = {
     write<CryptoFlattenResponse>("/api/crypto/positions/flatten", {}),
   runCryptoPreflight: () => write<CryptoPreflightResponse>("/api/crypto/preflight", {}),
   cryptoSpotRules: () => request<CryptoSpotRulesResponse>("/api/crypto/spot-rules"),
+  cryptoScorecard: (desk?: AutopilotDesk) =>
+    request<CryptoScorecardResponse>(withQuery("/api/crypto/scorecard", { desk })),
+  cryptoLedger: (params: { desk?: AutopilotDesk; strategy?: string; limit?: number } = {}) =>
+    request<CryptoLedgerResponse>(withQuery("/api/crypto/ledger", params)),
   cryptoPaper: () => request<CryptoPaperResponse>("/api/crypto/paper"),
   resetCryptoPaper: (body: CryptoPaperResetRequest) =>
     write<CryptoPaperResponse>("/api/crypto/paper/reset", body),

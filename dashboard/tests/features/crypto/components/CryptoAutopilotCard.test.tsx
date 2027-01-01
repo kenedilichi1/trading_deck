@@ -199,6 +199,24 @@ describe("CryptoAutopilotCard", () => {
     expect(testnet.queryByText(/\.yaml/)).toBeNull();
   });
 
+  it("shows why each lane did or did not trade, in plain words", async () => {
+    const running = {
+      ...fx.cryptoAutopilotRunning,
+      testnet: {
+        ...fx.cryptoAutopilotTestnetRunning,
+        lanes: [
+          { ...fx.cryptoAutopilotTestnetRunning.lanes[0], last_reason: "no signal: adx_below_threshold" },
+        ],
+      },
+    };
+    mockApi({ "GET /api/crypto/autopilot": { body: running }, ...CATALOGUE });
+    renderAt(card(), "/crypto");
+    const testnet = await panel("testnet");
+    expect(await testnet.findByRole("columnheader", { name: "Why" })).toBeInTheDocument();
+    expect(testnet.getByText("No signal: adx below threshold")).toBeInTheDocument();
+    expect(testnet.queryByText(/adx_below/)).toBeNull();
+  });
+
   it("falls back to the filename without .yaml when the catalogue has no such strategy", async () => {
     mockApi({ "GET /api/crypto/autopilot": { body: fx.cryptoAutopilotRunning } });
     renderAt(card(), "/crypto");

@@ -100,6 +100,15 @@ describe("CryptoPage", () => {
     expect(within(strategiesCard).getAllByText("Valid").length).toBe(2);
   });
 
+  it("shows the strategy scorecard below the autopilot card", async () => {
+    mockApi(cryptoRoutes({ "GET /api/crypto/scorecard": { body: fx.cryptoScorecard } }));
+    renderAt(<App />, "/crypto");
+    const scorecard = await screen.findByTestId("scorecard-card");
+    expect(await within(scorecard).findByTestId("scorecard-row-testnet-crypto_trend_4h")).toBeInTheDocument();
+    const autopilot = await screen.findByTestId("crypto-autopilot-card");
+    expect(autopilot.compareDocumentPosition(scorecard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("switches funding symbol from BTCUSDT to ETHUSDT", async () => {
     const user = userEvent.setup();
     const calls = mockApi(cryptoRoutes());
